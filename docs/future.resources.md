@@ -1,7 +1,7 @@
 # Future: Unified Resources and Data Tracking
 
 **Status:** Architectural agreement from the discussion of 2026-11-28. Not implemented.
-**Upon implementation:** Rename this document to `docs/architecture.resources.md` and update it to describe the implemented architecture.
+**Upon implementation:** Rename this document to `docs/architecture.resources.md` and update it to describe the implemented architecture. Reconcile the superseded `docs/architecture.resource.md` and related O documentation so the implemented contract has one authoritative description rather than contradictory old and new contracts.
 **Scope:** `almasi.a` and `almasi.o`. MCP and Web are subsequent consumers.
 **Baseline:** A master at `bc166d0edf63d202e002abe4dda4df62bc5b882b`; O Changes rename in [PR #25](https://github.com/WordWield/almasi.o/pull/25), head `8aa5f2f533062d9da0d74ea0baa45d428d22e473`.
 
@@ -40,7 +40,9 @@ All observable data across the system have globally unique IDs:
 - Files and directories: canonical absolute physical paths (strings).
 - O entities: existing integer IDs.
 
-The distinction is already covered by these identity systems. There is no need to introduce a composite identity, manager-qualified key, ID wrapper or new identity registry. The Resource can use one ordinary set containing both strings and integers.
+Paths and integers cannot collide with each other. The agreed design requires that IDs also be unique within each of those domains across the observable system. Under that invariant, the Resource uses one ordinary set containing strings and integers. No composite identity, manager-qualified key, ID wrapper or new identity registry is part of the agreed design.
+
+**Existing-implementation verification, not a new design decision:** O's [Id service](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/id.py) hashes prototypes deterministically, while forks have independent O services and stores. The same prototype in two forks can therefore have the same numeric ID. The existing [Tracker documentation](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/docs/architecture.tracker.md) explicitly warns about aggregating dependencies across forks. The path/int distinction alone does not prove global uniqueness across multiple O forks. Before implementing cross-fork observation, verify the intended scope of the agreed uniqueness invariant with the owner. Do not silently add qualified keys, change O's identity scheme or claim that cross-fork observation is already safe.
 
 Directory identity exists independently of the identities of its members. The path of the directory itself is an observable ID.
 
@@ -56,7 +58,7 @@ A DataManager holds references to its subscribed Resources and consults the Reso
 
 A single Resource may contain IDs from more than one data manager, from more than one directory and from individual files or O entities. No Resource-level collection-specific state is necessary.
 
-The Resource exposes an update operation that receives changes as a mapping from ID to change metadata (the discussion also allowed None in the metadata representation; the exact encoding has not been fixed). The logical change kinds are:
+The Resource exposes `update(changes)`, where `changes` is a mapping from observed or newly admitted ID to change metadata (the discussion described the mapping as `id: meta or None`). The exact meaning and encoding of metadata, including None, have not been fixed. This is a mapping of changes to identities, not a mapping of new data values or a history of operations. The logical change kinds are:
 
 | Change | Resource action |
 | --- | --- |
@@ -64,7 +66,7 @@ The Resource exposes an update operation that receives changes as a mapping from
 | `REMOVED` | Remove the ID from `observed_ids`. |
 | `CHANGED` | Keep the ID in `observed_ids`. |
 
-Propagate the changes to the higher-level subscriber. The Resource does not infer source-specific membership or inspect filesystem paths to decide which additional changes should have occurred. That is the responsibility of the source manager.
+The manager supplies only the changes relevant to this Resource, including newly admitted directory members. Apply the membership changes and propagate the resulting change notification to the higher-level subscriber. CHANGED alone does not admit an unknown ID. The Resource does not infer source-specific membership or inspect filesystem paths to decide which additional changes should have occurred. That is the responsibility of the source manager.
 
 The three event kinds are common. DataManager was proposed as the owner of the class constants; the concrete metadata schema and representation of those constants are not finalized.
 
@@ -77,9 +79,9 @@ resource.subscribe(subscriber_id)
 resource.unsubscribe()
 ~~~
 
-The subscriber ID identifies the upstream subscription, for example an MCP resource URL. This replaces the earlier callback-registration model at the Resource boundary. The agreed interface has one upstream subscription identity per Resource, rather than a set of independently cancellable callback registrations inside Resource. The upstream layer owns any necessary client fan-out.
+Here "upstream" means the higher-level consumer of Resource notifications (for example MCP), not the data source. The subscriber ID identifies that subscription, for example an MCP resource URL. This replaces the earlier callback-registration model at the Resource boundary. The agreed interface has one upstream subscription identity per Resource, rather than a set of independently cancellable callback registrations inside Resource. The upstream layer owns any necessary client fan-out.
 
-Creation of a Resource, including leaving a tracking context, does not start observation. Observation begins when the higher-level subscriber calls `resource.subscribe(subscriber_id)`.
+Creation of a Resource, including leaving a tracking context that creates a new Resource, does not start observation. A newly constructed Resource may have an empty set while its dependencies are being collected; this is not an active observation. Observation begins when the higher-level subscriber calls `resource.subscribe(subscriber_id)`. An empty dependency set must not keep a watcher or a live observation merely because subscribe was called. The empty-set release rule concerns the lifetime of an observation, not construction of an initially empty Resource.
 
 On subscription the Resource sends `ADDED` for all its current observed items. This is the initial state of the observed set, not an assertion that those items were newly created on disk or in O. Directory subscription includes the directory's own ID in this state.
 
@@ -88,7 +90,7 @@ Observation ends in either case:
 1. `observed_ids` becomes empty.
 2. The higher-level subscriber calls `resource.unsubscribe()`.
 
-In both cases observation is stopped and the Resource is released. A manager must no longer retain it as an active observation. If the Resource observes multiple sources, stopping it must stop the corresponding observation in all those sources. A source's underlying shared watcher is needed only while there are active observations requiring it.
+In both cases observation is stopped and the Resource is released. A manager must no longer retain it as an active observation. If the Resource observes multiple sources, stopping it must stop the corresponding observation in all those sources. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
 
 Deliver the removal event to the upstream subscriber even when the last ID is removed. Release does not mean deleting the underlying data.
 
@@ -100,15 +102,15 @@ The exact mechanism for delivering to a subscriber ID and releasing upstream own
 
 Data observation and data access are different responsibilities. File reading, O computation and stream-range reading do not share a single necessary read signature.
 
-Do not force every Resource to define a common `read()` operation merely because the old Resource class did. The old Computed specialization is removed: file and O observations use ordinary Resource.
+Do not use a single common `read()` signature as a reason to create different observation mechanisms. The old Computed specialization is removed: file and O observations use ordinary Resource. The common observation contract does not itself require a particular read signature.
 
-The precise location and contract of a cached computed result after this change, and the MCP read boundary, remain to be specified. Do not silently remove the existing ability to obtain computed results or read streams when removing the old common read contract.
+The exact read/value API of ordinary Resource and the location of the cached computed result remain to be specified. In the existing Computed implementation a matching update invalidates the cached result before notifying consumers; `None` is a valid result distinct from `Undefined`, and the consumer decides when to recompute. Preserve the necessary capability to invalidate, obtain and recompute results with fresh dependencies, without assuming that the old Computed cache implementation must survive or that the new Resource must own the cache. MCP must also retain stream-range reads. This section is not a decision to delete all read/value access from Resource regardless of what the final read boundary requires.
 
 ## 5. DataManager
 
 DataManager is the common base for `a.services.Filesystem` and `o.services.Changes`.
 
-A manager watches its own source and delivers the relevant change mapping to each subscribed Resource. The common representation is the manager's collection of Resource references and the Resource's own `observed_ids`.
+A manager watches its own source and delivers the relevant change mapping to each subscribed Resource via `resource.update(changes)`. The agreed matching model is to iterate the subscribed Resource references and test the IDs directly against each Resource's own `observed_ids`. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
 
 Exact ID membership is a set lookup. O uses exact ID matching. Filesystem additionally understands whether an event belongs to an observed directory, since it is the only source with that directory-membership responsibility.
 
@@ -153,7 +155,7 @@ resource = directory.subscribe()
 resource.subscribe(subscriber_id)
 ~~~
 
-Directory provides its own initial listing: the directory's own ID and the IDs of its contained observable items. The Directory determines the composition of its collection; Filesystem must not enumerate the directory to construct this initial set. It receives the Resource with its observed set already populated.
+Directory provides its own listing for subscription: the directory's own ID and all the applicable file IDs inside it. Directory determines the composition of its collection; Filesystem receives the Resource with the initial set already populated. The ownership rule is not limited to initial subscription: Filesystem must not take over listing the files inside Directory or resolving its effective collection. This does not prevent Filesystem from interpreting native events or matching them against known observed IDs.
 
 The exact listing depth and treatment of nested directory IDs, symlinks and inherited items must respect the existing Directory contract; their detailed mapping to the new observation semantics has not yet been decided.
 
@@ -170,11 +172,11 @@ observed_ids = {
 }
 ~~~
 
-When Filesystem receives an addition for `/app/style.css`, the new file is not yet in the set. But `/app` is. Filesystem matches the new file to the observed directory and sends `ADDED` for the file's path. Resource adds that ID and propagates the event.
+When Filesystem receives an addition for `/app/style.css`, the new file is not yet in the set. But `/app` is. Filesystem matches the new file to the observed directory and sends `ADDED` for the file's path. Membership matching is by actual path ancestry, not an arbitrary string prefix (for example, `/app2/file` is not inside `/app`). A file-only subscription does not acquire new siblings just because the native watcher is watching their common parent. Resource adds that ID and propagates the event.
 
 There is no new collection ID field in Resource, no extra collection subscription object and no need for a second set merely to keep an empty directory alive.
 
-When the last child is removed, the directory's own ID remains. Observation continues and newly added children can be observed. Only removal of the directory's own ID (and all remaining observed IDs, if any) or explicit unsubscribe ends observation.
+When the last child is removed, the directory's own ID remains. Observation continues and newly added children can be observed. Removing the directory's own ID ends observation of that collection. The Resource itself is released only when its entire observed set becomes empty, or on explicit unsubscribe.
 
 A file content change belongs to the file ID. Do not track or emit a synthetic parent-directory change merely because one of its files was modified. Directory observation concerns its membership as well as the files included in the observed set.
 
@@ -192,7 +194,9 @@ Filesystem watches physical changes and owns source-specific event matching, inc
 
 The existing Filesystem service also resolves effective namespace membership across inherited library roots. Directory, not Filesystem, owns the listing and effective namespace composition. Do not preserve that responsibility in two owners.
 
-The exact runtime handling of an inherited visible file changing, an overridden hidden file changing, or deletion of an override exposing an inherited file has not been settled for the new API. These existing cases must be considered explicitly rather than silently losing behavior. No new inheritance-resolution machinery is authorized here.
+The exact runtime handling of an inherited visible file changing, an overridden hidden file changing, or deletion of an override exposing an inherited file has not been settled for the new API. These existing cases must be considered explicitly rather than silently losing behavior. In particular, a change of physical membership is not automatically a change of effective namespace membership. If an added or moved-in subtree is reported without individual child additions, complete collection membership still has to come from Directory, not a new filesystem listing implementation in Filesystem. The exact handoff is open. No new inheritance-resolution machinery is authorized here.
+
+Existing Filesystem behavior also includes deferred change delivery during deployment (`defer_changes(root)`) and cache invalidation before notification. These capabilities are outside the proposed changes to collection ownership and must not be accidentally removed. Their adaptation to the new event mapping remains an implementation question.
 
 Keep the change kind from the source instead of reducing every source event to an undifferentiated changed path where the kind is meaningful. The agreed common event names are logical names, not a requirement that watchfiles use those exact names.
 
@@ -226,23 +230,23 @@ with a.services.Tracker.track_writes(existing_resource) as resource:
 
 When no Resource is supplied, the context creates one. When an existing Resource is supplied, its identity and upstream subscription are preserved. On successful exit, the collected IDs replace its previous set, not merely extend it. This is how recomputation replaces dependencies. Source observation follows the new set if the Resource is already subscribed; an inactive Resource stays inactive until a higher-level subscriber subscribes. An empty resulting set follows the agreed release rule.
 
-The discussion established successful replacement and preservation of prior dependencies on a failed recomputation. Do not publish an incomplete replacement set on exception.
+The discussion established successful replacement and preservation of prior dependencies on a failed read recomputation. Do not publish an incomplete read dependency replacement on exception. This does not imply that a tracking context is a transaction: an earlier successful write can survive a later exception. The treatment of an unsuccessful write-tracking block containing already committed writes has not been decided.
 
 Tracker collects dependencies, not a history of operations. In particular, track_writes observes the IDs of successful changes that survive; removed IDs do not remain tracked and their later reappearance does not restore observation.
 
-Local write tracking is scoped to the current execution context. Existing O behavior distinguishes the current thread and async task, other threads/tasks, remote changes and successful commits versus rolled-back changes. Preserve those distinctions. A notification received from another process is not a write performed by the local tracking context. Nested and concurrent scopes must not corrupt one another.
+Read and write tracking are scoped to the current execution context. Existing O behavior distinguishes the current thread and async task from other threads/tasks; write tracking also distinguishes local from remote changes and successful commits from rolled-back changes. Preserve those distinctions. A notification received from another process is not a write performed by the local tracking context. Nested and concurrent scopes must not corrupt one another. The existing read-tracking behavior includes reads in nested operations in the enclosing active scope as well as the nested scope. Preserve this behavior rather than tracking only the innermost scope. Tracking observes data access in the caller's context, not unrelated asynchronous watcher delivery.
 
 Read/write tracking of a file records the file's ID, not its parent directory. Explicit observation of a directory's composition is the Directory subscription described above. Do not turn every file access into observation of an entire collection.
 
-File and Directory perform filesystem access; filesystem tracking must include the actual accesses that satisfy the tracking contract. The precise read interception points (including already cached file/directory reads), write-success points and treatment of failed/partially successful filesystem operations are not yet fixed.
+File and Directory perform filesystem access; filesystem tracking must include the actual accesses that satisfy the tracking contract. For example, Directory currently owns the named-file write/copy operations, and a cached namespace attribute access may bypass File.read(). The precise read interception points (including already cached file/directory reads), write-success points, tracking of directory listings themselves and treatment of failed/partially successful filesystem operations are not yet fixed. A filesystem watcher notification alone cannot identify the caller that performed a write.
 
-The read-to-observation race between collecting dependencies and beginning observation is consciously deferred to a subsequent version. The present agreement does not require the earlier O-specific in-flight change verification mechanism or introduce a new snapshot/revision protocol to close that gap.
+The read-to-observation race between collecting dependencies and beginning observation is consciously deferred to a subsequent version. The present agreement does not require the earlier O-specific in-flight change verification mechanism or introduce a new snapshot/revision protocol to close that gap. This deferral does not relax the agreed membership, release, successful-write or context-isolation rules.
 
 ## 8. O
 
 O already has unique integer identities. It does not require a DataItem ancestor, a new identity system or changes to the internal persistent data classes.
 
-O's Resource observation is exact-ID based. Once a Resource is observing O IDs, its normal incoming events are `CHANGED` and `REMOVED`. There is no directory-style addition of new members to its set. The initial `ADDED` notification on subscription is still required by the common Resource contract. New dependencies discovered by recomputation are handled by Tracker's replacement operation, not by giving O filesystem collection semantics.
+O's Resource observation is exact-ID based. Once a Resource is observing O IDs, its incoming O observation events are `CHANGED` and `REMOVED`. No O ADDED event is used to extend an existing Resource's observed set. This does not mean O cannot create new objects: a class or collection can change, and a later tracked computation can discover different IDs. The initial `ADDED` notification on subscription is still required by the common Resource contract. New dependencies discovered by recomputation are handled by Tracker's replacement operation, not by giving O filesystem collection semantics.
 
 ### 8.1. Writes
 
@@ -266,7 +270,7 @@ Preserve existing read transparency and performance. The current O implementatio
 
 The old specialized `o.resources.Computed` is no longer required as a resource type. Filesystem and O both use ordinary Resource. Its old dependency ownership and subscription machinery must not survive as a parallel mechanism.
 
-Transport remains responsible for interprocess propagation. Adapt it to the revised Changes contract while preserving remote invalidation, local-only propagation where necessary, cache correctness and reconnect behavior. Do not introduce InnerChanges/OuterChanges or another intermediary to divide Changes solely for this purpose.
+Transport remains responsible for interprocess propagation. Adapt it to the revised Changes contract while preserving remote invalidation, local-only propagation where necessary, cache correctness and reconnect behavior. The existing Transport subscribes to all local committed changes, not to a finite set of IDs, and forwards them to peers; it must not echo remotely received changes. The revised finite-set Resource contract does not by itself specify that internal transport subscription. Its integration with Changes remains open; do not model a full-source subscription as an empty observed set and thereby release it, or introduce a wildcard ID without agreement. Do not introduce InnerChanges/OuterChanges or another intermediary to divide Changes solely for this purpose.
 
 ## 9. Writable, commands, Stream and Log
 
@@ -292,7 +296,7 @@ Stream cannot simply be replaced by an ordinary whole-file read/write API. Its n
 
 The problem with the previous architecture was the specialized read signature under a common Resource read method, together with treating a stream as a singular resource and other observations as sets.
 
-The agreement is that a stream is observed as an ordinary Resource with a set containing one file ID. MCP must still receive Resource notifications for a stream. There is no separate stream observation mechanism, no stream-specific DataManager, and no requirement for a second Resource hierarchy.
+The agreement is that Stream must be a Resource at the MCP boundary: a simple file Resource with `observed_ids` containing exactly its one backing file ID. MCP uses the Resource notification contract for streams. This is the singleton-set case of the ordinary observation architecture, not a singular observation contract. There is no separate stream observation mechanism, no stream-specific DataManager, and no requirement for a second Resource hierarchy.
 
 Conceptually:
 
@@ -300,9 +304,9 @@ Conceptually:
 observed_ids = {stream_file_path}
 ~~~
 
-Stream keeps its necessary specialized data access and storage semantics. The ordinary Resource represents its observation. The exact class composition/inheritance and the connection to MCP's stream read operation are not yet decided; do not infer that the old range-read API can be deleted.
+Stream keeps its necessary specialized data access and storage semantics. The exact class composition/inheritance and read API are not yet decided, but must satisfy the requirement that Stream be a Resource for MCP. Do not demote it to a data-only object at that boundary or infer that its range-read API can be deleted.
 
-The present Stream uses `tempfile.TemporaryFile`, which does not necessarily have an observable filesystem path. To observe it through Filesystem, its data file must have an observable identity/path. Also, closing a stream changes its logical state even when the bytes do not change: the existing close notification must be preserved as a CHANGED notification. The precise means of generating that notification is still open, as are the notification timing and temporary-file lifetime details. Do not introduce a new service solely to implement these details without demonstrating its necessity.
+The present Stream uses `tempfile.TemporaryFile`, which does not necessarily have an observable filesystem path. To observe it through Filesystem, its data file must have an observable identity/path. Also, closing a stream changes its logical state even when the bytes do not change: preserve the existing notification of closure. Closure is not removal of the observed file: the retained bytes remain readable. CHANGED is the applicable common event kind; the means of publishing it has not been agreed. The precise means of generating that notification is still open, as are the notification timing and temporary-file lifetime details. Do not introduce a new service solely to implement these details without demonstrating its necessity.
 
 ### 9.3. Log
 
@@ -310,20 +314,20 @@ Log specializes Stream with timestamp-indexed reads. It currently uses a second 
 
 Preserve this specialized read behavior. The index is implementation data belonging to Log; the agreement about a stream's ordinary one-file Resource does not require a separate observable Resource for its index.
 
-The detailed migration of Log, including the ordering of notification relative to publication of the index, has not been agreed. It must be considered along with Stream, not accidentally removed with Writable or Computed.
+The detailed migration of Log has not been agreed. Preserve the existing observable guarantee that both the byte data and its index have been published before consumers are notified. Log must be considered along with Stream, not accidentally removed with Writable or Computed.
 
 ## 10. Review of the six identified logical holes
 
 | Initial concern | Resolution |
 | --- | --- |
-| Identity collisions between managers | Global identity uniqueness already exists: physical path strings and O integers. |
+| Identity collisions between managers | Agreed invariant: globally unique physical path strings and O integers; no extra identity wrapper. Existing cross-fork O uniqueness requires verification (section 3). |
 | Matching an added file not yet present in the observed set | Directory's own ID is present; Filesystem matches membership and sends ADDED. |
 | Directory deletion can omit events for descendants | Filesystem sends REMOVED for all affected observed IDs; never clear unrelated dependencies in Resource. |
 | Resource retained despite having no subscriber | Observation begins only on upstream subscribe and ends on explicit unsubscribe or an empty observed set. |
 | Track writes loses information about deleted data | Intentional: Tracker tracks surviving identities, not history; deletion ends observation of that identity. |
 | Computed dependencies can change | Both tracking contexts take an existing Resource; replace its dependency set while preserving identity and subscriber. |
 
-These are resolved at the architectural-contract level. They do not establish that every implementation detail is solved or that the current code already implements the contract.
+These are the resolutions agreed during the discussion. They do not establish that every implementation detail is solved or that the current code already implements the contract. In particular the first resolution is conditional on the global identity invariant, not proof that existing O forks satisfy it.
 
 ## 11. Implementation scope
 
@@ -366,20 +370,46 @@ Explicit exclusions agreed in the discussion:
 
 ### Tests, documentation and later consumers
 
-Migrate the existing native tests in both repositories. In A this includes resource subscriptions, filesystem, directory, reloadable, stream, log and the obsolete Writable tests. In O this includes Tracker (including transparency, public API and write tracking), Computed, Changes, write tracking and Transport tests. Update the corresponding performance runners and architecture documentation when implementing the contract. Run the existing performance comparisons, particularly O ordinary access and tracked reads/writes; do not assume unchanged performance.
+Migrate the existing native tests in both repositories. The following existing paths are the review/verification scope, not a requirement to rewrite tests whose contracts remain unchanged.
+
+**A tests:**
+- `root/tests/test_resource_subscriptions.py`
+- `root/tests/test_filesystem.py`
+- `root/tests/test_directory.py`
+- `root/tests/test_reloadable.py`
+- `root/tests/test_stream_resource.py`
+- `root/tests/test_log_resource.py`
+- `root/tests/test_writable.py` (obsolete when Writable is removed)
+- `root/tests/_benchmark_stream.py`
+
+**O tests:**
+- `root/tests/test_tracker.py`
+- `root/tests/test_tracker_public_api.py`
+- `root/tests/test_tracker_transparency.py`
+- `root/tests/test_tracker_writes.py`
+- `root/tests/test_computed_resource.py`
+- `root/tests/test_write_tracking.py`
+- `root/tests/test_sync.py` (Changes tests on the current rename branch)
+- `root/tests/test_transport.py`
+- `root/tests/test_fork.py` (verify the identity and scope boundary)
+
+**O performance and documentation:** review `root/tests/_test_performance_tracker.py`, `root/tests/_test_performance_write_tracking.py`, `root/tests/_test_performance_sync.py`, `root/tests/_test_performance_sync_overhead.py`, `root/tests/_test_performance.py`, `docs/performance.txt`, `docs/architecture.tracker.md`, `docs/architecture.computed_resource.md`, `docs/architecture.sync.md`, `docs/architecture.transport.md` and `docs/architecture.public_api.md`. Reconcile obsolete descriptions rather than retaining parallel contracts. Follow repository benchmark requirements; preserve and measure ordinary O access as well as tracked reads/writes and change delivery. Verify any additional consumers before changing them.
+
+**Contract verification:** include mixed file/O sets, new directory members, file-only subscriptions, empty directories, deletion of one directory in a mixed set, release after the last removal, explicit unsubscribe, initial ADDED notifications, no automatic revival of an individually removed ID, replacement through an existing Resource, and inactive Resources not starting observation. Preserve context isolation, successful-commit-only write tracking, cache correctness, reload behavior, shared watcher lifecycle, independent stream readers, retention and close notifications. These checks exercise the agreed behavior; they do not authorize new mechanisms.
 
 MCP and Web must subsequently migrate from the previous Resource/read/subscription APIs, including the computed read boundary, file/directory resources, Stream/Log and command storage. They are not additional Core data managers. This document does not decide their precise migration implementation.
 
 ## 12. Open details (not decisions)
 
-The discussion deliberately left the following implementation details unresolved:
+The following are unresolved details, including compatibility questions identified when reviewing the current implementation. They are not additional architectural decisions:
 
+- Verification of global ID uniqueness across the intended observation scope, especially independent O forks (section 3).
 - Concrete event metadata schema, class-constant representation, source registration and upstream subscriber-ID notification/release API.
 - Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap.
-- Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks.
-- File/directory tracking interception points, including cached reads and failed/partial writes.
-- O-specific read interception integration with Core, prospective-ID observations, how the existing Changes publication distinguishes removal, and full invalidation on Transport reconnect.
-- Storage/access of a cached computed result and how MCP reads it after the removal of Computed and the common read signature.
+- Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks; complete membership for newly added subtrees without moving listing ownership into Filesystem.
+- File/directory tracking interception points, including cached reads, directory listing reads and failed/partial writes; handling already committed writes when a tracking block subsequently fails.
+- O-specific read interception integration with Core, prospective-ID observations, how the existing Changes publication distinguishes removal, full-source local commit propagation to Transport, and full invalidation on Transport reconnect.
+- Storage/access and invalidation of a cached computed result after removal of Computed, and the Resource/MCP read contract.
 - Stream's observable backing path, closure notification, publication ordering for Log, ownership of temporary files, and exact stream/MCP read integration.
 
 No proposed solution to these items is implied by recording them. The architecture's test is whether every existing necessary capability survives without redundant state, responsibility or mechanisms.
