@@ -59,20 +59,6 @@ class Resource(Module):
 			self.callback = None
 			DataManager.unsubscribe(self)
 
-	# A new computation replaces the entire dependency set of the same
-	# Resource. Sources receive the full sets; only they know whether a
-	# comparison is necessary. An empty set ends the observation.
-	# ----------------------------------------------------------------------
-	def replace(self, ids):
-		previous          = self.observed_ids
-		self.observed_ids = set(ids)
-
-		if self.callback is not None:
-			if not self.observed_ids:
-				self.callback = None
-
-			DataManager.replace(self, previous)
-
 	# Membership belongs here, not in each DataManager. CHANGED leaves it
 	# intact. Keep the callback long enough to deliver even the last removal.
 	# ----------------------------------------------------------------------
@@ -84,6 +70,12 @@ class Resource(Module):
 			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
 
 			if added or removed:
-				self.replace((self.observed_ids | added) - removed)
+				DataManager.unsubscribe(self)
+				self.observed_ids = (self.observed_ids | added) - removed
+
+				if self.observed_ids:
+					DataManager.subscribe(self)
+				else:
+					self.callback = None
 
 			callback(changes)
