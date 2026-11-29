@@ -35,13 +35,12 @@ class Resource(Module):
 	def subscribe(self, callback):
 		if callable(callback):
 			if self.callback is None:
-				if self.observed_ids:
-					self.callback = callback
-					DataManager.subscribe(self)
-					callback({
-						identifier: DataManager.ADDED
-						for identifier in self.observed_ids
-					})
+				self.callback = callback
+				DataManager.subscribe(self)
+				callback({
+					identifier: DataManager.ADDED
+					for identifier in self.observed_ids
+				})
 			else:
 				raise RuntimeError('Resource already has a subscriber')
 		else:
