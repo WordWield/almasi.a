@@ -144,6 +144,29 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 For explicit unsubscription, pass only IDs no longer observed by any remaining Resource. Subscription still receives the full ID set. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. The active dependency replacement mechanism remains undecided; the explicit unsubscription rule above does not settle it. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
+### 5.3. ChangeQueue: approved independent batching component
+
+The owner approved `a.ChangeQueue` as an ordinary `a.Module`, not a Singleton,
+with constructor `ChangeQueue(on_change, interval_ms=100)` and
+`submit(changes, group=None)`. `on_change(changes, group)` receives a coalesced
+dictionary on the instance's single worker. The window is configurable in
+milliseconds and defaults to 100 ms; O can use 0.1 ms to retain its old window.
+
+The component owns the blocking queue, first-event accumulation window,
+captured burst size and built-in coalescing. It merges adjacent equal groups
+and compatible ID-to-change dictionaries, preserving boundaries when the
+same ID has conflicting change kinds. It does not interpret group values,
+own subscribers, match Resources, invalidate caches or reference O/Transport.
+The producer queues the existing dictionary without copying or iterating it;
+submitted dictionaries and group values must not be mutated afterward.
+
+The implementation and precise lifecycle/error contract are documented in
+[architecture.change_queue.md](architecture.change_queue.md). This addition
+does not wire ChangeQueue into FileManager, replace Changes, introduce an
+ObjectManager wrapper, or change DataManager's approved observation contract.
+O event conversion, full invalidation, source integration and the existing
+sparse/dense matching performance remain separate integration work.
+
 ## 6. File-side DataManager and filesystem carriers
 
 ### FileManager review candidate

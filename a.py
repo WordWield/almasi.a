@@ -16,6 +16,7 @@ from .lib.imports             import Imports
 from .lib.reflection          import Reflection
 from .lib.reflection_meta     import ReflectionMeta
 from .lib.module              import Module
+from .lib.change_queue        import ChangeQueue
 from .lib.module_meta         import ModuleMeta
 from .lib.singleton           import Singleton
 from .lib.reloadable          import Reloadable, ReloadableModule, ReloadableSingleton
@@ -113,6 +114,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Reflection          = Reflection
 	ModuleMeta          = ModuleMeta
 	Module              = Module
+	ChangeQueue         = ChangeQueue
 	Logger              = Logger
 	Process             = Process
 	DataManager         = DataManager

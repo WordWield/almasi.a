@@ -1,0 +1,60 @@
+# Architecture: ChangeQueue
+
+`a.ChangeQueue` is an ordinary `a.Module`, not a Singleton. Each instance
+starts one daemon worker in its constructor and owns an independent queue.
+The class lives in `lib/change_queue.py` and is exported by `a.py`.
+It has no `initialize()` method, registry, dependency index or source-specific
+knowledge. DataManager and Resource retain ownership of observation.
+
+## Approved public contract
+
+- `ChangeQueue(on_change, interval_ms=100)`: start one worker. `on_change`
+  must be callable and accepts `(changes, group)`. `interval_ms` is a finite,
+  nonnegative int or float in milliseconds; booleans are rejected. The default
+  is 100 milliseconds, not the previous O window of 100 microseconds. An O
+  integration can select `interval_ms=0.1` to retain its previous window.
+- `submit(changes, group=None) -> None`: enqueue a nonempty dictionary mapping
+  opaque IDs to change-kind strings. An empty dictionary does nothing; other
+  input types raise TypeError. `group` is an opaque, equality-comparable value.
+  Adjacent groups compare by equality; the queue does not interpret them.
+
+```python
+from almasi import a
+
+queue = a.ChangeQueue(on_change=print, interval_ms=100)
+
+queue.submit({42: 'changed'}, group='source-one')
+queue.submit({42: 'changed', 57: 'changed'}, group='source-one')
+```
+
+## Coalescing and ordering
+
+The worker blocks on SimpleQueue.get() while idle. After the first event it
+waits the configured window once, captures the queue size and drains that
+finite burst. Continuous producers do not extend this window or the captured
+drain indefinitely. Actual latency also includes scheduling and receiver work.
+
+Within a burst, dictionaries from adjacent equal groups are combined when
+their overlapping IDs have equal change kinds. Distinct IDs and repeated
+identical changes merge. A different group or conflicting change kind flushes
+the accumulated dictionary first. For example, removal followed by addition
+of the same ID produces two ordered callbacks. The queue does not interpret
+the change-kind strings or reduce changes to a final state.
+
+The producer performs no ID traversal, copying, set union or callback. Passing
+a dictionary transfers its read-only use to the queue: callers must not
+mutate submitted dictionaries or group values afterward. The worker builds
+its own merged dictionary and never modifies the input dictionaries. Disjoint
+ID sets skip the per-ID conflict comparison. No subscriber matching or
+sparse/dense index is duplicated here. The worker drains the captured count
+directly instead of allocating an intermediate list of queued events.
+
+Callbacks run sequentially on the instance's worker, outside producer locks.
+A callback may submit more work; that work enters a later burst. A callback
+Exception is logged and subsequent batches are still delivered; failed
+batches are not retried. Slow callbacks delay delivery, not producer enqueueing.
+
+The worker lives for the process lifetime. There is no close, flush, shutdown
+sentinel, persistence or replay API. Queued work may be lost at process exit.
+This component does not yet replace O Changes or change FileManager's native
+watchfiles batching. Source integration and event conversion remain separate.
