@@ -5,9 +5,9 @@
 # Unify observation of all data sources through one active Resource list.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: The active Resource list and its lifecycle, change kinds and matching.
-# Delegates: ID-only observation and source-specific matching to subclasses;
-# observed membership and subscriber delivery to Resource.
+# Owns: Resource registration, matching dispatch and tracking lifecycle fan-out.
+# Delegates: Source observation and instrumentation to subclasses; observed
+# membership and delivery to Resource; scoped ID collection to Tracker.
 # ==============================================================================
 
 from .singleton import Singleton
@@ -39,6 +39,26 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	def _match(self, ids, changes):
 		raise NotImplementedError
+
+	# Enable source-specific read interception when needed.
+	# ----------------------------------------------------------------------
+	def _start_read_tracking(self):
+		return None
+
+	# Release source-specific read interception when no longer needed.
+	# ----------------------------------------------------------------------
+	def _end_read_tracking(self):
+		return None
+
+	# Enable source-specific write interception when needed.
+	# ----------------------------------------------------------------------
+	def _start_write_tracking(self):
+		return None
+
+	# Release source-specific write interception when no longer needed.
+	# ----------------------------------------------------------------------
+	def _end_write_tracking(self):
+		return None
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -77,3 +97,31 @@ class DataManager(Singleton):
 
 			if matched:
 				resource.receive_updates(matched)
+
+	# Notify every loaded source when a read tracking scope starts.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def start_read_tracking(cls):
+		for manager in DataManager.__subclasses__():
+			manager()._start_read_tracking()
+
+	# Notify every loaded source when a read tracking scope ends.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def end_read_tracking(cls):
+		for manager in DataManager.__subclasses__():
+			manager()._end_read_tracking()
+
+	# Notify every loaded source when a write tracking scope starts.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def start_write_tracking(cls):
+		for manager in DataManager.__subclasses__():
+			manager()._start_write_tracking()
+
+	# Notify every loaded source when a write tracking scope ends.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def end_write_tracking(cls):
+		for manager in DataManager.__subclasses__():
+			manager()._end_write_tracking()

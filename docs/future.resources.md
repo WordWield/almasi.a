@@ -144,6 +144,35 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 For explicit unsubscription, pass only IDs no longer observed by any remaining Resource. Subscription still receives the full ID set. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. The active dependency replacement mechanism remains undecided; the explicit unsubscription rule above does not settle it. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
+### 5.2.1. Tracking lifecycle (owner approved)
+
+Tracker remains a separate Core service. DataManager exposes four class methods,
+each taking no arguments and returning None:
+
+| Method | Source hook |
+| --- | --- |
+| `start_read_tracking()` | `_start_read_tracking()` |
+| `end_read_tracking()` | `_end_read_tracking()` |
+| `start_write_tracking()` | `_start_write_tracking()` |
+| `end_write_tracking()` | `_end_write_tracking()` |
+
+Each method synchronously calls the corresponding private hook on every loaded
+direct DataManager subclass's canonical singleton, using the same native
+discovery as subscription. The default hooks do nothing; FileManager inherits
+them unchanged. ObjectManager owns installation and removal of O-specific read
+interceptors, preserving overlapping and nested read scopes. It need not
+override write hooks unless source-specific instrumentation is necessary.
+
+Tracker calls the matching start and end methods on entry and exit of each
+tracking scope, including exit after an exception. Tracker owns context
+isolation, ID collection and Resource dependency replacement; DataManager does
+not acquire those responsibilities. No mode flag, extra registration,
+context-manager wrapper or tracking state is introduced into DataManager.
+Source exceptions propagate; failure recovery for partially started scopes and
+sources loaded during an active scope still need verification with Tracker
+integration. These hooks are infrastructure APIs for Tracker, not application
+calls. Source recording methods remain pending approval.
+
 ### 5.3. ChangeQueue: approved independent batching component
 
 The owner approved `a.ChangeQueue` as an ordinary `a.Module`, not a Singleton,
@@ -320,7 +349,7 @@ The following entry points were checked against the existing source code. They d
 | Producer | Existing entry point | Available information and limitation |
 | --- | --- | --- |
 | watchfiles | [Existing Filesystem `_watch()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/root/services/filesystem.py#L137) | Native batches of `(change, path)` pairs. `added`, `modified`, `deleted` are already available but the old consumer drops the change kind. The replacement subclass can directly consume these batches and invoke `DataManager.receive_updates(changes)` with the common representation. Matching directory membership, effective namespaces and complete subtree changes still requires the agreed source-specific handling. |
-| O read interception | [Tracker `_record()` and `_record_id()`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/tracker.py#L69) | Existing integer owner IDs and scoped read interception, including cached reads. No new O field interception mechanism is needed. How to install and remove the existing interceptors from the common Core tracking scope remains open. |
+| O read interception | [Tracker `_record()` and `_record_id()`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/tracker.py#L69) | Existing integer owner IDs and scoped read interception, including cached reads. No new O field interception mechanism is needed. Installation/removal is delegated through the DataManager tracking hooks in section 5.2.1; source recording remains open. |
 | O committed writes | [Changes `publish_change(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L259) | Synchronous publication after a successful commit, before asynchronous notification. Already receives a batch of IDs (or `None`) and a local/remote flag. This is the point for local write recording, not the asynchronous delivery worker. `MemoryBatch` already publishes committed IDs; no Memory change is required for this tracking entry point. The current batch does not distinguish CHANGED from REMOVED. |
 | O observation delivery | [Changes `_update(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L97) | Existing delivery path for local and remote invalidation, with remote cache invalidation before dispatch. This is an existing private method, not the proposed public DataManager contract. The current ID-only event and full invalidation `None` are insufficient to express all new event semantics without resolving the open questions. |
 | File reads | [File `load()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/file.py#L45) | File already knows its canonical path and `load()` serves both cached and uncached content. However, [Directory `__getattr__()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/directory.py#L38) stores the resolved value in `__dict__`; later attribute reads bypass File.load(). Recording reads only from File.load() would therefore not provide complete filesystem read tracking. |
@@ -348,7 +377,7 @@ Changes observes writes; it cannot discover which cached attributes were read. O
 
 Keep the O-specific read interception on the O side, and use the common Core Tracker for the collected identities and Resource lifecycle. Do not reproduce the read interception in generic Core, and do not change the O data classes just to introduce a shared abstraction.
 
-`root/services/tracker.py` therefore retains only the necessary O-specific read interception responsibility; the generic scope/Resource machinery moves to Core. Its exact integration point with Core Tracker has not been finalized.
+O-specific read interception moves from `root/services/tracker.py` into ObjectManager, through the agreed DataManager tracking hooks in section 5.2.1. The generic scope/Resource machinery belongs in Core Tracker. The O Tracker is removed once its consumers migrate. The source recording contract remains open.
 
 Preserve existing read transparency and performance. The current O implementation also handles prospective identities and class membership observations; verify those use cases against the agreed new lifetime rule rather than assuming that they are equivalent to ordinary reads of existing objects.
 
@@ -504,7 +533,7 @@ Use the Changes rename from O PR #25 as the architectural baseline.
 | File | Intended change |
 | --- | --- |
 | `root/services/changes.py` (final module name pending) | Integrate the O-side DataManager subclass with existing committed change publication and local write tracking. The proposed ObjectManager name is not approved. |
-| `root/services/tracker.py` | Retain only O-specific read interception and integrate with Core Tracker. |
+| `root/services/tracker.py` | Move O-specific read interception into ObjectManager; remove O Tracker after migration to Core Tracker. |
 | `root/services/transport.py` | Adapt existing change propagation to the new contract. |
 | `root/resources/computed.py` | Delete the specialized resource type; use ordinary Resource. |
 
