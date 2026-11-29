@@ -234,19 +234,17 @@ File owns its file access; Directory owns its namespace and collection behavior.
 
 The implemented local cache controls are available on A, Directory and File. Caching is enabled by default. Call `turn_cache_off()` to clear and disable the cache owned by that instance, and `turn_cache_on()` to enable lazy caching on subsequent reads. Both methods take no arguments and return None. The framework flag is `__cache_enabled__`; use the methods rather than assigning the flag directly, because disabling also clears existing cached values.
 
-A and Directory control realized namespace attributes, not the resolved carriers in `__children__`. File controls its loaded content and clears its existing hash state on disabling. The switches are independent, non-recursive and do not change other faces, Python module identity in sys.modules, or subscriptions. Existing references to previously returned values are not refreshed.
+A controls its realized namespace attributes. Directory controls its realized namespace attributes and recursively switches the carriers returned by its existing list and the already resolved carriers in its child cache. Newly resolved children of a cache-disabled Directory also have caching disabled. File controls its loaded content and clears its existing hash state on disabling. Carrier caches in `__children__` are retained. The switches do not change Python module identity in sys.modules or subscriptions. Existing references to previously returned values are not refreshed.
 
-For example, to bypass both local cache levels for an existing Directory and one of its File carriers:
+For example, disable caching for a directory and its contents, then restore it:
 
 ~~~python
 directory.turn_cache_off()
-file.turn_cache_off()
-value = file.read()
-file.turn_cache_on()
+value = directory.notes
 directory.turn_cache_on()
 ~~~
 
-Automatic observation and tracking integration, inherited bindings, aliases, recursive directory coverage and overlapping subscription lifetimes are not implemented by this step.
+Automatic observation and tracking integration, cross-face aliases, cyclic directory links and overlapping subscription lifetimes remain outside this step.
 
 ### 6.2. Explicit observation
 

@@ -94,6 +94,9 @@ class Directory(FilesystemResource):
 				if value is not None:
 					self.__children__[name] = value
 
+			if value is not None and not self.__cache_enabled__:
+				value.turn_cache_off()
+
 		if value is not None:
 			value._namespace_lib = self._namespace_lib
 
@@ -186,9 +189,10 @@ class Directory(FilesystemResource):
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Bypass realized namespace values while preserving resolved carriers.
+	# Disable cached values throughout the directory and its resolved children.
 	# ----------------------------------------------------------------------
 	def turn_cache_off(self):
+		items = set(self.list()) | set(self.__children__.values())
 		self.__cache_enabled__ = False
 
 		for name in self.__cached_names__:
@@ -196,10 +200,16 @@ class Directory(FilesystemResource):
 
 		self.__cached_names__.clear()
 
-	# Resume memoizing realized namespace values on subsequent reads.
+		for item in items:
+			item.turn_cache_off()
+
+	# Resume caching throughout the directory and its resolved children.
 	# ----------------------------------------------------------------------
 	def turn_cache_on(self):
 		self.__cache_enabled__ = True
+
+		for item in set(self.list()) | set(self.__children__.values()):
+			item.turn_cache_on()
 
 	# Preserve the established public carrier-type predicate.
 	# ----------------------------------------------------------------------

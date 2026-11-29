@@ -445,7 +445,13 @@ class TestFilesystem(a.Tester):
 				face.turn_cache_off()
 				assert not face.__cache_enabled__
 				assert 'notes' not in face.__dict__
-				assert face.notes is first
+				if isinstance(face, a.Directory):
+					assert not file.__cache_enabled__
+					assert face.notes == first
+					assert face.notes is not first
+				else:
+					assert face.notes is first
+
 				assert 'notes' not in face.__dict__
 				assert face.__children__['notes'] is file
 
@@ -467,6 +473,37 @@ class TestFilesystem(a.Tester):
 				assert face.__cache_enabled__
 				assert face.notes is face.__dict__['notes']
 				assert face.__children__['notes'] is file
+
+	# Verify recursive switching and newly resolved members of an uncached directory.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_directory_cache_switches(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.cache_switches')
+			nested    = directory.mkdir('nested')
+
+			nested.write('notes.json', {'version': 1})
+			first = nested.notes
+			file  = nested.__children__['notes']
+
+			directory.turn_cache_off()
+			assert not nested.__cache_enabled__
+			assert not file.__cache_enabled__
+			assert nested.notes == first
+			assert nested.notes is not first
+
+			nested.write('new.json', {'version': 2})
+			assert nested.new == {'version': 2}
+			new = nested.__children__['new']
+			assert not new.__cache_enabled__
+			assert nested.new is not nested.new
+
+			directory.turn_cache_on()
+			assert nested.__cache_enabled__
+			assert file.__cache_enabled__
+			assert new.__cache_enabled__
+			assert nested.notes is nested.notes
+			assert nested.new is nested.new
 
 	# A parent mutation must also refresh a child's previously resolved path.
 	# ----------------------------------------------------------------------
