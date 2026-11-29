@@ -482,7 +482,7 @@ class TestFilesystem(a.Tester):
 				assert isinstance(item, a.Module)
 				assert not isinstance(item, a.Resource)
 
-	# Verify explicit subscriptions create Resources and disable carrier caching.
+	# Verify explicit subscriptions preserve namespace caching.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_filesystem_item_subscription(cls):
@@ -492,6 +492,7 @@ class TestFilesystem(a.Tester):
 			nested.write('notes.json', 1)
 			file     = nested.list()[0]
 			callback = Mock()
+			cached   = nested.notes
 
 			with patch.object(a.DataManager, 'subscribe') as subscribe:
 				resource = file.subscribe(callback)
@@ -507,8 +508,9 @@ class TestFilesystem(a.Tester):
 					directory.get_path(), nested.get_path(), file.get_path()
 				}
 				assert resource.callback is callback
-				assert not directory.__cache_enabled__
-				assert not nested.__cache_enabled__
+				assert directory.__cache_enabled__
+				assert nested.__cache_enabled__
+				assert nested.__dict__['notes'] is cached
 				subscribe.assert_called_once_with(resource)
 
 	# Verify recursive listing applies the mask without pruning subdirectories.

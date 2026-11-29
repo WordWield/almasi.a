@@ -38,14 +38,13 @@ class FilesystemItem(Module):
 	# PUBLIC METHODS
 	# ==========================================================================
 
-	# Observe the carrier and its discoverable descendants without cached content.
+	# Observe the carrier and its discoverable descendants.
 	# ----------------------------------------------------------------------
 	def subscribe(self, callback):
 		ids = [self.get_path()]
 
 		if self.is_directory():
 			ids.extend(item.get_path() for item in self.list(recursive=True))
-			self.turn_cache_off()
 
 		resource = Resource(ids)
 		resource.subscribe(callback)
