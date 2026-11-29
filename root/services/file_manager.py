@@ -42,47 +42,44 @@ class FileManager(a.DataManager):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Deliver native events and transfer nested registrations after observation starts.
+	# Deliver native filesystem changes and release deleted registrations.
 	# ----------------------------------------------------------------------
 	async def _watch(self, root):
 		task, registered = self._watchers[root]
-		covered = {other for other in self._watchers if other != root and os.path.commonpath((other, root)) == root}
 
 		try:
 			async for changes in awatch(
 				root,
-				watch_filter     = None,
-				debounce         = 100,
-				step             = 50,
-				rust_timeout     = 500,
-				yield_on_timeout = True
+				watch_filter = None,
+				debounce     = 100,
+				step         = 50
 			):
-				for other in covered:
-					if other in self._watchers:
-						nested_task, nested_paths = self._watchers.pop(other)
-						registered.update(nested_paths)
-						nested_task.cancel()
-				covered.clear()
+				self.receive_updates(changes)
+				deleted = {event for event in changes if event[0] == Change.deleted}
 
-				if changes:
-					self.receive_updates(changes)
-					deleted = {event for event in changes if event[0] == Change.deleted}
-
-					if deleted:
-						self._remove_paths(self._match(registered, deleted).keys())
+				if deleted:
+					self._remove_paths(self._match(registered, deleted).keys())
 		finally:
 			if self._watchers.get(root, (None,))[0] is task:
 				self._watchers.pop(root)
 
-	# Attach requested IDs to a covering watcher or start a new watcher.
+	# Attach requested IDs to a covering watcher or replace covered watchers.
 	# ----------------------------------------------------------------------
 	def _add_paths(self, paths):
 		for path in sorted(paths, key=len):
 			directory = os.path.dirname(path)
-			root      = min((root for root in self._watchers if os.path.commonpath((root, directory)) == root), key=len, default=directory)
+			root      = next((root for root in self._watchers if os.path.commonpath((root, directory)) == root), directory)
 
 			if root not in self._watchers:
-				self._watchers[root] = (self._loop.create_task(self._watch(root)), set())
+				registered = set()
+
+				for other in tuple(self._watchers):
+					if os.path.commonpath((root, other)) == root:
+						task, nested_paths = self._watchers.pop(other)
+						registered.update(nested_paths)
+						task.cancel()
+
+				self._watchers[root] = (self._loop.create_task(self._watch(root)), registered)
 
 			self._watchers[root][1].add(path)
 
