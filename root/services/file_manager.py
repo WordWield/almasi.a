@@ -42,30 +42,47 @@ class FileManager(a.DataManager):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Deliver native events and release observation of physically removed IDs.
+	# Deliver native events and transfer nested registrations after observation starts.
 	# ----------------------------------------------------------------------
 	async def _watch(self, root):
-		async for changes in awatch(root, watch_filter=None, debounce=100, step=50, rust_timeout=500):
-			self.receive_updates(changes)
-			deleted = {event for event in changes if event[0] == Change.deleted}
+		task, registered = self._watchers[root]
+		covered = {other for other in self._watchers if other != root and os.path.commonpath((other, root)) == root}
 
-			if deleted:
-				self._remove_paths(self._match(self._watchers[root][1], deleted).keys())
+		try:
+			async for changes in awatch(
+				root,
+				watch_filter     = None,
+				debounce         = 100,
+				step             = 50,
+				rust_timeout     = 500,
+				yield_on_timeout = True
+			):
+				for other in covered:
+					if other in self._watchers:
+						nested_task, nested_paths = self._watchers.pop(other)
+						registered.update(nested_paths)
+						nested_task.cancel()
+				covered.clear()
 
-	# Attach requested IDs to covering watchers and absorb nested watchers.
+				if changes:
+					self.receive_updates(changes)
+					deleted = {event for event in changes if event[0] == Change.deleted}
+
+					if deleted:
+						self._remove_paths(self._match(registered, deleted).keys())
+		finally:
+			if self._watchers.get(root, (None,))[0] is task:
+				self._watchers.pop(root)
+
+	# Attach requested IDs to a covering watcher or start a new watcher.
 	# ----------------------------------------------------------------------
 	def _add_paths(self, paths):
 		for path in sorted(paths, key=len):
-			directory = path if os.path.isdir(path) else os.path.dirname(path)
-			root      = next((root for root in self._watchers if os.path.commonpath((root, directory)) == root), directory)
+			directory = os.path.dirname(path)
+			root      = min((root for root in self._watchers if os.path.commonpath((root, directory)) == root), key=len, default=directory)
 
 			if root not in self._watchers:
-				covered = {other for other in self._watchers if os.path.commonpath((other, root)) == root}
 				self._watchers[root] = (self._loop.create_task(self._watch(root)), set())
-				for other in covered:
-					task, registered = self._watchers.pop(other)
-					self._watchers[root][1].update(registered)
-					task.cancel()
 
 			self._watchers[root][1].add(path)
 
@@ -81,12 +98,18 @@ class FileManager(a.DataManager):
 	# Start physical observation of the requested filesystem identities.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
-		self._loop.call_soon_threadsafe(self._add_paths, {identifier for identifier in ids if isinstance(identifier, str)})
+		paths = {identifier for identifier in ids if isinstance(identifier, str)}
+
+		if paths:
+			self._loop.call_soon_threadsafe(self._add_paths, paths)
 
 	# Release physical observation of filesystem identities no longer needed.
 	# ----------------------------------------------------------------------
 	def _unsubscribe(self, ids):
-		self._loop.call_soon_threadsafe(self._remove_paths, {identifier for identifier in ids if isinstance(identifier, str)})
+		paths = {identifier for identifier in ids if isinstance(identifier, str)}
+
+		if paths:
+			self._loop.call_soon_threadsafe(self._remove_paths, paths)
 
 	# Match native filesystem events to observed IDs and express Almasi changes.
 	# ----------------------------------------------------------------------
