@@ -51,7 +51,10 @@ class Resource(Module):
 
 	# Maintain observed membership and deliver relevant changes to the subscriber.
 	# ----------------------------------------------------------------------
-	def receive_updates(self, changes):
+	def receive_updates(
+		self,
+		changes  # dict[str | int, str]: ID -> 'added' | 'removed' | 'changed'
+	):
 		callback = self.callback
 
 		if callback is not None:
