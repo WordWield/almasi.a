@@ -11,12 +11,12 @@ import weakref
 
 from fnmatch import fnmatchcase
 
-from .filesystem_item import FilesystemItem
+from .filesystem_resource import FilesystemResource
 from .file     import File
 from .imports import Imports
 
 
-class Directory(FilesystemItem):
+class Directory(FilesystemResource):
 
 	# Weak references keep namespace tracking from extending object lifetimes.
 	__namespace_faces__ = weakref.WeakSet()
@@ -189,23 +189,14 @@ class Directory(FilesystemItem):
 	def is_directory(self):
 		return True
 
-	# List matching carriers without loading their contents.
+	# List direct resources matching a filename mask without loading them.
 	# ----------------------------------------------------------------------
-	def list(
-		self,
-		mask      = '*',
-		recursive = False
-	):
-		items = []
-
-		for item in self:
-			if fnmatchcase(item.get_name(), mask):
-				items.append(item)
-
-			if recursive and item.is_directory():
-				items.extend(item.list(mask, recursive=True))
-
-		return items
+	def list(self, mask='*'):
+		return [
+			resource
+			for resource in self
+			if fnmatchcase(resource.get_name(), mask)
+		]
 
 	# Join relative components without creating or requiring the result.
 	# ----------------------------------------------------------------------

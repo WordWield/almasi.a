@@ -4,10 +4,10 @@
 # Load and memoize content for a filesystem resource.
 # ==============================================================================
 
-from .filesystem_item import FilesystemItem
+from .filesystem_resource import FilesystemResource
 
 
-class File(FilesystemItem):
+class File(FilesystemResource):
 
 	# ==========================================================================
 	# FRAMEWORK METHODS

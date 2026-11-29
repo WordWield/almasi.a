@@ -30,7 +30,7 @@ class Resource(Module):
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Start observation and deliver source notifications to one subscriber.
+	# Start observation and deliver the initial ID set to one subscriber.
 	# ----------------------------------------------------------------------
 	def subscribe(self, callback):
 		if callable(callback):

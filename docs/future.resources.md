@@ -85,7 +85,7 @@ Here "upstream" means the higher-level consumer of Resource notifications (for e
 
 Creation of a Resource, including leaving a tracking context that creates a new Resource, does not start observation. A newly constructed Resource may have an empty set while its dependencies are being collected; this is not an active observation. Observation begins when the higher-level subscriber calls `resource.subscribe(callback)`. The Resource must not silently skip subscription or callback registration because its initial `observed_ids` is empty. Resource checks for an empty set when receiving updates.
 
-Initial `ADDED` notification belongs to FileManager, not the common DataManager or Resource. It describes initial file membership, including an observed directory's own ID, rather than a physical creation event. O subscriptions do not generate ADDED. DataManager must retain source-independent registration and delivery; the initial notification must reach the newly subscribed Resource without broadcasting fictitious additions to existing Resources. The private `_subscribe(ids)` hook returns an initial change dictionary or None. DataManager delivers a nonempty result directly to the newly registered Resource. FileManager returns ADDED for the supplied string IDs; ObjectManager returns None. No synthetic additions are broadcast to other subscribers.
+Initial `ADDED` notification belongs to FileManager, not the common DataManager or Resource. It describes initial file membership, including an observed directory's own ID, rather than a physical creation event. O subscriptions do not generate ADDED. DataManager must retain source-independent registration and delivery; the initial notification must reach the newly subscribed Resource without broadcasting fictitious additions to existing Resources. The precise source-hook return/delivery contract is pending owner review.
 
 Observation ends in either case:
 
@@ -124,7 +124,7 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 
 | Method | Caller and responsibility | Status |
 | --- | --- | --- |
-| `subscribe(resource)` | Register the Resource, call source subscription hooks with its full ID set and deliver nonempty initial change mappings returned by the sources to that Resource. | Implemented; native verification pending. |
+| `subscribe(resource)` | Register the Resource and call source subscription hooks with its full ID set. Initial file notifications originate in FileManager; exact targeted delivery is pending review. | Agreed ownership; delivery detail open. |
 | `unsubscribe(resource)` | Remove the Resource from the common active list and pass only IDs no longer observed by any remaining Resource to source unsubscription hooks. | Agreed. |
 | `receive_updates(changes)` | Source-specific subclasses pass native event batches directly to the common matching/delivery operation; `_match()` returns the common ID-to-change-type dictionary. | Agreed. |
 
@@ -228,25 +228,27 @@ Preserve the common carrier identity:
 
 Remove the old inherited observation hook and callback subscription delegation. Do not add a separate universal DataItem class, nor define a base method simply to give two distinct implementations the same name.
 
-File owns its file access; Directory owns its namespace and collection behavior. Their common FilesystemItem inherits Module rather than Resource and provides `get_ids()` and `subscribe(callback)`. The latter returns an ordinary, subscribed Resource. No source-specific subscription handle is introduced.
+File owns its file access; Directory owns its namespace and collection behavior. Both provide `subscribe()`, but the methods create different initial observed sets. The methods return ordinary Resources, not active observer handles.
 
 ### 6.2. Explicit observation
 
 Intended usage:
 
 ~~~python
-resource = file.subscribe(callback)
+resource = file.subscribe()
+resource.subscribe(callback)
 ~~~
 
 A file observation begins with the file's own path as its only observed ID.
 
 ~~~python
-resource = directory.subscribe(callback)
+resource = directory.subscribe()
+resource.subscribe(callback)
 ~~~
 
 Directory provides its own listing for subscription: the directory's own ID and all the applicable file IDs inside it. Directory determines the composition of its collection; the base DataManager receives the Resource with the initial set already populated; its file-side subclass receives only IDs. The ownership rule is not limited to initial subscription: the manager must not take over listing the files inside Directory or resolving its effective collection. This does not prevent the manager from interpreting native events or matching them against known observed IDs.
 
-`FilesystemItem.get_ids()` returns a flat list of canonical path strings, including its own path. A File returns a one-element list. A Directory includes the carriers returned by `Directory.list(recursive=True)`, including nested directory IDs. `Directory.list(mask='*', recursive=False)` returns carriers matching the filename mask, without loading contents; recursive traversal also enters directories whose names do not match the mask. The default preserves existing direct listing behavior. `subscribe(callback)` constructs a Resource from these IDs and calls its common subscribe method. Callback receives the ID-to-change mapping. Use `resource.unsubscribe()` to stop observation. The initial implementation uses existing native iteration; effective inherited membership, symlink cycles, unsupported file types and subtree admission still require review.
+The exact listing depth and treatment of nested directory IDs, symlinks and inherited items must respect the existing Directory contract; their detailed mapping to the new observation semantics has not yet been decided.
 
 ### 6.3. New files and directory identity
 
@@ -338,7 +340,7 @@ Read and write tracking are scoped to the current execution context. Existing O 
 
 Read/write tracking of a file records the file's ID, not its parent directory. Explicit observation of a directory's composition is the Directory subscription described above. Do not turn every file access into observation of an entire collection.
 
-FileManager owns all four tracking lifecycle hooks. It temporarily instruments File.load, Directory.__iter__, and cached file attribute lookup on Directory and the base library A. Content reads record the file ID; directory iteration records its directory ID. Successful Directory.write and Directory.copy record the canonical destination path after the original operation returns; failures do not record a successful write. Overlapping read/write scopes have independent counts and restore original methods on final exit. Tracker itself is unchanged. Core loads FileManager before subclass discovery; its watcher loop starts only when physical paths are subscribed. Directory.mkdir, link, direct module imports, directory-valued cache access, partial writes and complete effective namespace semantics remain to be reviewed. A filesystem watcher notification alone cannot identify the caller that performed a write.
+File and Directory perform filesystem access; filesystem tracking must include the actual accesses that satisfy the tracking contract. For example, Directory currently owns the named-file write/copy operations, and a cached namespace attribute access may bypass File.read(). The precise read interception points (including already cached file/directory reads), write-success points, tracking of directory listings themselves and treatment of failed/partially successful filesystem operations are not yet fixed. A filesystem watcher notification alone cannot identify the caller that performed a write.
 
 The read-to-observation race between collecting dependencies and beginning observation is consciously deferred to a subsequent version. The present agreement does not require the earlier O-specific in-flight change verification mechanism or introduce a new snapshot/revision protocol to close that gap. This deferral does not relax the agreed membership, release, successful-write or context-isolation rules.
 
@@ -539,8 +541,8 @@ The following implementation choices are subject to the owner's review:
   changes dictionary; attempting to subscribe twice raises RuntimeError.
   Subscription does not silently skip an empty initial ID set. Resource detects
   empty IDs in `receive_updates()` and calls `unsubscribe()` itself.
-  Initial ADDED generation belongs to FileManager. DataManager delivers the
-  source hook's returned mapping to the new Resource; it does not generate events.
+  Initial ADDED generation belongs to FileManager. The current DataManager
+  does not generate it; FileManager's targeted delivery remains to be agreed.
 - Tracker's recording integration and concurrent dependency replacement verification
   are pending owner approval. Its two agreed entry points are explicit
   NotImplementedError stubs until these contracts are resolved. The policy
@@ -626,9 +628,9 @@ The following are unresolved details, including compatibility questions identifi
 
 - Global ID uniqueness across independent O forks: explicitly deferred until after implementation (section 3); do not invent a solution during the current refactoring.
 - Final symmetric, distinct source-manager names that avoid A/O inherited namespace shadowing; FileManager/ObjectManager are proposals only.
-- Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap. Initial file membership notifications belong to FileManager; targeted delivery through the existing subscription path is implemented, with native verification pending.
+- Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap. Initial file membership notifications belong to FileManager; targeted delivery through the existing subscription path is pending review.
 - Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks; complete membership for newly added subtrees without moving listing ownership into the file-side manager.
-- Verify filesystem tracking for cached file reads, directory iteration and successful write/copy. Remaining access paths (mkdir, link, direct module imports and directory-valued cache access), failed/partial writes and already committed writes in a failing tracking block need review.
+- File/directory tracking interception points, including cached reads, directory listing reads and failed/partial writes; handling already committed writes when a tracking block subsequently fails.
 - O-specific read interception integration with Core, prospective-ID observations, full-source local commit propagation to Transport, and full invalidation on Transport reconnect. O requires only CHANGED notifications, including deletion. The approved recording callables accept both single IDs and collections and ignore None.
 - Storage/access and invalidation of a cached computed result after removal of Computed, and the Resource/MCP read contract.
 - Stream's observable backing path, closure notification, publication ordering for Log, ownership of temporary files, and exact stream/MCP read integration.
