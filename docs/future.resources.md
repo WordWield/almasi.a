@@ -344,6 +344,26 @@ File and Directory perform filesystem access; filesystem tracking must include t
 
 The read-to-observation race between collecting dependencies and beginning observation is consciously deferred to a subsequent version. The present agreement does not require the earlier O-specific in-flight change verification mechanism or introduce a new snapshot/revision protocol to close that gap. This deferral does not relax the agreed membership, release, successful-write or context-isolation rules.
 
+### 7.2.1. Tracker review implementation
+
+The common Tracker now maintains separate read and write stacks of ID sets in
+thread-local storage, keyed by the current asyncio task (or None for ordinary
+synchronous execution) and operation. Empty stacks are removed on scope exit.
+The supplied recording callables accept a single int/str ID or a repeatable
+collection of IDs. Sources report accesses in the caller's context. Source
+instrumentation uses the agreed four DataManager lifecycle methods.
+
+The review implementation yields an ordinary Resource, replaces the observed
+set on successful completion for an inactive Resource, and leaves an unchanged
+active dependency set untouched. Changing an active dependency set explicitly
+raises NotImplementedError until its replacement contract is approved. A failed
+scope does not publish a new dependency set; the final policy for already
+committed writes in a failing scope remains open. None is not an accepted
+recording ID or collection; its O-specific full-invalidation interpretation
+must be settled before connecting that producer. The actual write producer,
+removal semantics, filesystem access recording, and partial-start recovery
+remain unfinished. This is not a completed tracking implementation.
+
 ### 7.3. Verified existing producers and remaining gaps
 
 The following entry points were checked against the existing source code. They demonstrate which observations are already available without adding a new interception mechanism; they do not establish that all new contracts are implemented.
