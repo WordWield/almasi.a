@@ -25,6 +25,16 @@ class DataManager(Singleton):
 	# PRIVATE METHODS
 	# ======================================================================
 
+	# Provide the current observed IDs for physical watcher management (called by subclass).
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _get_observed_ids(cls):
+		return {
+			identifier
+			for resource in DataManager._resources
+			for identifier in resource.observed_ids
+		}
+
 	# Let sources start physical observation of newly requested IDs.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
