@@ -47,13 +47,10 @@ class FileManager(a.DataManager):
 	async def _watch(self, root):
 		async for changes in awatch(root, watch_filter=None, debounce=100, step=50, rust_timeout=500):
 			self.receive_updates(changes)
-			deleted = {os.path.realpath(path) for change, path in changes if change == Change.deleted}
+			deleted = {event for event in changes if event[0] == Change.deleted}
 
 			if deleted:
-				self._remove_paths({
-					path for path in self._watchers[root][1]
-					if any(os.path.commonpath((path, item)) == item for item in deleted)
-				})
+				self._remove_paths(self._match(self._watchers[root][1], deleted).keys())
 
 	# Attach requested IDs to covering watchers and absorb nested watchers.
 	# ----------------------------------------------------------------------
