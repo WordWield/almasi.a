@@ -56,7 +56,7 @@ class Resource(Module):
 
 	# Maintain observed membership and deliver relevant changes to the subscriber.
 	# ----------------------------------------------------------------------
-	def update(self, changes):
+	def receive_updates(self, changes):
 		callback = self.callback
 
 		if callback is not None:
