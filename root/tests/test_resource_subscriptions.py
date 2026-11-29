@@ -72,6 +72,7 @@ class TestResourceSubscriptions(a.Tester):
 		assert a.Directory(a, os.path.dirname(__file__), 'almasi.tests').is_directory() is True
 		assert a.File.subscribe is a.Directory.subscribe is a.FilesystemResource.subscribe
 		assert not hasattr(a.Directory, 'load')
+		assert not hasattr(a.File, 'load')
 		assert a.File.read is not a.Resource.read
 		assert a.Directory.read is not a.Resource.read
 
@@ -235,7 +236,7 @@ class TestResourceSubscriptions(a.Tester):
 			path      = directory.join('notes.txt')
 
 			assert directory.notes == 'before'
-			assert file.load() == 'before'
+			assert file.read() == 'before'
 
 			with patch.object(type(service), '_watch', return_value=None):
 				file_handle = file.subscribe(got_file.append)
@@ -246,7 +247,7 @@ class TestResourceSubscriptions(a.Tester):
 
 				cls._sync(service, root, {path: 'modified'})
 				assert got_file == [{'.': 'created'}, {'.': 'modified'}]
-				assert file.load() == 'after'
+				assert file.read() == 'after'
 
 				cls._sync(service, os.path.dirname(root), {path: 'modified'})
 				assert got_dir == [{'notes.txt': 'created'}, {'notes.txt': 'modified'}]

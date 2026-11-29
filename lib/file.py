@@ -44,7 +44,7 @@ class File(FilesystemItem):
 
 	# Invoke the format loader for every explicit read.
 	# ----------------------------------------------------------------------
-	def load(self):
+	def read(self):
 		if self._load_method is not None:
 			result = self._load_method()
 			owner  = result if isinstance(result, type) else type(result)
@@ -56,7 +56,3 @@ class File(FilesystemItem):
 
 		return result
 
-	# Read the file through its format loader.
-	# ----------------------------------------------------------------------
-	def read(self):
-		return self.load()

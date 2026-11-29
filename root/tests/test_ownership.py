@@ -75,7 +75,7 @@ class TestOwnership(a.Tester):
 			carrier  = next(iter(owner.api))
 			foreign  = cls._library('ownership_foreign', root, a.A)
 			assert a.Imports.__lib__ is foreign
-			probe = carrier.load()
+			probe = carrier.read()
 			assert carrier.get_lib() is owner
 			assert sys.modules[probe.__module__].__lib__ is owner
 			assert owner.api.Probe is probe
