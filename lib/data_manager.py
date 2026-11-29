@@ -75,8 +75,7 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	def update(self, changes):
 		for resource in tuple(DataManager.resources):
-			if resource in DataManager.resources:
-				matched = self._match(resource, changes)
+			matched = self._match(resource, changes)
 
-				if matched:
-					resource.update(matched)
+			if matched:
+				resource.update(matched)
