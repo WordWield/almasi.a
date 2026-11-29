@@ -104,8 +104,8 @@ class TestFilesystem(a.Tester):
 		hash = Mock(side_effect=AssertionError('Unexpected freshness probe'))
 		file = a.File(a, __file__, 'almasi.null', load, hash)
 
-		assert file.load() is None
-		assert file.load() is None
+		assert file.read() is None
+		assert file.read() is None
 		load.assert_called_once_with()
 		hash.assert_not_called()
 
@@ -117,13 +117,13 @@ class TestFilesystem(a.Tester):
 		loader = Mock(return_value=source)
 		file   = a.File(a, __file__, 'almasi.source', loader)
 
-		assert file.load() is source
+		assert file.read() is source
 		source.__on_load__.assert_called_once_with(file)
 
 		loader.return_value = 'next revision'
 
-		assert file.load() == 'next revision'
-		assert file.load() == 'next revision'
+		assert file.read() == 'next revision'
+		assert file.read() == 'next revision'
 		assert loader.call_count == 2
 
 	# Resolve former metadata names on both root and nested faces.
@@ -200,7 +200,7 @@ class TestFilesystem(a.Tester):
 				assert directory.read(name) == value
 
 			assert directory.notes is None
-			assert {item.get_name(): item.load() for item in directory} == values
+			assert {item.get_name(): item.read() for item in directory} == values
 
 			plugin = a.__PLUGINS__['Json']
 			directory.write('empty.json', None)
@@ -238,10 +238,10 @@ class TestFilesystem(a.Tester):
 			stable  = directory.other
 			carrier = next(item for item in directory if item.get_name() == 'notes.json')
 
-			assert carrier.load() == {'version': 1}
+			assert carrier.read() == {'version': 1}
 			directory.write('notes.json', {'version': 2})
 			assert directory.notes == {'version': 2}
-			assert carrier.load() == {'version': 2}
+			assert carrier.read() == {'version': 2}
 			assert directory.other is stable
 			assert directory.read('notes.json') == {'version': 2}
 
@@ -477,11 +477,11 @@ class TestFilesystem(a.Tester):
 			directory.write('source.json', {'copied': True})
 			carrier = next(item for item in directory if item.get_name() == 'notes.json')
 
-			assert carrier.load() is None
+			assert carrier.read() is None
 			assert directory.notes is None
 			directory.copy('notes.json', directory.join('source.json'))
 
-			assert carrier.load() == {'copied': True}
+			assert carrier.read() == {'copied': True}
 			assert directory.notes == {'copied': True}
 			assert directory.read('notes.json') == {'copied': True}
 

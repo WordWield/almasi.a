@@ -12,14 +12,16 @@ item.get_path()
 item.get_route()
 item.get_name()
 item.is_directory()
-item.load()
+item.read()
 ```
 
 `get_path()` returns the canonical physical path; `get_route()` returns the logical namespace route; `get_name()` derives the physical basename. Both subclasses inherit their identity getters; `Directory.is_directory()` returns `True`, `File.is_directory()` returns `False`. `Resource.subscribe(callback)` registers interest in the resource through the owning filesystem service and returns a cancellable `Subscription` handle.
 
-There are no `.lib`, `.path`, `.route`, `.name`, `.data`, `.hash`, `.load_method`, or `.hash_method` compatibility properties. Those ordinary names can resolve filesystem children. Methods remain reserved: `get_lib`, `get_path`, `get_route`, `get_name`, `is_directory`, `subscribe`, `load`, `join`, `mkdir`, `read`, `write`, `copy`, and `link`. Explicit `read('is_directory.md')` can read a resource whose stem coincides with a method.
+There are no `.lib`, `.path`, `.route`, `.name`, `.data`, `.hash`, `.load_method`, or `.hash_method` compatibility properties. Those ordinary names can resolve filesystem children. Methods remain reserved: `get_lib`, `get_path`, `get_route`, `get_name`, `is_directory`, `subscribe`, `join`, `mkdir`, `read`, `write`, `copy`, and `link`. Explicit `read('is_directory.md')` can read a resource whose stem coincides with a method.
 
 Library class metadata, Python module special attributes, plugin ownership, and domain fields are separate contracts. For example, `A.__path__`, `module.__file__`, `Plugin.lib`, and `Container.path` are not carrier property aliases.
+
+`File.read()` is the sole public operation for reading a file; it uses the existing memoized format loader. `Directory.read()` returns the directory itself, and `Directory.read(name)` reads an exact child filename. The former `File.load()` synonym is removed.
 
 ## Directory operations
 

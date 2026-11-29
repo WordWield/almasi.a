@@ -272,7 +272,7 @@ class Directory(FilesystemResource):
 					# Realize source-backed classes through the native Python carrier.
 					# --------------------------------------------------------------
 					if isinstance(candidate, type) and issubclass(candidate, self.get_lib().Module):
-						resource.load()
+						resource.read()
 
 					result.append(module)
 		else:
@@ -356,7 +356,7 @@ class Directory(FilesystemResource):
 			if isinstance(resource, Directory):
 				modules.extend(resource.load_modules())
 			elif isinstance(resource, File) and resource.get_name().endswith('.py'):
-				modules.append(resource.load())
+				modules.append(resource.read())
 
 		return modules
 

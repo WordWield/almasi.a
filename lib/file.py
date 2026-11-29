@@ -42,7 +42,7 @@ class File(FilesystemResource):
 	# Publish only completed loads. Invalidation replaces the cache generation,
 	# so an in-flight load cannot restore an invalidated cache.
 	# ----------------------------------------------------------------------
-	def load(self):
+	def read(self):
 		cache = self._cache
 
 		if cache:
@@ -60,7 +60,3 @@ class File(FilesystemResource):
 
 		return result
 
-	# Read the file through its memoized format loader.
-	# ----------------------------------------------------------------------
-	def read(self):
-		return self.load()

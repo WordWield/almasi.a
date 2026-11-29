@@ -117,8 +117,8 @@ class TestResolution(a.Tester):
 	def test_file_load_is_memoized(cls):
 		load = Mock(return_value={'count': 1})
 		file = a.File(a, __file__, 'almasi.tests.FileMemo', load)
-		one  = file.load()
-		two  = file.load()
+		one  = file.read()
+		two  = file.read()
 
 		assert one is two
 		assert one == {'count': 1}
