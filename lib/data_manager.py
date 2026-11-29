@@ -55,9 +55,9 @@ class DataManager(Singleton):
 	# Unregister a Resource so sources can release unused observation.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def unsubscribe(cls, resource):
+	def unsubscribe(cls, resource, ids_before_removal=None):
 		DataManager._resources.remove(resource)
-		unused_ids = resource.observed_ids.copy()
+		unused_ids = (resource.observed_ids if ids_before_removal is None else ids_before_removal).copy()
 
 		for other in DataManager._resources:
 			unused_ids.difference_update(other.observed_ids)
