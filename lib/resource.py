@@ -51,7 +51,6 @@ class Resource(Module):
 	# ----------------------------------------------------------------------
 	def unsubscribe(self):
 		if self.callback is not None:
-			self.callback = None
 			DataManager.unsubscribe(self)
 
 	# Maintain observed membership and deliver relevant changes to the subscriber.
@@ -64,12 +63,6 @@ class Resource(Module):
 			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
 
 			if added or removed:
-				DataManager.unsubscribe(self)
 				self.observed_ids = (self.observed_ids | added) - removed
-
-				if self.observed_ids:
-					DataManager.subscribe(self)
-				else:
-					self.callback = None
 
 			callback(changes)
