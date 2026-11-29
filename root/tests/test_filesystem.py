@@ -488,6 +488,37 @@ class TestFilesystem(a.Tester):
 				assert isinstance(item, a.Module)
 				assert not isinstance(item, a.Resource)
 
+	# Verify explicit subscriptions create Resources and disable carrier caching.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_filesystem_item_subscription(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.item_subscription')
+			nested    = directory.mkdir('nested')
+			nested.write('notes.json', 1)
+			file     = nested.list()[0]
+			callback = Mock()
+
+			with patch.object(a.DataManager, 'subscribe') as subscribe:
+				resource = file.subscribe(callback)
+				assert isinstance(resource, a.Resource)
+				assert resource.observed_ids == {file.get_path()}
+				assert resource.callback is callback
+				assert not file.__cache_enabled__
+				subscribe.assert_called_once_with(resource)
+
+			with patch.object(a.DataManager, 'subscribe') as subscribe:
+				resource = directory.subscribe(callback)
+				assert isinstance(resource, a.Resource)
+				assert resource.observed_ids == {
+					directory.get_path(), nested.get_path(), file.get_path()
+				}
+				assert resource.callback is callback
+				assert not directory.__cache_enabled__
+				assert not nested.__cache_enabled__
+				assert not file.__cache_enabled__
+				subscribe.assert_called_once_with(resource)
+
 	# Verify recursive listing applies the mask without pruning subdirectories.
 	# ----------------------------------------------------------------------
 	@classmethod

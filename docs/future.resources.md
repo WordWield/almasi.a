@@ -215,7 +215,7 @@ The file-side manager replaces the existing Filesystem service completely. Refer
 
 ### 6.1. File and Directory are not Resources
 
-The inheritance split is implemented. File and Directory inherit `FilesystemItem(Module)` from `lib/filesystem_item.py`, independently of Resource. The former `FilesystemResource` class and file have been removed. The legacy subscription delegation remains temporarily until the observation integration step; it is not a working replacement for the new Resource contract.
+The inheritance split is implemented. File and Directory inherit `FilesystemItem(Module)` from `lib/filesystem_item.py`, independently of Resource. The former `FilesystemResource` class and file have been removed. Explicit subscriptions now construct a Resource directly; legacy carrier delegation is removed.
 
 Preserve the common carrier identity:
 
@@ -224,9 +224,9 @@ Preserve the common carrier identity:
 - Existing getters `get_path()`, `get_lib()`, `get_namespace()`, `get_route()`, `get_name()`, `get_stem()`.
 - Existing carrier representation. Remove the old Filesystem service reference and use the agreed new manager contract where needed.
 
-Remove the old inherited observation hook and callback subscription delegation. Do not add a separate universal DataItem class, nor define a base method simply to give two distinct implementations the same name.
+The old inherited observation hook and callback subscription delegation have been removed. Do not add a separate universal DataItem class, nor define a base method simply to give two distinct implementations the same name.
 
-File owns its file access; Directory owns its namespace and collection behavior. Both provide `subscribe()`, but the methods create different initial observed sets. The methods return ordinary Resources, not active observer handles.
+File owns its file access; Directory owns its namespace and collection behavior. Both provide `subscribe()`, but the methods create different initial observed sets. The shared method returns an active ordinary Resource.
 
 ### 6.1.1. Local cache switches
 
@@ -246,25 +246,23 @@ Automatic observation and tracking integration, cross-face aliases, cyclic direc
 
 ### 6.2. Explicit observation
 
-Intended usage:
+Implemented carrier API:
 
 ~~~python
-resource = file.subscribe()
-resource.subscribe(callback)
+resource = file.subscribe(callback)
 ~~~
 
 A file observation begins with the file's own path as its only observed ID.
 
 ~~~python
-resource = directory.subscribe()
-resource.subscribe(callback)
+resource = directory.subscribe(callback)
 ~~~
 
 Directory provides its own listing for subscription: the directory's own ID and all the applicable file IDs inside it. Directory determines the composition of its collection; the base DataManager receives the Resource with the initial set already populated; its file-side subclass receives only IDs. The ownership rule is not limited to initial subscription: the manager must not take over listing the files inside Directory or resolving its effective collection. This does not prevent the manager from interpreting native events or matching them against known observed IDs.
 
 Directory.list(mask='*', recursive=False) returns a flat list of resolved File and Directory carriers without loading their contents. The mask is a case-sensitive fnmatch pattern applied to physical basenames. By default only immediate children are listed. With recursive=True, descent includes every directory returned by existing iteration, even when its own name does not match the mask. The receiving Directory itself is not included.
 
-For example, `directory.list('*.json', recursive=True)` lists matching carriers in nested directories. Listing retains the existing iteration and namespace resolution rules; it does not guarantee a complete inherited namespace listing or detect cyclic directory links. Subscription integration and the precise mapping to observed IDs remain separate steps.
+For example, `directory.list('*.json', recursive=True)` lists matching carriers in nested directories. Listing retains the existing iteration and namespace resolution rules; it does not guarantee a complete inherited namespace listing or detect cyclic directory links. The shared subscribe(callback) method includes the carrier's own path and, for directories, every recursively listed descendant path. It disables carrier caching before registering the Resource. The callback receives the Resource change mapping. Call resource.unsubscribe() to stop observation. Automatic restoration of caching on the last unsubscribe, parent namespace bindings, and source activation remain pending; this intermediate step does not provide complete observation or cache coherence.
 
 ### 6.3. New files and directory identity
 
