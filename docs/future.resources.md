@@ -130,7 +130,7 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 
 The common event constants are `DataManager.ADDED = 'added'`, `DataManager.REMOVED = 'removed'`, and `DataManager.CHANGED = 'changed'`.
 
-A manager watches its own source and calls the inherited `update(changes)`. Only the base implementation iterates the shared list and delivers the relevant mapping via `resource.update(changes)`. The source-specific matching method `_match(ids, changes)` receives the Resource's ID set, not the Resource. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
+Each manager owns its native event reception and normalization, then calls the inherited `update(changes)` with the common mapping. The common operation is delivery, not the native source callback. Only the base implementation iterates the shared list and delivers the relevant mapping via `resource.update(changes)`. The source-specific matching method `_match(ids, changes)` receives the Resource's ID set, not the Resource. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
 
 Exact ID membership is a set lookup. O uses exact ID matching. The file-side manager additionally understands whether an event belongs to an observed directory, since it is the only source with that directory-membership responsibility.
 
@@ -140,7 +140,7 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 ### 5.2. Source observation lifecycle
 
-`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. These two source extension methods default to no-ops. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager inherits the no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the currently observed IDs to determine which paths still require observation. The union is derived on demand; how the subclass obtains it is pending owner approval. Source implementations need not know about Resource instances, callbacks, or the active list.
+`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the currently observed IDs to determine which paths still require observation. The union is derived on demand; how the subclass obtains it is pending owner approval. Source implementations need not know about Resource instances, callbacks, or the active list.
 
 Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. Do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
@@ -419,9 +419,9 @@ The following implementation choices are subject to the owner's review:
 - The base DataManager alone manages `_resources` through `subscribe(resource)`,
   `unsubscribe(resource)`. Resource
   owns its ID set and callback; it does not access the common list. Sources
-  may override `_subscribe(ids)`, `_unsubscribe(ids)` and `_match(ids, changes)`
-  without knowing about Resource. `_subscribe` and `_unsubscribe` default to
-  no-ops. Access to the derived union of active IDs remains open.
+  must implement `_subscribe(ids)`, `_unsubscribe(ids)` and `_match(ids, changes)`
+  without knowing about Resource. The base raises `NotImplementedError` for
+  each required source hook. Access to the derived union of active IDs remains open.
   Only loaded direct subclasses participate in broadcasts; the inherited
   `update(changes)` remains the single common notification operation.
 - `Resource(observed_ids=None)` starts inactive. Its dependency replacement
