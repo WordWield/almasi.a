@@ -407,6 +407,10 @@ writes therefore do not acquire an extra tracking branch or wrapper.
 ChangeQueue and Transport do not need to know about tracking. Remote
 notifications continue to submit directly to ChangeQueue, not through Memory.
 Tracker ignores None; the invalidation pipeline still receives it.
+O ChangeQueue.submit(changes, local: bool) requires the caller to pass a
+boolean origin (True for local commits, False for remote invalidation).
+The origin is forwarded as the queue group without runtime type validation
+on the submission hot path. Non-boolean origins are outside the contract.
 
 This is an infrastructure extension point, not a domain application API.
 The ObjectManager owns its temporary binding; callers must not mutate it
