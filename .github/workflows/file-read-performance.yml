@@ -1,0 +1,113 @@
+name: File read tracking O performance
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  compare:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout candidate Core
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: after
+      - name: Checkout baseline Core
+        uses: actions/checkout@v4
+        with:
+          ref: 91eb75734d2e85f1b635449aaa7af764b5845815
+          path: before
+      - name: Checkout identical O for both measurements
+        uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi.o
+          ref: 1eeff34e37c61a9a6dd137cedbd5e92f0bf10769
+          path: o
+      - name: Checkout Almasi loader
+        uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi
+          ref: master
+          path: loader
+      - name: Prepare isolated Python
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-file-perf.XXXXXX")"
+          echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
+          python3.11 -m venv "$ci_root/venv"
+          echo "$ci_root/venv/bin" >> "$GITHUB_PATH"
+          "$ci_root/venv/bin/python" --version
+      - name: Install dependencies
+        run: |
+          python -m pip install ./loader -r ./after/requirements.txt -r ./o/requirements.txt
+          for revision in before after; do
+            mkdir -p "$CI_ROOT/$revision/almasi.a"
+            cp -a "$revision/a.py" "$revision/lib" "$revision/root" "$revision/plugins" "$revision/requirements.txt" "$CI_ROOT/$revision/almasi.a/"
+            ln -s "$GITHUB_WORKSPACE/o" "$CI_ROOT/$revision/almasi.o"
+          done
+      - name: Compare real O in alternating rounds
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import statistics
+          import subprocess
+          import sys
+
+          workspace = os.environ['GITHUB_WORKSPACE']
+          temporary = os.environ['CI_ROOT']
+          runner = os.path.join(workspace, 'o', 'root/tests/_test_performance.py')
+          probe = """
+          import json
+          import runpy
+          import sys
+          import tempfile
+          import timeit
+          from types import SimpleNamespace
+          from almasi import a, o
+
+          with tempfile.TemporaryDirectory() as directory:
+              type(o).__app__ = SimpleNamespace(__lib_path__=directory)
+              o.start(tree_mode=False)
+              o.services.Memory
+              normal = timeit.timeit('o.services.Memory', globals=globals(), number=1000000)
+              with a.services.Tracker.track_reads() as resource:
+                  tracked = timeit.timeit('o.services.Memory', globals=globals(), number=1000000)
+              restored = timeit.timeit('o.services.Memory', globals=globals(), number=1000000)
+              print(json.dumps({'service_normal': normal, 'service_tracked': tracked, 'service_restored': restored}))
+          """
+          samples = {'before': {}, 'after': {}}
+          for round_index in range(5):
+              order = tuple(samples) if round_index % 2 == 0 else tuple(reversed(samples))
+              for revision in order:
+                  env = {**os.environ, 'ALMASI_PATH': os.path.join(temporary, revision), 'PYTHONHASHSEED': str(round_index)}
+                  commands = [
+                      [sys.executable, runner, '--size', '1000', '--workload', 'expanded', '--_mode', 'graph', '--_json'],
+                      [sys.executable, '-c', probe],
+                  ]
+                  for command in commands:
+                      result = subprocess.run(command, env=env, cwd=workspace, capture_output=True, text=True)
+                      if result.returncode:
+                          raise RuntimeError(result.stdout + result.stderr)
+                      values = json.loads(result.stdout.strip().splitlines()[-1])
+                      for name, value in values.items():
+                          samples[revision].setdefault(name, []).append(value)
+                  print(round_index, revision, flush=True)
+          rows = ['| Operation | Before (us) | After (us) | Delta |', '|---|---:|---:|---:|']
+          for name in samples['before']:
+              before = statistics.median(samples['before'][name])
+              after = statistics.median(samples['after'][name])
+              rows.append(f'| {name} | {before:.6f} | {after:.6f} | {(after / before - 1) * 100:+.2f}% |')
+          report = '\n'.join(rows)
+          print(report)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write(report + '\n')
+          PY
+      - name: Clean isolated environment
+        if: always()
+        run: |
+          if [ -n "${CI_ROOT:-}" ]; then
+            rm -rf "$CI_ROOT"
+          fi
