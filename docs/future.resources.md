@@ -302,7 +302,7 @@ Tracker belongs to Core, not O. It provides two context managers with the same R
 | `track_reads(resource=None)` | Collect read dependencies in a scope and yield a Resource. |
 | `track_writes(resource=None)` | Collect successful writes in a scope and yield a Resource. |
 
-The two methods express the agreed context-manager contract. Tracker passes its private `_record_reads(ids)` and `_record_writes(ids)` bound methods through the corresponding DataManager start hooks. Both accept a single integer or string ID, or a collection of IDs, without forcing a source to wrap individual identities or unpack batches. No public recording method is exposed on Tracker. The recording callbacks ignore `None`, leaving already collected IDs intact. O still delivers full invalidation to observers independently. The path from Memory's successful commit to the write callable remains to be resolved. See section 7.3.
+The two methods express the agreed context-manager contract. Tracker passes its private `_record_reads(ids)` and `_record_writes(ids)` bound methods through the corresponding DataManager start hooks. Both accept a single integer or string ID, or a collection of IDs, without forcing a source to wrap individual identities or unpack batches. No public recording method is exposed on Tracker. The recording callbacks ignore `None`, leaving already collected IDs intact. O still delivers full invalidation to observers independently. The committed write callback is connected through Memory.submit_changes as described in section 8.1; native integration remains to be verified. See section 7.3.
 
 ### 7.2. Context contract
 
@@ -360,7 +360,7 @@ same callback if the new set is nonempty. Inactive Resources remain inactive;
 unchanged sets are untouched. A failed scope does not publish a new dependency
 set; the final policy for already committed writes in a failing scope remains
 open. None is ignored by both recording callbacks; full invalidation delivery
-is unaffected. The actual write producer, removal semantics, filesystem access
+is unaffected. Native write producer verification, removal semantics, filesystem access
 recording, concurrent delivery and partial-start recovery remain unfinished.
 This is not a completed tracking implementation.
 
@@ -387,11 +387,33 @@ O's Resource observation is exact-ID based. Once a Resource is observing O IDs, 
 
 ### 8.1. Writes
 
-All successful persistent writes already pass through the existing Changes service from Memory's successful commit path. Tracking writes naturally belongs at Changes. No change to `root/services/memory.py` is required for tracking.
+MemoryBatch already accumulates the affected owner IDs while writing and only
+publishes them after the successful outermost LMDB commit. The approved write
+tracking implementation reuses those IDs without intercepting individual
+setters, copying the batch, or adding tracking checks to the ordinary commit
+path.
 
-Do not move tracking into individual setters, collection operations or other internal O classes. Preserve the existing distinction between local committed writes and remote invalidation.
+Memory.initialize() binds `Memory.submit_changes` to the existing
+`o.services.ChangeQueue.submit` method. This infrastructure callable accepts
+the committed ID batch (a list of integer IDs or None) and the existing
+`local=True` argument. MemoryBatch invokes it at commit time, rather than
+capturing it on transaction entry. ObjectManager's private
+`_start_write_tracking(record)` and `_end_write_tracking()` hooks switch this
+callable for the lifetime of overlapping write scopes. The temporary
+ObjectManager callable records the local committed IDs synchronously before
+forwarding them to ChangeQueue; forwarding still occurs if recording raises.
+On the final scope exit direct ChangeQueue submission is restored. Ordinary
+writes therefore do not acquire an extra tracking branch or wrapper.
+ChangeQueue and Transport do not need to know about tracking. Remote
+notifications continue to submit directly to ChangeQueue, not through Memory.
+Tracker ignores None; the invalidation pipeline still receives it.
 
-The existing Changes publication currently carries a set of IDs (or None) and a local/remote flag. How Changes obtains the necessary logical REMOVED information from that existing contract, and how the existing full-invalidation signal None is represented in the new observation contract, still require verification. The agreed exclusion of Memory from the change list is not a claim that those questions have already been solved.
+This is an infrastructure extension point, not a domain application API.
+The ObjectManager owns its temporary binding; callers must not mutate it
+while tracking is active. Reinitializing an ontology during an active
+tracking scope and failure recovery across multiple data sources remain to be
+verified. Logical REMOVED information is not yet encoded in the ID-only
+commit batches. The new path and its performance require native verification.
 
 ### 8.2. Reads and performance
 
@@ -399,7 +421,7 @@ Changes observes writes; it cannot discover which cached attributes were read. O
 
 Keep the O-specific read interception on the O side, and use the common Core Tracker for the collected identities and Resource lifecycle. Do not reproduce the read interception in generic Core, and do not change the O data classes just to introduce a shared abstraction.
 
-O-specific read interception moves from `root/services/tracker.py` into ObjectManager, through the agreed DataManager tracking hooks in section 5.2.1. The generic scope/Resource machinery belongs in Core Tracker. The O Tracker is removed once its consumers migrate. The source recording callable contract is agreed; None is ignored by Tracker, and the successful-commit connection remains open.
+O-specific read interception moves from `root/services/tracker.py` into ObjectManager, through the agreed DataManager tracking hooks in section 5.2.1. The generic scope/Resource machinery belongs in Core Tracker. The old O Tracker has been removed from the review branch; its remaining consumers and tests still need migration. The source recording callable contract is agreed; None is ignored by Tracker, and the successful-commit connection is implemented through Memory.submit_changes as described in section 8.1.
 
 Preserve existing read transparency and performance. The current O implementation also handles prospective identities and class membership observations; verify those use cases against the agreed new lifetime rule rather than assuming that they are equivalent to ordinary reads of existing objects.
 
