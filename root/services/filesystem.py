@@ -270,7 +270,7 @@ class Filesystem(a.Singleton):
 	# Reconcile observation when the Resource's registration state changes.
 	# ----------------------------------------------------------------------
 	def observe(self, resource):
-		if isinstance(resource, a.FilesystemResource):
+		if isinstance(resource, a.FilesystemItem):
 			if self._is_observation_context():
 				if resource.is_subscribed():
 					if resource not in self._resources:
@@ -283,7 +283,7 @@ class Filesystem(a.Singleton):
 			else:
 				self._loop.call_soon_threadsafe(self.observe, resource)
 		else:
-			raise TypeError('Filesystem observation requires a FilesystemResource')
+			raise TypeError('Filesystem observation requires a FilesystemItem')
 
 	# Hold publication for a physical root until asynchronous preparation succeeds.
 	# ----------------------------------------------------------------------

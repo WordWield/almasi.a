@@ -215,9 +215,7 @@ The file-side manager replaces the existing Filesystem service completely. Refer
 
 ### 6.1. File and Directory are not Resources
 
-Remove Resource from the File/Directory inheritance tree. Remove `FilesystemResource` as a class and name.
-
-File and Directory do share genuine functionality, so the existing `lib/filesystem_resource.py` is to become `lib/filesystem_item.py`, with class `FilesystemItem`. It does not inherit Resource.
+The inheritance split is implemented. File and Directory inherit `FilesystemItem(Module)` from `lib/filesystem_item.py`, independently of Resource. The former `FilesystemResource` class and file have been removed. The legacy subscription delegation remains temporarily until the observation integration step; it is not a working replacement for the new Resource contract.
 
 Preserve the common carrier identity:
 

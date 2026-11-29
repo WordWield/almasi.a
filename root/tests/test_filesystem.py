@@ -474,6 +474,20 @@ class TestFilesystem(a.Tester):
 				assert face.notes is face.__dict__['notes']
 				assert face.__children__['notes'] is file
 
+	# Verify carriers represent data independently of Resource observation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_filesystem_item_identity(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.item_identity')
+			directory.write('notes.json', 1)
+			file = directory.list()[0]
+
+			for item in (directory, file):
+				assert isinstance(item, a.FilesystemItem)
+				assert isinstance(item, a.Module)
+				assert not isinstance(item, a.Resource)
+
 	# Verify recursive listing applies the mask without pruning subdirectories.
 	# ----------------------------------------------------------------------
 	@classmethod

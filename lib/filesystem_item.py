@@ -1,5 +1,5 @@
 # ==============================================================================
-# FILESYSTEM RESOURCE
+# FILESYSTEM ITEM
 # ==============================================================================
 # PURPOSE:
 # Represent a filesystem carrier in its effective library namespace.
@@ -11,10 +11,10 @@
 
 import os
 
-from .resource import Resource
+from .module import Module
 
 
-class FilesystemResource(Resource):
+class FilesystemItem(Module):
 
 	__cache_enabled__ = True
 

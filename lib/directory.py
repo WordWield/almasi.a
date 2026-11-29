@@ -11,12 +11,12 @@ import weakref
 
 from fnmatch import fnmatchcase
 
-from .filesystem_resource import FilesystemResource
+from .filesystem_item import FilesystemItem
 from .file     import File
 from .imports import Imports
 
 
-class Directory(FilesystemResource):
+class Directory(FilesystemItem):
 
 	# Weak references keep namespace tracking from extending object lifetimes.
 	__namespace_faces__ = weakref.WeakSet()
