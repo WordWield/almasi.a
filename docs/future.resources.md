@@ -92,7 +92,7 @@ Observation ends in either case:
 1. Resource receives updates and detects that its `observed_ids` is empty; it calls its own `unsubscribe()`.
 2. The higher-level subscriber calls `resource.unsubscribe()`.
 
-Both cases converge on `Resource.unsubscribe()`, which calls `DataManager.unsubscribe(resource)`. DataManager releases its reference to Resource only in that operation; it does not check for empty IDs in `receive_updates()` or modify Resource's callback or other internal state. The base DataManager removes the Resource from its shared active list and broadcasts `_unsubscribe(ids)` to its subclasses, allowing sources to release unnecessary observation. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
+Both cases converge on `Resource.unsubscribe()`, which calls `DataManager.unsubscribe(resource)`. DataManager releases its reference to Resource only in that operation; it does not check for empty IDs in `receive_updates()` or modify Resource's callback or other internal state. The base DataManager removes the Resource from its shared active list and calls `_unsubscribe(ids)` on its subclasses only for IDs not observed by any remaining Resource, allowing sources to release unnecessary observation. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
 
 Deliver the removal event to the upstream subscriber even when the last ID is removed. Release does not mean deleting the underlying data.
 
@@ -125,7 +125,7 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 | Method | Caller and responsibility | Status |
 | --- | --- | --- |
 | `subscribe(resource)` | Register the Resource, call source subscription hooks with its full ID set, and send its initial ADDED notification through Resource.receive_updates. | Agreed. |
-| `unsubscribe(resource)` | Remove the Resource from the common active list and broadcast its full ID set. | Agreed. |
+| `unsubscribe(resource)` | Remove the Resource from the common active list and pass only IDs no longer observed by any remaining Resource to source unsubscription hooks. | Agreed. |
 | `receive_updates(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
 
 The common event constants are `DataManager.ADDED = 'added'`, `DataManager.REMOVED = 'removed'`, and `DataManager.CHANGED = 'changed'`.
@@ -140,9 +140,9 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 ### 5.2. Source observation lifecycle
 
-`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the currently observed IDs to determine which paths still require observation. The union is derived on demand; how the subclass obtains it is pending owner approval. Source implementations need not know about Resource instances, callbacks, or the active list. The base calls the subclass hooks directly; there is no `_broadcast()` dispatch method.
+`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch the full subscribed ID set to `_subscribe(ids)` and only IDs no longer observed by any remaining Resource to `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The base subtracts every remaining Resource's observed IDs from a copy of the removed Resource's IDs and calls the unsubscription hooks only if the resulting set is nonempty. The file-side manager owns physical watcher lifecycle; it does not need access to other Resources' ID sets. Source implementations need not know about Resource instances, callbacks, or the active list. The base calls the subclass hooks directly; there is no `_broadcast()` dispatch method.
 
-Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. Do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
+For explicit unsubscription, pass only IDs no longer observed by any remaining Resource. Subscription still receives the full ID set. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. The active dependency replacement mechanism remains undecided; the explicit unsubscription rule above does not settle it. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
 ## 6. File-side DataManager and filesystem carriers
 
@@ -421,7 +421,7 @@ The following implementation choices are subject to the owner's review:
   owns its ID set and callback; it does not access the common list. Sources
   must implement `_subscribe(ids)`, `_unsubscribe(ids)` and `_match(ids, changes)`
   without knowing about Resource. The base raises `NotImplementedError` for
-  each required source hook. Access to the derived union of active IDs remains open.
+  each required source hook. The base excludes IDs still observed by other Resources before invoking unsubscription hooks.
   Only loaded direct subclasses participate in broadcasts; the inherited
   `receive_updates(changes)` remains the single common notification operation.
 - `Resource(observed_ids=None)` starts inactive. Its dependency replacement
