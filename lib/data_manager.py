@@ -76,30 +76,6 @@ class DataManager(Singleton):
 		DataManager._resources.remove(resource)
 		cls._broadcast('_unsubscribe', resource.observed_ids)
 
-	# A Resource has already replaced its IDs. Keep its position in the
-	# active list unless it is empty, and let sources reconcile full sets.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def replace(cls, resource, previous_ids):
-		if not resource.observed_ids:
-			DataManager._resources.remove(resource)
-
-		cls._broadcast('_unsubscribe', previous_ids)
-
-		if resource.observed_ids:
-			cls._broadcast('_subscribe', resource.observed_ids)
-
-	# Filesystem needs to know which data is still observed, not by whom.
-	# Derive the union when needed instead of maintaining another set.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def get_observed_ids(cls):
-		return {
-			identifier
-			for resource in DataManager._resources
-			for identifier in resource.observed_ids
-		}
-
 	# Each source uses the same active list and the Resource's own ID set.
 	# A callback may unsubscribe a Resource during delivery.
 	# ----------------------------------------------------------------------
