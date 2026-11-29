@@ -126,8 +126,6 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 | --- | --- | --- |
 | `subscribe(resource)` | Register the Resource in the common active list and broadcast its full ID set. | Agreed. |
 | `unsubscribe(resource)` | Remove the Resource from the common active list and broadcast its full ID set. | Agreed. |
-| `replace(resource, previous_ids)` | Reconcile the full previous and current ID sets of an already active Resource; remove it from the list if its new set is empty. | Review implementation. |
-| `get_observed_ids()` | Derive a fresh union of all active IDs for a source that needs it; no separate stored union. | Review implementation. |
 | `update(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
 
 The common event constants are `DataManager.ADDED = 'added'`, `DataManager.REMOVED = 'removed'`, and `DataManager.CHANGED = 'changed'`.
@@ -142,9 +140,9 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 ### 5.2. Source observation lifecycle
 
-`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. These two source extension methods default to no-ops. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager inherits the no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with `get_observed_ids()` to determine which paths still require observation. The union is computed on demand. Source implementations need not know about Resource instances, callbacks, or the active list.
+`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. These two source extension methods default to no-ops. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager inherits the no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the currently observed IDs to determine which paths still require observation. The union is derived on demand; how the subclass obtains it is pending owner approval. Source implementations need not know about Resource instances, callbacks, or the active list.
 
-Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, Resource first replaces its own set and calls `DataManager.replace(resource, previous_ids)` if it was active. The base passes the full previous and new sets to the corresponding source operations (no subscribe for an empty new set), retaining the Resource in the list unless its new set is empty. Do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
+Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. Do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
 ## 6. File-side DataManager and filesystem carriers
 
@@ -238,10 +236,8 @@ Tracker belongs to Core, not O. It provides two context managers with the same R
 | --- | --- |
 | `track_reads(resource=None)` | Collect read dependencies in a scope and yield a Resource. |
 | `track_writes(resource=None)` | Collect successful writes in a scope and yield a Resource. |
-| `record_read(id)` | Record a read identity from an existing data-access interception point. |
-| `record_write(id)` | Record a successful write identity from an existing write/commit point. |
 
-The first two methods express the agreed context-manager contract. The `record_read` and `record_write` methods and their signatures are proposals, not approved final APIs. In particular, the existing O commit producer already supplies a batch of IDs, and may supply `None`; a singular `record_write(id)` signature must not be finalized without resolving this mismatch. See section 7.3.
+The two methods express the agreed context-manager contract. How sources report read identities and successful writes remains pending owner approval; no recording methods are authorized yet. In particular, the existing O commit producer already supplies a batch of IDs, and may supply `None`. See section 7.3.
 
 ### 7.2. Context contract
 
@@ -293,7 +289,7 @@ The following entry points were checked against the existing source code. They d
 | O read interception | [Tracker `_record()` and `_record_id()`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/tracker.py#L69) | Existing integer owner IDs and scoped read interception, including cached reads. No new O field interception mechanism is needed. How to install and remove the existing interceptors from the common Core tracking scope remains open. |
 | O committed writes | [Changes `publish_change(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L259) | Synchronous publication after a successful commit, before asynchronous notification. Already receives a batch of IDs (or `None`) and a local/remote flag. This is the point for local write recording, not the asynchronous delivery worker. `MemoryBatch` already publishes committed IDs; no Memory change is required for this tracking entry point. The current batch does not distinguish CHANGED from REMOVED. |
 | O observation delivery | [Changes `_update(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L97) | Existing delivery path for local and remote invalidation, with remote cache invalidation before dispatch. This is an existing private method, not the proposed public DataManager contract. The current ID-only event and full invalidation `None` are insufficient to express all new event semantics without resolving the open questions. |
-| File reads | [File `load()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/file.py#L45) | File already knows its canonical path and `load()` serves both cached and uncached content. However, [Directory `__getattr__()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/directory.py#L38) stores the resolved value in `__dict__`; later attribute reads bypass File.load(). Calling `record_read` only from File.load() would therefore not provide complete filesystem read tracking. |
+| File reads | [File `load()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/file.py#L45) | File already knows its canonical path and `load()` serves both cached and uncached content. However, [Directory `__getattr__()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/directory.py#L38) stores the resolved value in `__dict__`; later attribute reads bypass File.load(). Recording reads only from File.load() would therefore not provide complete filesystem read tracking. |
 | File writes | [Directory `write()` and `copy()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/directory.py#L299) | Both have the destination path and execute in the caller's context. Successful completion can be recorded there. Their existing `finally` invalidation also runs on failure and is not a successful-write signal. This verification covers those operations, not every possible filesystem mutation. |
 
 Do not assume that watchfiles delivery can identify which local execution context wrote a file. Do not assume that the old O committed-ID batch already encodes removal or that `None` is a globally unique observable ID.
@@ -405,9 +401,9 @@ Stage 1 includes the following classes in implementation order, with agreed and 
 
 | Class | File | Public surface |
 | --- | --- | --- |
-| `a.DataManager` | `lib/data_manager.py` | `subscribe(resource)`, `unsubscribe(resource)`, `replace(resource, previous_ids)`, `get_observed_ids()`, `update(changes)`; private shared active list and string event constants. Source hooks: `_subscribe(ids)`, `_unsubscribe(ids)`, `_match(ids, changes)`. |
+| `a.DataManager` | `lib/data_manager.py` | `subscribe(resource)`, `unsubscribe(resource)`, `update(changes)`; private shared active list and string event constants. Source hooks: `_subscribe(ids)`, `_unsubscribe(ids)`, `_match(ids, changes)`. |
 | `a.Resource` | `lib/resource.py` | `subscribe(callback)`, `unsubscribe()`, `update(changes)`; `observed_ids`. |
-| `a.services.Tracker` | `root/services/tracker.py` | `track_reads(resource=None)`, `track_writes(resource=None)`; proposed `record_read(id)`, `record_write(id)`. |
+| `a.services.Tracker` | `root/services/tracker.py` | `track_reads(resource=None)`, `track_writes(resource=None)`. |
 
 `a.py` exports the new Core classes as appropriate. The common event representation, callback delivery, shared active Resource list and source lifecycle broadcasts are agreed. Tracking producer signatures and scope integration, the location/read contract of cached computed values and exact synchronization remain implementation questions. Do not solve these gaps by inventing a parallel framework. Source-specific integration is subsequent to the common contract; stage 1 does not add a second permanent observation architecture.
 
@@ -421,24 +417,21 @@ new service abstraction.
 The following implementation choices are subject to the owner's review:
 
 - The base DataManager alone manages `_resources` through `subscribe(resource)`,
-  `unsubscribe(resource)` and `replace(resource, previous_ids)`. Resource
+  `unsubscribe(resource)`. Resource
   owns its ID set and callback; it does not access the common list. Sources
   may override `_subscribe(ids)`, `_unsubscribe(ids)` and `_match(ids, changes)`
   without knowing about Resource. `_subscribe` and `_unsubscribe` default to
-  no-ops. `get_observed_ids()` returns a fresh union of currently active IDs.
+  no-ops. Access to the derived union of active IDs remains open.
   Only loaded direct subclasses participate in broadcasts; the inherited
   `update(changes)` remains the single common notification operation.
-- `Resource(observed_ids=None)` starts inactive; `replace(ids)` takes ownership
-  of a full replacement set. Subscribing requires a callable receiving one
+- `Resource(observed_ids=None)` starts inactive. Its dependency replacement
+  contract remains open. Subscribing requires a callable receiving one
   changes dictionary; attempting to subscribe twice raises RuntimeError.
   Subscribing to an empty set does not retain the callback or start observation.
-- `Tracker.record_read(identifier)` records a single identity.
-  `Tracker.record_write(changes)` accepts a common ID-to-change-type dictionary
-  of successful local changes in the caller's thread/task; REMOVED removes an
-  identity from the collected set. Both report to all enclosing scopes of the
-  corresponding kind. On a failed tracking block this first candidate does
-  not replace dependencies, including for writes; the policy for already
-  committed writes on failure remains open.
+- Tracker's source recording entry points and active dependency replacement
+  are pending owner approval. Its two agreed entry points are explicit
+  NotImplementedError stubs until these contracts are resolved. The policy
+  for already committed writes on failure also remains open.
 - Source integration, synchronization between concurrent publishers and
   observation changes, source/callback failure handling, computed value
   ownership and compatibility with old consumers are not complete. This is a
