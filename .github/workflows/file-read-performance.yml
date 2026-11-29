@@ -105,6 +105,9 @@ jobs:
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
               stream.write(report + '\n')
           PY
+      - name: Verify filesystem behavior on candidate
+        run: |
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; a.tests.TestFilesystem.run(); a.tests.TestResolution.run(); a.tests.TestDirectory.run()'
       - name: Clean isolated environment
         if: always()
         run: |

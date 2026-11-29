@@ -71,7 +71,7 @@ class AMeta(type):
 			instance.__name__ = String.camel_to_snake(name)
 		instance.__spec__         = None
 		instance.__children__     = {}
-		instance.__cached_names__ = set()
+		instance.__cached_names__ = {}
 		instance.__forks__       = {}
 
 		# Keep dynamic namespace names out of the shared class key layout.
@@ -146,29 +146,33 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# Resolve native components first, then delegate missing public attributes.
 	# ----------------------------------------------------------------------
 	def __getattr__(self, name):
-		value   = None
-		is_fork = self._is_fork()
+		cached = self.__cached_names__.get(name)
 
-		for instance in self.__instances__():
-			owner = self if is_fork else instance
-			value = owner.__children__.get(name)
+		if cached is not None:
+			file, result = cached
+			file.__record_read__()
+		else:
+			value   = None
+			is_fork = self._is_fork()
 
-			if value is None:
-				value = owner.__resolve__(name, instance.__path__, self.__name__, source_lib=owner)
+			for instance in self.__instances__():
+				owner = self if is_fork else instance
+				value = owner.__children__.get(name)
+
+				if value is None:
+					value = owner.__resolve__(name, instance.__path__, self.__name__, source_lib=owner)
+					if value is not None:
+						owner.__children__[name] = value
+
 				if value is not None:
-					owner.__children__[name] = value
+					break
 
 			if value is not None:
-				break
-
-		if value is not None:
-			result = value.read()
-			self.__dict__[name] = result
-			self.__cached_names__.add(name)
-		elif self.__fallback__ is not None and not name.startswith('_'):
-			result = getattr(self.__fallback__, name)
-		else:
-			raise AttributeError(f'Library `{self.__name__}` has no attribute `{name}`')
+				result = Directory.__cache_child__(self, name, value)
+			elif self.__fallback__ is not None and not name.startswith('_'):
+				result = getattr(self.__fallback__, name)
+			else:
+				raise AttributeError(f'Library `{self.__name__}` has no attribute `{name}`')
 
 		return result
 
@@ -348,7 +352,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 
 		fork.__forks__        = {}
 		fork.__children__     = {}
-		fork.__cached_names__ = set()
+		fork.__cached_names__ = {}
 		fork.__PLUGINS__      = {key: type(plugin)(fork) for key, plugin in self.__PLUGINS__.items()}
 
 		# Localize imports of this library and inherited libraries at load time.

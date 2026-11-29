@@ -26,7 +26,7 @@ class Directory(FilesystemItem):
 	def __init__(self, lib, path, route):
 		super().__init__(lib, path, route)
 		self.__children__     = lib.__children__ if self.get_path() == os.path.realpath(lib.__path__) else {}
-		self.__cached_names__ = set()
+		self.__cached_names__ = {}
 
 		# Keep dynamic namespace names out of the class-wide shared key layout.
 		# ----------------------------------------------------------------------
@@ -36,14 +36,18 @@ class Directory(FilesystemItem):
 	# Realize resolved children without exposing their carriers.
 	# ----------------------------------------------------------------------
 	def __getattr__(self, name):
-		value = self.__resolve__(name)
+		cached = self.__cached_names__.get(name)
 
-		if value is None:
-			raise AttributeError(f'Module `{self.get_route()}.{name}` does not exist or no loading method is provided')
+		if cached is not None:
+			file, result = cached
+			file.__record_read__()
+		else:
+			value = self.__resolve__(name)
 
-		result = value.read()
-		self.__dict__[name] = result
-		self.__cached_names__.add(name)
+			if value is not None:
+				result = self.__cache_child__(self, name, value)
+			else:
+				raise AttributeError(f'Module `{self.get_route()}.{name}` does not exist or no loading method is provided')
 
 		return result
 
@@ -55,6 +59,20 @@ class Directory(FilesystemItem):
 				value = self.__resolve__(entry)
 				if value is not None:
 					yield value
+
+	# Keep executable components native and cached data observable on every read.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def __cache_child__(namespace, name, child):
+		result = child.read()
+
+		if isinstance(child, File) and not child.__is_code__:
+			namespace.__cached_names__[name] = (child, result)
+		else:
+			namespace.__dict__[name]         = result
+			namespace.__cached_names__[name] = None
+
+		return result
 
 	# Resolve local children before matching inherited namespace layers.
 	# ----------------------------------------------------------------------
@@ -174,12 +192,12 @@ class Directory(FilesystemItem):
 					if is_same_file or is_same_name:
 						del face.__children__[name]
 						face.__dict__.pop(name, None)
-						face.__cached_names__.discard(name)
+						face.__cached_names__.pop(name, None)
 
 				for name in tuple(face.__cached_names__):
 					if name == stem or source_lib.String.camel_to_snake(name) == stem:
 						face.__dict__.pop(name, None)
-						face.__cached_names__.discard(name)
+						face.__cached_names__.pop(name, None)
 
 	# ======================================================================
 	# PUBLIC METHODS
