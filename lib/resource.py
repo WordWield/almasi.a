@@ -8,7 +8,7 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: One observed ID set, one callback and the lifetime of the observation.
-# Delegates: Matching incoming source events and physical observation to
+# Delegates: Active-list registration, matching and physical observation to
 # DataManager; reading and writing data to their natural owners.
 # ==============================================================================
 
@@ -41,8 +41,7 @@ class Resource(Module):
 			if self.callback is None:
 				if self.observed_ids:
 					self.callback = callback
-					DataManager.resources.append(self)
-					DataManager.subscribe(self.observed_ids)
+					DataManager.subscribe(self)
 					callback({
 						identifier: DataManager.ADDED
 						for identifier in self.observed_ids
@@ -58,8 +57,7 @@ class Resource(Module):
 	def unsubscribe(self):
 		if self.callback is not None:
 			self.callback = None
-			DataManager.resources.remove(self)
-			DataManager.unsubscribe(self.observed_ids)
+			DataManager.unsubscribe(self)
 
 	# A new computation replaces the entire dependency set of the same
 	# Resource. Sources receive the full sets; only they know whether a
@@ -72,12 +70,8 @@ class Resource(Module):
 		if self.callback is not None:
 			if not self.observed_ids:
 				self.callback = None
-				DataManager.resources.remove(self)
 
-			DataManager.unsubscribe(previous)
-
-			if self.observed_ids:
-				DataManager.subscribe(self.observed_ids)
+			DataManager.replace(self, previous)
 
 	# Membership belongs here, not in each DataManager. CHANGED leaves it
 	# intact. Keep the callback long enough to deliver even the last removal.

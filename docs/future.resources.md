@@ -22,7 +22,7 @@ Do not introduce a new entity merely to connect the existing entities.
 | Entity | Responsibility |
 | --- | --- |
 | `a.Resource` | Own the observed IDs, a single upstream callback and the observation lifecycle; receive changes, maintain membership and propagate changes upstream. |
-| `DataManager` | Common base class for observable data services. Own the common observation and matching machinery and one shared list of active Resources across all DataManager subclasses. |
+| `DataManager` | Common base class for observable data services. Own the common observation and matching machinery and exclusively manage one shared list of active Resources. Subclasses operate on IDs only. |
 | File-side DataManager subclass (name pending) | Direct integration with watchfiles, file-specific matching and event interpretation, cache invalidation and watcher lifetime. Replaces the existing `a.services.Filesystem`. |
 | O-side DataManager subclass (name pending) | O-specific committed changes and matching; source of local write tracking. Existing `o.services.Changes` is the current producer/integration point. |
 | `a.services.Tracker` | Common scoped collection of read/write identities and construction or replacement of a Resource's dependencies. |
@@ -56,7 +56,7 @@ This is a system invariant: any future observable source must preserve global un
 
 The Resource owns `observed_ids`, a set of the identities it observes. It is the authoritative set, not a copy of a dependency set owned by a DataManager.
 
-DataManager owns one common list of active Resource references, shared by all subclasses. Every source manager matches incoming changes against each Resource's own `observed_ids`. Global ID uniqueness eliminates the need to register a Resource with individual managers or store source-manager references in Resource. No additional persistent global union of IDs or per-manager dependency set is maintained.
+The base DataManager owns and exclusively manages one common list of active Resource references. Resource calls the base lifecycle methods rather than modifying that list. The base matches incoming changes against each Resource's own `observed_ids`, passing only IDs to any source-specific matching operation. Global ID uniqueness eliminates the need to register a Resource with individual managers or store source-manager references in Resource. No additional persistent global union of IDs or per-manager dependency set is maintained.
 
 A single Resource may contain IDs from more than one data manager, from more than one directory and from individual files or O entities. No Resource-level collection-specific state is necessary.
 
@@ -92,7 +92,7 @@ Observation ends in either case:
 1. `observed_ids` becomes empty.
 2. The higher-level subscriber calls `resource.unsubscribe()`.
 
-In both cases observation is stopped and the Resource is released. The Resource is removed from the shared active list. DataManager broadcasts `unsubscribe(ids)` to its subclasses, allowing sources to release unnecessary observation. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
+In both cases observation is stopped and the Resource is released. The base DataManager removes the Resource from its shared active list and broadcasts `_unsubscribe(ids)` to its subclasses, allowing sources to release unnecessary observation. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
 
 Deliver the removal event to the upstream subscriber even when the last ID is removed. Release does not mean deleting the underlying data.
 
@@ -124,13 +124,15 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 
 | Method | Caller and responsibility | Status |
 | --- | --- | --- |
-| `subscribe(ids)` | Broadcast the full supplied set of IDs to all loaded concrete DataManager subclasses. | Agreed. |
-| `unsubscribe(ids)` | Broadcast the full supplied set of IDs to all loaded concrete DataManager subclasses. | Agreed. |
+| `subscribe(resource)` | Register the Resource in the common active list and broadcast its full ID set. | Agreed. |
+| `unsubscribe(resource)` | Remove the Resource from the common active list and broadcast its full ID set. | Agreed. |
+| `replace(resource, previous_ids)` | Reconcile the full previous and current ID sets of an already active Resource; remove it from the list if its new set is empty. | Review implementation. |
+| `get_observed_ids()` | Derive a fresh union of all active IDs for a source that needs it; no separate stored union. | Review implementation. |
 | `update(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
 
 The common event constants are `DataManager.ADDED = 'added'`, `DataManager.REMOVED = 'removed'`, and `DataManager.CHANGED = 'changed'`.
 
-A manager watches its own source and delivers the relevant change mapping to each active Resource via `resource.update(changes)`. All managers iterate the same shared list of Resource references and test the IDs directly against each Resource's own `observed_ids`. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
+A manager watches its own source and calls the inherited `update(changes)`. Only the base implementation iterates the shared list and delivers the relevant mapping via `resource.update(changes)`. The source-specific matching method `_match(ids, changes)` receives the Resource's ID set, not the Resource. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
 
 Exact ID membership is a set lookup. O uses exact ID matching. The file-side manager additionally understands whether an event belongs to an observed directory, since it is the only source with that directory-membership responsibility.
 
@@ -140,9 +142,9 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 ### 5.2. Source observation lifecycle
 
-`DataManager.subscribe(ids)` and `DataManager.unsubscribe(ids)` dispatch the supplied IDs to all loaded concrete subclasses using native Python subclass discovery and canonical Almasi Service instances. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager ignores both operations: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the current active observations to determine which paths still require observation.
+`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. These two source extension methods default to no-ops. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager inherits the no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with `get_observed_ids()` to determine which paths still require observation. The union is computed on demand. Source implementations need not know about Resource instances, callbacks, or the active list.
 
-Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, pass the full previous and new sets to the corresponding unsubscribe and subscribe operations; do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
+Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, Resource first replaces its own set and calls `DataManager.replace(resource, previous_ids)` if it was active. The base passes the full previous and new sets to the corresponding source operations (no subscribe for an empty new set), retaining the Resource in the list unless its new set is empty. Do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
 ## 6. File-side DataManager and filesystem carriers
 
@@ -181,7 +183,7 @@ resource = directory.subscribe()
 resource.subscribe(callback)
 ~~~
 
-Directory provides its own listing for subscription: the directory's own ID and all the applicable file IDs inside it. Directory determines the composition of its collection; the file-side DataManager subclass receives the Resource with the initial set already populated. The ownership rule is not limited to initial subscription: the manager must not take over listing the files inside Directory or resolving its effective collection. This does not prevent the manager from interpreting native events or matching them against known observed IDs.
+Directory provides its own listing for subscription: the directory's own ID and all the applicable file IDs inside it. Directory determines the composition of its collection; the base DataManager receives the Resource with the initial set already populated; its file-side subclass receives only IDs. The ownership rule is not limited to initial subscription: the manager must not take over listing the files inside Directory or resolving its effective collection. This does not prevent the manager from interpreting native events or matching them against known observed IDs.
 
 The exact listing depth and treatment of nested directory IDs, symlinks and inherited items must respect the existing Directory contract; their detailed mapping to the new observation semantics has not yet been decided.
 
@@ -403,7 +405,7 @@ Stage 1 includes the following classes in implementation order, with agreed and 
 
 | Class | File | Public surface |
 | --- | --- | --- |
-| `a.DataManager` | `lib/data_manager.py` | `subscribe(ids)`, `unsubscribe(ids)`, `update(changes)`; shared active Resource list and string event constants. |
+| `a.DataManager` | `lib/data_manager.py` | `subscribe(resource)`, `unsubscribe(resource)`, `replace(resource, previous_ids)`, `get_observed_ids()`, `update(changes)`; private shared active list and string event constants. Source hooks: `_subscribe(ids)`, `_unsubscribe(ids)`, `_match(ids, changes)`. |
 | `a.Resource` | `lib/resource.py` | `subscribe(callback)`, `unsubscribe()`, `update(changes)`; `observed_ids`. |
 | `a.services.Tracker` | `root/services/tracker.py` | `track_reads(resource=None)`, `track_writes(resource=None)`; proposed `record_read(id)`, `record_write(id)`. |
 
@@ -418,10 +420,14 @@ new service abstraction.
 
 The following implementation choices are subject to the owner's review:
 
-- `DataManager.resources` is the shared active Resource list. Source subclasses
-  may override `subscribe(ids)` / `unsubscribe(ids)`; inherited calls on a
-  subclass do nothing. A subclass may specialize `_match(resource, changes)`
-  for source-specific membership while retaining the common public `update`.
+- The base DataManager alone manages `_resources` through `subscribe(resource)`,
+  `unsubscribe(resource)` and `replace(resource, previous_ids)`. Resource
+  owns its ID set and callback; it does not access the common list. Sources
+  may override `_subscribe(ids)`, `_unsubscribe(ids)` and `_match(ids, changes)`
+  without knowing about Resource. `_subscribe` and `_unsubscribe` default to
+  no-ops. `get_observed_ids()` returns a fresh union of currently active IDs.
+  Only loaded direct subclasses participate in broadcasts; the inherited
+  `update(changes)` remains the single common notification operation.
 - `Resource(observed_ids=None)` starts inactive; `replace(ids)` takes ownership
   of a full replacement set. Subscribing requires a callable receiving one
   changes dictionary; attempting to subscribe twice raises RuntimeError.
