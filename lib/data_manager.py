@@ -27,20 +27,14 @@ class DataManager(Singleton):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# The base announces observation to the sources; inherited operations on
-	# a source do nothing unless that source actually needs to manage watchers.
+	# The base announces observation to its direct source subclasses. A source
+	# inherits a no-op unless it actually needs to manage watchers.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _broadcast(cls, operation, ids):
 		if cls is DataManager:
-			managers = cls.__subclasses__()
-			seen     = set()
-
-			for manager in managers:
-				if manager not in seen:
-					seen.add(manager)
-					managers.extend(manager.__subclasses__())
-					getattr(manager(), operation)(ids)
+			for manager in cls.__subclasses__():
+				getattr(manager(), operation)(ids)
 
 	# Identity alone is sufficient for O; a filesystem source may also admit
 	# new members of an observed directory or expand a directory removal.
