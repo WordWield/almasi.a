@@ -75,17 +75,7 @@ class DataManager(Singleton):
 
 			if matched:
 				previous_ids = resource.observed_ids
+				resource.update(matched)
 
-				try:
-					resource.update(matched)
-				finally:
-					if resource in DataManager._resources:
-						if not resource.observed_ids:
-							DataManager._release(resource, previous_ids)
-						elif previous_ids != resource.observed_ids:
-							for manager in DataManager.__subclasses__():
-								manager()._unsubscribe(previous_ids)
-								manager()._subscribe(resource.observed_ids)
-					elif previous_ids != resource.observed_ids:
-						for manager in DataManager.__subclasses__():
-							manager()._unsubscribe(previous_ids)
+				if not resource.observed_ids and resource in DataManager._resources:
+					DataManager._release(resource, previous_ids)
