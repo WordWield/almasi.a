@@ -65,17 +65,14 @@ The worker lives for the process lifetime. There is no close, flush, shutdown
 sentinel, persistence or replay API. Queued work may be lost at process exit.
 ## Source services
 
-`a.services.FileChangeQueue` and `o.services.ObjectChangeQueue` each own an
-independent `a.ChangeQueue` worker. FileChangeQueue.initialize() takes no
-arguments and returns None; FileManager invokes it once before starting its
-watcher loop. FileChangeQueue.submit(changes) accepts a native watchfiles
-batch of `(Change, absolute_path)` pairs and returns None without waiting for
-Resource delivery. The service groups native kinds by path so conflicting
-changes across batches retain the existing dictionary conflict boundaries.
-The internal dictionary values are sets of native change kinds, compared by
-equality; neither the queue nor its receiver mutates them. The receiver
-restores native event pairs and invokes FileManager.receive_updates().
-FileChangeQueue uses the default 100 ms window in addition to native watchfiles
-batching. ObjectChangeQueue retains its 0.1 ms window and explicit local/remote
-origin. Read and write dependency collection is synchronous in Tracker, not a
-queued change notification.
+`o.services.ObjectChangeQueue` uses its own `a.ChangeQueue` worker with a
+0.1 ms window and explicit local/remote origin. FileManager continues to
+consume native watchfiles batches directly, without a second queue.
+
+`a.services.FileChangeQueue` is retained but is not connected to watchfiles
+or initialized by FileManager. Its future integration is undecided.
+Explicit `initialize()` binds FileManager.receive_updates and starts its
+worker with the default 100 ms window. `submit(changes)` accepts native
+`(Change, absolute_path)` pairs, groups kinds by path and returns without
+waiting for Resource delivery. The worker restores the native event pairs.
+Read and write dependency collection is not part of this queue.

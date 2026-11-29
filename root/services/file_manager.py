@@ -6,8 +6,8 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Native watcher tasks and the paths requiring each task.
-# Delegates: Change batching to FileChangeQueue, Resource registration and
-# delivery to DataManager, and namespace membership to Directory.
+# Delegates: Resource registration and delivery to DataManager; effective
+# namespace membership and file listing to Directory.
 # ==============================================================================
 
 import asyncio
@@ -33,13 +33,12 @@ class FileManager(a.DataManager):
 	def _start_loop(self):
 		with self._lock:
 			if self._loop is None:
-				a.services.FileChangeQueue.initialize()
 				self._watchers = {}
 				self._loop     = asyncio.new_event_loop()
 
 				threading.Thread(target=self._loop.run_forever, daemon=True).start()
 
-	# Enqueue native filesystem changes and release deleted registrations.
+	# Deliver native filesystem changes and release deleted registrations.
 	# ----------------------------------------------------------------------
 	async def _watch(self, root):
 		task, registered = self._watchers[root]
@@ -51,7 +50,7 @@ class FileManager(a.DataManager):
 				debounce     = 100,
 				step         = 50
 			):
-				a.services.FileChangeQueue.submit(changes)
+				self.receive_updates(changes)
 				deleted = {event for event in changes if event[0] == Change.deleted}
 
 				if deleted:
