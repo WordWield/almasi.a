@@ -1,6 +1,6 @@
 # Future: Unified Resources and Data Tracking
 
-**Status:** Architectural agreement from the discussion of 2026-11-28. Not implemented.
+**Status:** Architectural agreement from the discussion of 2026-11-28 and subsequent Core contract decisions. Not implemented.
 **Upon implementation:** Rename this document to `docs/architecture.resources.md` and update it to describe the implemented architecture. Reconcile the superseded `docs/architecture.resource.md` and related O documentation so the implemented contract has one authoritative description rather than contradictory old and new contracts.
 **Scope:** `almasi.a` and `almasi.o`. MCP and Web are subsequent consumers.
 **Baseline:** A master at `bc166d0edf63d202e002abe4dda4df62bc5b882b`; O Changes rename in [PR #25](https://github.com/WordWield/almasi.o/pull/25), head `8aa5f2f533062d9da0d74ea0baa45d428d22e473`.
@@ -21,8 +21,8 @@ Do not introduce a new entity merely to connect the existing entities.
 
 | Entity | Responsibility |
 | --- | --- |
-| `a.Resource` | Own the observed IDs, the upstream subscription identity and the observation lifecycle; receive changes, maintain membership and propagate changes upstream. |
-| `DataManager` | Common base class for observable data services. Own the common observation and matching machinery, retaining references to the Resources it observes. |
+| `a.Resource` | Own the observed IDs, a single upstream callback and the observation lifecycle; receive changes, maintain membership and propagate changes upstream. |
+| `DataManager` | Common base class for observable data services. Own the common observation and matching machinery and one shared list of active Resources across all DataManager subclasses. |
 | File-side DataManager subclass (name pending) | Direct integration with watchfiles, file-specific matching and event interpretation, cache invalidation and watcher lifetime. Replaces the existing `a.services.Filesystem`. |
 | O-side DataManager subclass (name pending) | O-specific committed changes and matching; source of local write tracking. Existing `o.services.Changes` is the current producer/integration point. |
 | `a.services.Tracker` | Common scoped collection of read/write identities and construction or replacement of a Resource's dependencies. |
@@ -56,11 +56,11 @@ This is a system invariant: any future observable source must preserve global un
 
 The Resource owns `observed_ids`, a set of the identities it observes. It is the authoritative set, not a copy of a dependency set owned by a DataManager.
 
-A DataManager holds references to its subscribed Resources and consults the Resource's set when matching an incoming change. The agreed representation was a list of Resource references, rather than a dictionary keyed by dependency sets or an independent set of IDs for each manager registration.
+DataManager owns one common list of active Resource references, shared by all subclasses. Every source manager matches incoming changes against each Resource's own `observed_ids`. Global ID uniqueness eliminates the need to register a Resource with individual managers or store source-manager references in Resource. No additional persistent global union of IDs or per-manager dependency set is maintained.
 
 A single Resource may contain IDs from more than one data manager, from more than one directory and from individual files or O entities. No Resource-level collection-specific state is necessary.
 
-The Resource exposes `update(changes)`, where `changes` is a mapping from observed or newly admitted ID to change metadata (the discussion described the mapping as `id: meta or None`). The exact meaning and encoding of metadata, including None, have not been fixed. This is a mapping of changes to identities, not a mapping of new data values or a history of operations. The logical change kinds are:
+The Resource exposes `update(changes)`, where `changes` is a dictionary mapping an observed or newly admitted ID to a change type: `dict[str | int, str]`. There is no additional metadata, nested event object, or None event value. This is a mapping of changes to identities, not a mapping of new data values or a history of operations. The logical change kinds are:
 
 | Change | Resource action |
 | --- | --- |
@@ -70,20 +70,20 @@ The Resource exposes `update(changes)`, where `changes` is a mapping from observ
 
 The manager supplies only the changes relevant to this Resource, including newly admitted directory members. Apply the membership changes and propagate the resulting change notification to the higher-level subscriber. CHANGED alone does not admit an unknown ID. The Resource does not infer source-specific membership or inspect filesystem paths to decide which additional changes should have occurred. That is the responsibility of the source manager.
 
-The three event kinds are common. DataManager was proposed as the owner of the class constants; the concrete metadata schema and representation of those constants are not finalized.
+The three event types are string constants owned by `a.DataManager`: `ADDED = 'added'`, `REMOVED = 'removed'`, `CHANGED = 'changed'`. No separate Enum or integer encoding is required.
 
 ### 4.2. Subscription and lifetime
 
 Intended API:
 
 ~~~python
-resource.subscribe(subscriber_id)
+resource.subscribe(callback)
 resource.unsubscribe()
 ~~~
 
-Here "upstream" means the higher-level consumer of Resource notifications (for example MCP), not the data source. The subscriber ID identifies that subscription, for example an MCP resource URL. This replaces the earlier callback-registration model at the Resource boundary. The agreed interface has one upstream subscription identity per Resource, rather than a set of independently cancellable callback registrations inside Resource. The upstream layer owns any necessary client fan-out.
+Here "upstream" means the higher-level consumer of Resource notifications (for example MCP), not the data source. Resource holds exactly one callback and invokes it with the relevant `changes` dictionary. No subscriber ID, subscription handle, callback registry, or ID-to-callback routing is required. The upstream layer owns any necessary subscription identities and client fan-out.
 
-Creation of a Resource, including leaving a tracking context that creates a new Resource, does not start observation. A newly constructed Resource may have an empty set while its dependencies are being collected; this is not an active observation. Observation begins when the higher-level subscriber calls `resource.subscribe(subscriber_id)`. An empty dependency set must not keep a watcher or a live observation merely because subscribe was called. The empty-set release rule concerns the lifetime of an observation, not construction of an initially empty Resource.
+Creation of a Resource, including leaving a tracking context that creates a new Resource, does not start observation. A newly constructed Resource may have an empty set while its dependencies are being collected; this is not an active observation. Observation begins when the higher-level subscriber calls `resource.subscribe(callback)`. An empty dependency set must not keep a watcher or a live observation merely because subscribe was called. The empty-set release rule concerns the lifetime of an observation, not construction of an initially empty Resource.
 
 On subscription the Resource sends `ADDED` for all its current observed items. This is the initial state of the observed set, not an assertion that those items were newly created on disk or in O. Directory subscription includes the directory's own ID in this state.
 
@@ -92,13 +92,13 @@ Observation ends in either case:
 1. `observed_ids` becomes empty.
 2. The higher-level subscriber calls `resource.unsubscribe()`.
 
-In both cases observation is stopped and the Resource is released. A manager must no longer retain it as an active observation. If the Resource observes multiple sources, stopping it must stop the corresponding observation in all those sources. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
+In both cases observation is stopped and the Resource is released. The Resource is removed from the shared active list. DataManager broadcasts `unsubscribe(ids)` to its subclasses, allowing sources to release unnecessary observation. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
 
 Deliver the removal event to the upstream subscriber even when the last ID is removed. Release does not mean deleting the underlying data.
 
 Removal is terminal for an individually observed identity: when an item is removed, it leaves the observed set. If it later reappears with the same ID, it is not automatically observed again. An explicit new observation is possible. The directory case is different because a still-observed directory admits newly added members through its own identity.
 
-The exact mechanism for delivering to a subscriber ID and releasing upstream ownership remains to be specified. No callback registry, URI routing implementation or lifecycle mechanism beyond the agreed contract is prescribed here.
+Notification is a direct invocation of the single callback. On release the Resource must no longer retain that callback as an active subscription. Exact synchronization and release ordering must preserve delivery of the final removal and the lifetime invariants.
 
 ### 4.3. Reading is not the common Resource operation
 
@@ -120,17 +120,17 @@ watchfiles → file-side DataManager subclass → Resource → subscriber
 
 The subclass consumes native watchfiles events and calls the inherited **public** `update(changes)` operation. There is no `_update(changes)` entry point in the agreed common contract and no separate filesystem observation service between watchfiles, the subclass and Resource. Watchfiles is an asynchronous iterator, not a callable notification interface: the subclass consumes its batches and supplies the common change mapping, with canonical path IDs and preserved change kinds. Directory-specific matching and removal expansion remain source-specific responsibilities, not another service.
 
-### 5.1. Proposed public interface
+### 5.1. Agreed public interface
 
 | Method | Caller and responsibility | Status |
 | --- | --- | --- |
-| `subscribe(resource)` | Register a Resource with the applicable source manager. | Proposed; registration contract still open. |
-| `unsubscribe(resource)` | Release that Resource's observation. | Proposed; registration contract still open. |
-| `update(changes)` | Source-specific subclasses pass incoming changes to the common matching/delivery operation. | Public name explicitly agreed; exact change metadata schema remains open. |
+| `subscribe(ids)` | Broadcast the full supplied set of IDs to all loaded concrete DataManager subclasses. | Agreed. |
+| `unsubscribe(ids)` | Broadcast the full supplied set of IDs to all loaded concrete DataManager subclasses. | Agreed. |
+| `update(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
 
-The common event constants `ADDED`, `REMOVED`, `CHANGED` were proposed on DataManager. Their representation and final ownership are not finalized.
+The common event constants are `DataManager.ADDED = 'added'`, `DataManager.REMOVED = 'removed'`, and `DataManager.CHANGED = 'changed'`.
 
-A manager watches its own source and delivers the relevant change mapping to each subscribed Resource via `resource.update(changes)`. The agreed matching model is to iterate the subscribed Resource references and test the IDs directly against each Resource's own `observed_ids`. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
+A manager watches its own source and delivers the relevant change mapping to each active Resource via `resource.update(changes)`. All managers iterate the same shared list of Resource references and test the IDs directly against each Resource's own `observed_ids`. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
 
 Exact ID membership is a set lookup. O uses exact ID matching. The file-side manager additionally understands whether an event belongs to an observed directory, since it is the only source with that directory-membership responsibility.
 
@@ -138,7 +138,11 @@ Do not duplicate the observed set in the manager or group subscriptions by a fro
 
 DataManager does not need to know about MCP URLs, controller methods, application state or Web.
 
-How Resource selects and registers with the applicable DataManagers, and the final registration signatures proposed above, are not yet specified. Do not invent a central manager registry just to fill this gap.
+### 5.2. Source observation lifecycle
+
+`DataManager.subscribe(ids)` and `DataManager.unsubscribe(ids)` dispatch the supplied IDs to all loaded concrete subclasses using native Python subclass discovery and canonical Almasi Service instances. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager ignores both operations: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the current active observations to determine which paths still require observation.
+
+Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, pass the full previous and new sets to the corresponding unsubscribe and subscribe operations; do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
 ## 6. File-side DataManager and filesystem carriers
 
@@ -167,14 +171,14 @@ Intended usage:
 
 ~~~python
 resource = file.subscribe()
-resource.subscribe(subscriber_id)
+resource.subscribe(callback)
 ~~~
 
 A file observation begins with the file's own path as its only observed ID.
 
 ~~~python
 resource = directory.subscribe()
-resource.subscribe(subscriber_id)
+resource.subscribe(callback)
 ~~~
 
 Directory provides its own listing for subscription: the directory's own ID and all the applicable file IDs inside it. Directory determines the composition of its collection; the file-side DataManager subclass receives the Resource with the initial set already populated. The ownership rule is not limited to initial subscription: the manager must not take over listing the files inside Directory or resolving its effective collection. This does not prevent the manager from interpreting native events or matching them against known observed IDs.
@@ -263,7 +267,7 @@ with a.services.Tracker.track_writes(existing_resource) as resource:
 	directory.write('example.txt', 'content')
 ~~~
 
-When no Resource is supplied, the context creates one. When an existing Resource is supplied, its identity and upstream subscription are preserved. On successful exit, the collected IDs replace its previous set, not merely extend it. This is how recomputation replaces dependencies. Source observation follows the new set if the Resource is already subscribed; an inactive Resource stays inactive until a higher-level subscriber subscribes. An empty resulting set follows the agreed release rule.
+When no Resource is supplied, the context creates one. When an existing Resource is supplied, its identity and upstream subscription are preserved. On successful exit, the collected IDs replace its previous set, not merely extend it. This is how recomputation replaces dependencies. Source observation follows the new set if the Resource is already subscribed: DataManager receives the full previous and new sets, rather than a dependency delta. Resource identity and its single callback survive replacement. An inactive Resource stays inactive until a higher-level subscriber subscribes. An empty resulting set follows the agreed release rule.
 
 The discussion established successful replacement and preservation of prior dependencies on a failed read recomputation. Do not publish an incomplete read dependency replacement on exception. This does not imply that a tracking context is a transaction: an earlier successful write can survive a later exception. The treatment of an unsuccessful write-tracking block containing already committed writes has not been decided.
 
@@ -385,7 +389,7 @@ These are the resolutions agreed during the discussion. They do not establish th
 
 The proposed implementation sequence is:
 
-1. **Core:** Resource, DataManager and common Tracker; define the public contracts and their native tests. The owner explicitly selected [A PR #41](https://github.com/WordWield/almasi.a/pull/41) for this first stage.
+1. **Core:** Implement the common base `DataManager` first, then `Resource`, then the common `Tracker`; define the public contracts and their native tests. The owner explicitly selected [A PR #41](https://github.com/WordWield/almasi.a/pull/41) for this first stage.
 2. **File-side integration:** replace Filesystem with the source-specific DataManager subclass, adapt File/Directory/FilesystemItem and reload consumers.
 3. **O-side integration:** integrate the O DataManager subclass, retain O-specific read interception, adapt Transport and remove Computed.
 4. **Stream/Log/Writable:** adapt stream observation and preserve data behavior; remove Writable.
@@ -393,17 +397,17 @@ The proposed implementation sequence is:
 6. **Documentation and coordinated completion:** rename this document to `docs/architecture.resources.md` upon implementation, reconcile superseded contracts, and complete review before merging.
 7. **Consumers:** subsequently migrate MCP and Web.
 
-Only the choice of PR #41 for stage 1 is a new explicit PR-organization decision; the sequence is the working plan presented to the owner. No implementation or merge is authorized by this documentation update alone.
+The owner explicitly selected PR #41 for stage 1 and the base DataManager as its starting point; the subsequent sequence is the working plan presented to the owner. No implementation or merge is authorized by this documentation update alone.
 
-Stage 1 includes the following classes and proposed public surfaces. This table is not authorization to finalize unresolved signatures or lifecycle mechanisms.
+Stage 1 includes the following classes in implementation order, with agreed and proposed public surfaces. This table is not authorization to finalize unresolved signatures or lifecycle mechanisms.
 
 | Class | File | Public surface |
 | --- | --- | --- |
-| `a.Resource` | `lib/resource.py` | `subscribe(subscriber_id)`, `unsubscribe()`, `update(changes)`; `observed_ids`. |
-| `a.DataManager` | `lib/data_manager.py` | Proposed `subscribe(resource)`, `unsubscribe(resource)`; explicitly agreed public `update(changes)`; proposed event constants. |
+| `a.DataManager` | `lib/data_manager.py` | `subscribe(ids)`, `unsubscribe(ids)`, `update(changes)`; shared active Resource list and string event constants. |
+| `a.Resource` | `lib/resource.py` | `subscribe(callback)`, `unsubscribe()`, `update(changes)`; `observed_ids`. |
 | `a.services.Tracker` | `root/services/tracker.py` | `track_reads(resource=None)`, `track_writes(resource=None)`; proposed `record_read(id)`, `record_write(id)`. |
 
-`a.py` exports the new Core classes as appropriate. The stage 1 contracts still require agreement on manager selection/registration, upstream notification by subscriber ID, the exact event representation, tracking producer signatures and scope integration, and the location/read contract of cached computed values. Do not solve these gaps by inventing a parallel framework. Source-specific integration is subsequent to the common contract; stage 1 does not add a second permanent observation architecture.
+`a.py` exports the new Core classes as appropriate. The common event representation, callback delivery, shared active Resource list and source lifecycle broadcasts are agreed. Tracking producer signatures and scope integration, the location/read contract of cached computed values and exact synchronization remain implementation questions. Do not solve these gaps by inventing a parallel framework. Source-specific integration is subsequent to the common contract; stage 1 does not add a second permanent observation architecture.
 
 **PR disposition:** A [#34](https://github.com/WordWield/almasi.a/pull/34) and [#35](https://github.com/WordWield/almasi.a/pull/35) were closed without merge as superseded: the current native initial/live notification paths already share the Filesystem observation loop and Resource notification operation; a separate Directory executor is not required. O [#18](https://github.com/WordWield/almasi.o/pull/18) is excluded from this work and must be left untouched. O [#24](https://github.com/WordWield/almasi.o/pull/24) (Strict) and [#25](https://github.com/WordWield/almasi.o/pull/25) (Sync to Changes) were still open when the plan was discussed; account for their final revisions when selecting implementation baselines. Their merge is not part of this documentation update.
 
@@ -481,7 +485,6 @@ The following are unresolved details, including compatibility questions identifi
 
 - Global ID uniqueness across independent O forks: explicitly deferred until after implementation (section 3); do not invent a solution during the current refactoring.
 - Final symmetric, distinct source-manager names that avoid A/O inherited namespace shadowing; FileManager/ObjectManager are proposals only.
-- Concrete event metadata schema, class-constant representation, source registration and upstream subscriber-ID notification/release API. The public DataManager `update(changes)` name is settled; registration signatures are not.
 - Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap.
 - Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks; complete membership for newly added subtrees without moving listing ownership into the file-side manager.
 - File/directory tracking interception points, including cached reads, directory listing reads and failed/partial writes; handling already committed writes when a tracking block subsequently fails.
