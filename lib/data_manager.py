@@ -42,7 +42,7 @@ class DataManager(Singleton):
 
 	# Enable source-specific read interception when needed.
 	# ----------------------------------------------------------------------
-	def _start_read_tracking(self):
+	def _start_read_tracking(self, record):
 		return None
 
 	# Release source-specific read interception when no longer needed.
@@ -52,7 +52,7 @@ class DataManager(Singleton):
 
 	# Enable source-specific write interception when needed.
 	# ----------------------------------------------------------------------
-	def _start_write_tracking(self):
+	def _start_write_tracking(self, record):
 		return None
 
 	# Release source-specific write interception when no longer needed.
@@ -101,9 +101,9 @@ class DataManager(Singleton):
 	# Notify every loaded source when a read tracking scope starts.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def start_read_tracking(cls):
+	def start_read_tracking(cls, record):
 		for manager in DataManager.__subclasses__():
-			manager()._start_read_tracking()
+			manager()._start_read_tracking(record)
 
 	# Notify every loaded source when a read tracking scope ends.
 	# ----------------------------------------------------------------------
@@ -115,9 +115,9 @@ class DataManager(Singleton):
 	# Notify every loaded source when a write tracking scope starts.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def start_write_tracking(cls):
+	def start_write_tracking(cls, record):
 		for manager in DataManager.__subclasses__():
-			manager()._start_write_tracking()
+			manager()._start_write_tracking(record)
 
 	# Notify every loaded source when a write tracking scope ends.
 	# ----------------------------------------------------------------------
