@@ -37,10 +37,6 @@ class Resource(Module):
 			if self.callback is None:
 				self.callback = callback
 				DataManager.subscribe(self)
-				callback({
-					identifier: DataManager.ADDED
-					for identifier in self.observed_ids
-				})
 			else:
 				raise RuntimeError('Resource already has a subscriber')
 		else:
