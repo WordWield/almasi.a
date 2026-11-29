@@ -2,9 +2,7 @@
 # DATA MANAGER
 # ==============================================================================
 # PURPOSE:
-# Files and O use different storage but their IDs share one identity space.
-# Every source can therefore find the interested Resources in the same list,
-# without a separate registration or dependency index for each source.
+# Unify observation of all data sources through one active Resource list.
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: The active Resource list and its lifecycle, change kinds and matching.
@@ -27,27 +25,24 @@ class DataManager(Singleton):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Sources receive only IDs; the base alone knows which Resources exist.
+	# Notify every source of subscription changes without exposing Resources.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _broadcast(cls, operation, ids):
 		for manager in DataManager.__subclasses__():
 			getattr(manager(), operation)(ids)
 
-	# O already observes its data; only sources needing physical observation
-	# have to override these operations.
+	# Let sources start physical observation of newly requested IDs.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
 		return None
 
-	# A source may release physical observation without knowing which
-	# Resource ended it.
+	# Let sources stop physical observation of IDs no longer needed.
 	# ----------------------------------------------------------------------
 	def _unsubscribe(self, ids):
 		return None
 
-	# Identity alone is sufficient for O; a filesystem source may also admit
-	# new members of an observed directory or expand a directory removal.
+	# Select changes relevant to the observed IDs, including source-specific membership.
 	# ----------------------------------------------------------------------
 	def _match(self, ids, changes):
 		return {
@@ -60,24 +55,21 @@ class DataManager(Singleton):
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# The base owns registration; sources receive the complete ID set, not
-	# the Resource or a globally deduplicated delta.
+	# Register a Resource and start observation of its IDs.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def subscribe(cls, resource):
 		DataManager._resources.append(resource)
 		cls._broadcast('_subscribe', resource.observed_ids)
 
-	# Remove the Resource before notifying sources so they can see which
-	# identities are still needed by other active observations.
+	# Unregister a Resource so sources can release unused observation.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def unsubscribe(cls, resource):
 		DataManager._resources.remove(resource)
 		cls._broadcast('_unsubscribe', resource.observed_ids)
 
-	# Each source uses the same active list and the Resource's own ID set.
-	# A callback may unsubscribe a Resource during delivery.
+	# Deliver source changes to every interested Resource.
 	# ----------------------------------------------------------------------
 	def update(self, changes):
 		for resource in tuple(DataManager._resources):
