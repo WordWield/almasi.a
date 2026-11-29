@@ -1,6 +1,8 @@
 name: File read tracking O performance
 
 on:
+  push:
+    branches: [future-resources]
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -61,8 +63,6 @@ jobs:
           runner = os.path.join(workspace, 'o', 'root/tests/_test_performance.py')
           probe = """
           import json
-          import runpy
-          import sys
           import tempfile
           import timeit
           from types import SimpleNamespace
