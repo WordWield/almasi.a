@@ -62,7 +62,10 @@ class DataManager(Singleton):
 
 	# Deliver normalized source changes to every interested Resource.
 	# ----------------------------------------------------------------------
-	def receive_updates(self, changes):
+	def receive_updates(
+		self,
+		changes  # dict[str | int, str]: ID -> 'added' | 'removed' | 'changed'
+	):
 		for resource in tuple(DataManager._resources):
 			matched = self._match(resource.observed_ids, changes)
 
