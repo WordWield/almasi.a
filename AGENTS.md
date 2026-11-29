@@ -1,5 +1,13 @@
 # AGENTS.md
 
+## Public API requires owner approval
+
+This rule applies to the public API of every class in every Almasi project, including base classes, services, internal framework classes and their subclasses.
+
+Before implementing a new class's public API, or adding, removing, renaming or changing any existing public API member, present the proposed contract to the project owner and obtain explicit approval. This includes public methods, properties, attributes and constants, as well as their signatures, accepted arguments, return values, semantics and lifecycle requirements. Explain the intention and necessity of the proposed change so the owner can make and remember the decision.
+
+General approval to implement a class, feature or refactoring is not approval of additional public API decisions. Do not introduce an unapproved public member even provisionally in a review branch, nor conceal an API change as an implementation detail. If a new public contract becomes necessary during implementation, stop that part of the work and ask the owner before proceeding. Record approved contracts in the authoritative architecture documentation. Private implementation details that preserve the approved contract do not require separate approval.
+
 ## Canonical code style
 
 Before writing, reviewing, or modifying code, read the current `code_style.md` directly from the `master` branch of `apodgorny/Knowledge`:
