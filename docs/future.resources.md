@@ -60,7 +60,7 @@ The base DataManager owns and exclusively manages one common list of active Reso
 
 A single Resource may contain IDs from more than one data manager, from more than one directory and from individual files or O entities. No Resource-level collection-specific state is necessary.
 
-The Resource exposes `update(changes)`, where `changes` is a dictionary mapping an observed or newly admitted ID to a change type: `dict[str | int, str]`. There is no additional metadata, nested event object, or None event value. This is a mapping of changes to identities, not a mapping of new data values or a history of operations. The logical change kinds are:
+The Resource exposes `receive_updates(changes)`, where `changes` is a dictionary mapping an observed or newly admitted ID to a change type: `dict[str | int, str]`. There is no additional metadata, nested event object, or None event value. This is a mapping of changes to identities, not a mapping of new data values or a history of operations. The logical change kinds are:
 
 | Change | Resource action |
 | --- | --- |
@@ -118,7 +118,7 @@ The agreed file notification path is:
 watchfiles → file-side DataManager subclass → Resource → subscriber
 ```
 
-The subclass consumes native watchfiles events and calls the inherited **public** `update(changes)` operation. There is no `_update(changes)` entry point in the agreed common contract and no separate filesystem observation service between watchfiles, the subclass and Resource. Watchfiles is an asynchronous iterator, not a callable notification interface: the subclass consumes its batches and supplies the common change mapping, with canonical path IDs and preserved change kinds. Directory-specific matching and removal expansion remain source-specific responsibilities, not another service.
+The subclass consumes native watchfiles events and calls the inherited **public** `receive_updates(changes)` operation. There is no `_receive_updates(changes)` entry point in the agreed common contract and no separate filesystem observation service between watchfiles, the subclass and Resource. Watchfiles is an asynchronous iterator, not a callable notification interface: the subclass consumes its batches and supplies the common change mapping, with canonical path IDs and preserved change kinds. Directory-specific matching and removal expansion remain source-specific responsibilities, not another service.
 
 ### 5.1. Agreed public interface
 
@@ -126,11 +126,11 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 | --- | --- | --- |
 | `subscribe(resource)` | Register the Resource in the common active list and broadcast its full ID set. | Agreed. |
 | `unsubscribe(resource)` | Remove the Resource from the common active list and broadcast its full ID set. | Agreed. |
-| `update(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
+| `receive_updates(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
 
 The common event constants are `DataManager.ADDED = 'added'`, `DataManager.REMOVED = 'removed'`, and `DataManager.CHANGED = 'changed'`.
 
-Each manager owns its native event reception and normalization, then calls the inherited `update(changes)` with the common mapping. The common operation is delivery, not the native source callback. Only the base implementation iterates the shared list and delivers the relevant mapping via `resource.update(changes)`. The source-specific matching method `_match(ids, changes)` receives the Resource's ID set, not the Resource. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
+Each manager owns its native event reception and normalization, then calls the inherited `receive_updates(changes)` with the common mapping. The common operation is delivery, not the native source callback. Only the base implementation iterates the shared list and delivers the relevant mapping via `resource.receive_updates(changes)`. The source-specific matching method `_match(ids, changes)` receives the Resource's ID set, not the Resource. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
 
 Exact ID membership is a set lookup. O uses exact ID matching. The file-side manager additionally understands whether an event belongs to an observed directory, since it is the only source with that directory-membership responsibility.
 
@@ -285,7 +285,7 @@ The following entry points were checked against the existing source code. They d
 
 | Producer | Existing entry point | Available information and limitation |
 | --- | --- | --- |
-| watchfiles | [Existing Filesystem `_watch()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/root/services/filesystem.py#L137) | Native batches of `(change, path)` pairs. `added`, `modified`, `deleted` are already available but the old consumer drops the change kind. The replacement subclass can directly consume these batches and invoke `DataManager.update(changes)` with the common representation. Matching directory membership, effective namespaces and complete subtree changes still requires the agreed source-specific handling. |
+| watchfiles | [Existing Filesystem `_watch()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/root/services/filesystem.py#L137) | Native batches of `(change, path)` pairs. `added`, `modified`, `deleted` are already available but the old consumer drops the change kind. The replacement subclass can directly consume these batches and invoke `DataManager.receive_updates(changes)` with the common representation. Matching directory membership, effective namespaces and complete subtree changes still requires the agreed source-specific handling. |
 | O read interception | [Tracker `_record()` and `_record_id()`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/tracker.py#L69) | Existing integer owner IDs and scoped read interception, including cached reads. No new O field interception mechanism is needed. How to install and remove the existing interceptors from the common Core tracking scope remains open. |
 | O committed writes | [Changes `publish_change(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L259) | Synchronous publication after a successful commit, before asynchronous notification. Already receives a batch of IDs (or `None`) and a local/remote flag. This is the point for local write recording, not the asynchronous delivery worker. `MemoryBatch` already publishes committed IDs; no Memory change is required for this tracking entry point. The current batch does not distinguish CHANGED from REMOVED. |
 | O observation delivery | [Changes `_update(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L97) | Existing delivery path for local and remote invalidation, with remote cache invalidation before dispatch. This is an existing private method, not the proposed public DataManager contract. The current ID-only event and full invalidation `None` are insufficient to express all new event semantics without resolving the open questions. |
@@ -401,8 +401,8 @@ Stage 1 includes the following classes in implementation order, with agreed and 
 
 | Class | File | Public surface |
 | --- | --- | --- |
-| `a.DataManager` | `lib/data_manager.py` | `subscribe(resource)`, `unsubscribe(resource)`, `update(changes)`; private shared active list and string event constants. Source hooks: `_subscribe(ids)`, `_unsubscribe(ids)`, `_match(ids, changes)`. |
-| `a.Resource` | `lib/resource.py` | `subscribe(callback)`, `unsubscribe()`, `update(changes)`; `observed_ids`. |
+| `a.DataManager` | `lib/data_manager.py` | `subscribe(resource)`, `unsubscribe(resource)`, `receive_updates(changes)`; private shared active list and string event constants. Source hooks: `_subscribe(ids)`, `_unsubscribe(ids)`, `_match(ids, changes)`. |
+| `a.Resource` | `lib/resource.py` | `subscribe(callback)`, `unsubscribe()`, `receive_updates(changes)`; `observed_ids`. |
 | `a.services.Tracker` | `root/services/tracker.py` | `track_reads(resource=None)`, `track_writes(resource=None)`. |
 
 `a.py` exports the new Core classes as appropriate. The common event representation, callback delivery, shared active Resource list and source lifecycle broadcasts are agreed. Tracking producer signatures and scope integration, the location/read contract of cached computed values and exact synchronization remain implementation questions. Do not solve these gaps by inventing a parallel framework. Source-specific integration is subsequent to the common contract; stage 1 does not add a second permanent observation architecture.
@@ -423,7 +423,7 @@ The following implementation choices are subject to the owner's review:
   without knowing about Resource. The base raises `NotImplementedError` for
   each required source hook. Access to the derived union of active IDs remains open.
   Only loaded direct subclasses participate in broadcasts; the inherited
-  `update(changes)` remains the single common notification operation.
+  `receive_updates(changes)` remains the single common notification operation.
 - `Resource(observed_ids=None)` starts inactive. Its dependency replacement
   contract remains open. Subscribing requires a callable receiving one
   changes dictionary; attempting to subscribe twice raises RuntimeError.
