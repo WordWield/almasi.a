@@ -5,9 +5,9 @@
 # Observe physical filesystem identities through native watchfiles events.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Physical watcher tasks and interpretation of filesystem changes.
-# Delegates: Observed IDs and delivery to DataManager and Resource;
-# effective namespace membership and file listing to Directory.
+# Owns: Native watcher tasks and the paths requiring each task.
+# Delegates: Resource registration and delivery to DataManager; effective
+# namespace membership and file listing to Directory.
 # ==============================================================================
 
 import asyncio
@@ -42,57 +42,58 @@ class FileManager(a.DataManager):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Deliver native filesystem changes and release watchers of deleted paths.
+	# Deliver native events and release observation of physically removed IDs.
 	# ----------------------------------------------------------------------
 	async def _watch(self, root):
-		async for changes in awatch(
-			root,
-			watch_filter = None,
-			debounce     = 100,
-			step         = 50,
-			rust_timeout = 500
-		):
+		async for changes in awatch(root, watch_filter=None, debounce=100, step=50, rust_timeout=500):
 			self.receive_updates(changes)
+			deleted = {os.path.realpath(path) for change, path in changes if change == Change.deleted}
 
-			if any(change == Change.deleted for change, _ in changes):
-				self._update_watchers()
+			if deleted:
+				self._remove_paths({
+					path for path in self._watchers[root][1]
+					if any(os.path.commonpath((path, item)) == item for item in deleted)
+				})
 
-	# Keep physical watchers only for roots required by current Resources.
+	# Attach requested IDs to covering watchers and absorb nested watchers.
 	# ----------------------------------------------------------------------
-	def _update_watchers(self):
-		roots = {
-			path if os.path.isdir(path) else os.path.dirname(path)
-			for path in self._get_observed_ids()
-			if isinstance(path, str)
-		}
-		roots = {
-			root for root in roots
-			if not any(root != other and os.path.commonpath((root, other)) == other for other in roots)
-		}
+	def _add_paths(self, paths):
+		for path in sorted(paths, key=len):
+			directory = path if os.path.isdir(path) else os.path.dirname(path)
+			root      = next((root for root in self._watchers if os.path.commonpath((root, directory)) == root), directory)
 
-		for root in roots - self._watchers.keys():
-			self._watchers[root] = self._loop.create_task(self._watch(root))
+			if root not in self._watchers:
+				covered = {other for other in self._watchers if os.path.commonpath((other, root)) == root}
+				self._watchers[root] = (self._loop.create_task(self._watch(root)), set())
+				for other in covered:
+					task, registered = self._watchers.pop(other)
+					self._watchers[root][1].update(registered)
+					task.cancel()
 
-		for root in self._watchers.keys() - roots:
-			self._watchers.pop(root).cancel()
+			self._watchers[root][1].add(path)
 
-	# Update physical watchers after a filesystem subscription changes.
+	# Release requested IDs and stop watchers with no remaining registrations.
+	# ----------------------------------------------------------------------
+	def _remove_paths(self, paths):
+		for root, (task, registered) in tuple(self._watchers.items()):
+			registered.difference_update(paths)
+			if not registered:
+				self._watchers.pop(root)
+				task.cancel()
+
+	# Start physical observation of the requested filesystem identities.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
-		if any(isinstance(identifier, str) for identifier in ids):
-			self._loop.call_soon_threadsafe(self._update_watchers)
+		self._loop.call_soon_threadsafe(self._add_paths, {identifier for identifier in ids if isinstance(identifier, str)})
 
-	# Both lifecycle hooks derive watchers from the same authoritative IDs.
+	# Release physical observation of filesystem identities no longer needed.
 	# ----------------------------------------------------------------------
-	_unsubscribe = _subscribe
+	def _unsubscribe(self, ids):
+		self._loop.call_soon_threadsafe(self._remove_paths, {identifier for identifier in ids if isinstance(identifier, str)})
 
 	# Match native filesystem events to observed IDs and express Almasi changes.
 	# ----------------------------------------------------------------------
-	def _match(
-		self,
-		ids,     # set[str | int]: observed data IDs
-		changes  # set[tuple[Change, str]]: native watchfiles change and path
-	):
+	def _match(self, ids, changes):
 		paths   = {identifier for identifier in ids if isinstance(identifier, str)}
 		matched = {}
 
