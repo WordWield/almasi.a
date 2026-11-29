@@ -96,7 +96,7 @@ Both cases converge on `Resource.unsubscribe()`, which calls `DataManager.unsubs
 
 Deliver the removal event to the upstream subscriber even when the last ID is removed. Release does not mean deleting the underlying data.
 
-Removal is terminal for an individually observed identity: when an item is removed, it leaves the observed set. If it later reappears with the same ID, it is not automatically observed again. An explicit new observation is possible. The directory case is different because a still-observed directory admits newly added members through its own identity.
+A delivered `REMOVED` event is terminal for an individually observed identity (O does not emit this event): when an item is removed, it leaves the observed set. If it later reappears with the same ID, it is not automatically observed again. An explicit new observation is possible. The directory case is different because a still-observed directory admits newly added members through its own identity.
 
 Notification is a direct invocation of the single callback. On release the Resource must no longer retain that callback as an active subscription. Exact synchronization and release ordering must preserve delivery of the final removal and the lifetime invariants.
 
@@ -334,7 +334,7 @@ When no Resource is supplied, the context creates one. When an existing Resource
 
 The discussion established successful replacement and preservation of prior dependencies on a failed read recomputation. Do not publish an incomplete read dependency replacement on exception. This does not imply that a tracking context is a transaction: an earlier successful write can survive a later exception. The treatment of an unsuccessful write-tracking block containing already committed writes has not been decided.
 
-Tracker collects dependencies, not a history of operations. In particular, track_writes observes the IDs of successful changes that survive; removed IDs do not remain tracked and their later reappearance does not restore observation.
+Tracker collects dependencies, not a history of operations. O write tracking records committed affected IDs, including IDs affected by deletion. O deletion invalidates an observed identity but does not remove its dependency. A delivered filesystem REMOVED event ends observation of that identity.
 
 Read and write tracking are scoped to the current execution context. Existing O behavior distinguishes the current thread and async task from other threads/tasks; write tracking also distinguishes local from remote changes and successful commits from rolled-back changes. Preserve those distinctions. A notification received from another process is not a write performed by the local tracking context. Nested and concurrent scopes must not corrupt one another. The existing read-tracking behavior includes reads in nested operations in the enclosing active scope as well as the nested scope. Preserve this behavior rather than tracking only the innermost scope. Tracking observes data access in the caller's context, not unrelated asynchronous watcher delivery.
 
@@ -360,7 +360,7 @@ same callback if the new set is nonempty. Inactive Resources remain inactive;
 unchanged sets are untouched. A failed scope does not publish a new dependency
 set; the final policy for already committed writes in a failing scope remains
 open. None is ignored by both recording callbacks; full invalidation delivery
-is unaffected. Native write producer verification, removal semantics, filesystem access
+is unaffected. Native write producer verification, filesystem access
 recording, concurrent delivery and partial-start recovery remain unfinished.
 This is not a completed tracking implementation.
 
@@ -372,18 +372,18 @@ The following entry points were checked against the existing source code. They d
 | --- | --- | --- |
 | watchfiles | [Existing Filesystem `_watch()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/root/services/filesystem.py#L137) | Native batches of `(change, path)` pairs. `added`, `modified`, `deleted` are already available but the old consumer drops the change kind. The replacement subclass can directly consume these batches and invoke `DataManager.receive_updates(changes)` with the common representation. Matching directory membership, effective namespaces and complete subtree changes still requires the agreed source-specific handling. |
 | O read interception | [Tracker `_record()` and `_record_id()`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/tracker.py#L69) | Existing integer owner IDs and scoped read interception, including cached reads. No new O field interception mechanism is needed. Installation/removal is delegated through the DataManager tracking hooks in section 5.2.1; the approved read recording callable receives IDs directly. |
-| O committed writes | [Changes `publish_change(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L259) | Synchronous publication after a successful commit, before asynchronous notification. Already receives a batch of IDs (or `None`) and a local/remote flag. This is the point for local write recording, not the asynchronous delivery worker. `MemoryBatch` already publishes committed IDs; no Memory change is required for this tracking entry point. The current batch does not distinguish CHANGED from REMOVED. |
-| O observation delivery | [Changes `_update(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L97) | Existing delivery path for local and remote invalidation, with remote cache invalidation before dispatch. This is an existing private method, not the proposed public DataManager contract. The current ID-only event and full invalidation `None` are insufficient to express all new event semantics without resolving the open questions. |
+| O committed writes | [Changes `publish_change(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L259) | Synchronous publication after a successful commit, before asynchronous notification. Already receives a batch of IDs (or `None`) and a local/remote flag. This is the point for local write recording, not the asynchronous delivery worker. `MemoryBatch` already publishes committed IDs; no Memory change is required for this tracking entry point. The batch need not distinguish deletion from other changes: O emits only CHANGED. |
+| O observation delivery | [Changes `_update(ids, local=True)`](https://github.com/WordWield/almasi.o/blob/8aa5f2f533062d9da0d74ea0baa45d428d22e473/root/services/changes.py#L97) | Existing delivery path for local and remote invalidation, with remote cache invalidation before dispatch. This is an existing private method, not the proposed public DataManager contract. The new ObjectManager uses the ID-only events and full invalidation `None` to produce CHANGED-only notifications, including deletion. |
 | File reads | [File `load()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/file.py#L45) | File already knows its canonical path and `load()` serves both cached and uncached content. However, [Directory `__getattr__()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/directory.py#L38) stores the resolved value in `__dict__`; later attribute reads bypass File.load(). Recording reads only from File.load() would therefore not provide complete filesystem read tracking. |
 | File writes | [Directory `write()` and `copy()`](https://github.com/WordWield/almasi.a/blob/bc166d0edf63d202e002abe4dda4df62bc5b882b/lib/directory.py#L299) | Both have the destination path and execute in the caller's context. Successful completion can be recorded there. Their existing `finally` invalidation also runs on failure and is not a successful-write signal. This verification covers those operations, not every possible filesystem mutation. |
 
-Do not assume that watchfiles delivery can identify which local execution context wrote a file. Do not assume that the old O committed-ID batch already encodes removal or that `None` is a globally unique observable ID.
+Do not assume that watchfiles delivery can identify which local execution context wrote a file. O committed-ID batches do not need to encode removal; `None` is a full invalidation sentinel, not an observable ID.
 
 ## 8. O
 
 O has existing integer identities. Subject to the deferred cross-fork issue in section 3, use those identities without a DataItem ancestor, a new identity system or changes to the internal persistent data classes.
 
-O's Resource observation is exact-ID based. Once a Resource is observing O IDs, its incoming O observation events are `CHANGED` and `REMOVED`. No O ADDED event is used to extend an existing Resource's observed set. This does not mean O cannot create new objects: a class or collection can change, and a later tracked computation can discover different IDs. The initial `ADDED` notification on subscription is still required by the common Resource contract. New dependencies discovered by recomputation are handled by Tracker's replacement operation, not by giving O filesystem collection semantics.
+O's Resource observation is exact-ID based. Owner-approved: ObjectManager emits only `CHANGED` for matching O IDs, including creation, modification and deletion. It never emits source-level `ADDED` or `REMOVED`. A deleted entity's ID remains observed; no storage existence check or explicit removal encoding is needed. A later change to the same ID can still invalidate the Resource. The initial `ADDED` notification generated by the common DataManager subscription contract is separate from O source events. New dependencies discovered by recomputation are handled by Tracker's replacement operation. For a full invalidation (`None`), ObjectManager emits CHANGED for every observed integer ID.
 
 ### 8.1. Writes
 
@@ -416,8 +416,9 @@ This is an infrastructure extension point, not a domain application API.
 The ObjectManager owns its temporary binding; callers must not mutate it
 while tracking is active. Reinitializing an ontology during an active
 tracking scope and failure recovery across multiple data sources remain to be
-verified. Logical REMOVED information is not yet encoded in the ID-only
-commit batches. The new path and its performance require native verification.
+verified. ID-only commit batches are sufficient for O's CHANGED-only event
+contract; no removal encoding is needed. The new path and its performance
+require native verification.
 
 ### 8.2. Reads and performance
 
@@ -487,7 +488,7 @@ The detailed migration of Log has not been agreed. Preserve the existing observa
 | Matching an added file not yet present in the observed set | Directory's own ID is present; the file-side manager matches membership and sends ADDED. |
 | Directory deletion can omit events for descendants | The file-side manager sends REMOVED for all affected observed IDs; never clear unrelated dependencies in Resource. |
 | Resource retained despite having no subscriber | Observation begins only on upstream subscribe and ends on explicit unsubscribe or an empty observed set. |
-| Track writes loses information about deleted data | Intentional: Tracker tracks surviving identities, not history; deletion ends observation of that identity. |
+| Track writes loses information about deleted data | Tracker records affected IDs rather than operation history. O deletion is CHANGED and retains observation; a filesystem REMOVED event releases its identity. |
 | Computed dependencies can change | Both tracking contexts take an existing Resource; replace its dependency set while preserving identity and subscriber. |
 
 These are the previously recorded resolutions; their original approval history has not been fully verified against the complete conversation transcript. They do not establish that every implementation detail is solved or that the current code already implements the contract. In particular the first resolution is conditional on the global identity invariant, not proof that existing O forks satisfy it.
@@ -630,7 +631,7 @@ The following are unresolved details, including compatibility questions identifi
 - Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap.
 - Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks; complete membership for newly added subtrees without moving listing ownership into the file-side manager.
 - File/directory tracking interception points, including cached reads, directory listing reads and failed/partial writes; handling already committed writes when a tracking block subsequently fails.
-- O-specific read interception integration with Core, prospective-ID observations, how the existing Changes publication distinguishes removal, full-source local commit propagation to Transport, and full invalidation on Transport reconnect. The approved recording callables accept both single IDs and collections and ignore None.
+- O-specific read interception integration with Core, prospective-ID observations, full-source local commit propagation to Transport, and full invalidation on Transport reconnect. O requires only CHANGED notifications, including deletion. The approved recording callables accept both single IDs and collections and ignore None.
 - Storage/access and invalidation of a cached computed result after removal of Computed, and the Resource/MCP read contract.
 - Stream's observable backing path, closure notification, publication ordering for Log, ownership of temporary files, and exact stream/MCP read integration.
 
