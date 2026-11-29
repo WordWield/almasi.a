@@ -124,7 +124,7 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 
 | Method | Caller and responsibility | Status |
 | --- | --- | --- |
-| `subscribe(resource)` | Register the Resource and call source subscription hooks with its full ID set. Initial file notifications originate in FileManager and are delivered only to the new Resource. | Implemented for loaded managers; native verification pending. |
+| `subscribe(resource)` | Register the Resource and call source subscription hooks with its full ID set. Initial file notifications originate in FileManager and are delivered only to the new Resource. | Implemented; Core activates FileManager automatically. Native verification pending. |
 | `unsubscribe(resource)` | Remove the Resource from the common active list and pass only IDs no longer observed by any remaining Resource to source unsubscription hooks. | Agreed. |
 | `receive_updates(changes)` | Source-specific subclasses pass native event batches directly to the common matching/delivery operation; `_match()` returns the common ID-to-change-type dictionary. | Agreed. |
 
@@ -207,6 +207,8 @@ sparse/dense matching performance remain separate integration work.
 
 ### FileManager review candidate
 
+Core's `a.start()` takes no arguments and returns None. It resolves its native `a.services.FileManager` singleton after Core's canonical library and plugins are published. The final line of `a.py` invokes `A.__instance__.start()` automatically; consumers need no separate startup call. Repeated calls on the canonical A face reuse the loaded singleton. O activates its ObjectManager through its existing explicit startup. DataManager uses only loaded direct subclasses and needs no registry or source-specific loading rules. FileManager's class and instance are available on import, but its watcher event loop and daemon thread start only on the first nonempty filesystem subscription, under a private lock. O-only subscriptions and tracking-scope entry do not start that loop. Individual watcher tasks stop when their registered paths are no longer needed; the loop remains available for subsequent subscriptions.
+
 `root/services/file_manager.py` implements the three inherited source hooks. `_subscribe(ids)` and `_unsubscribe(ids)` schedule physical observation changes in the watcher loop; only string path IDs participate. Native recursive watchers are shared by non-overlapping parent roots, with physical path registrations and native task state owned by FileManager, not a second Resource or callback registry. `_watch()` passes each `set[tuple[watchfiles.Change, str]]` directly to inherited `receive_updates(changes)`. `_match()` translates relevant events to the Resource dictionary, matches file additions beneath observed directories, and expands deletion to affected observed descendants. Native deletion also removes the corresponding physical path registrations, because Resource removes deleted IDs before calling unsubscribe. If a batch contains conflicting events for an ID, deletion takes precedence, and addition takes precedence over modification in this candidate; this policy still needs review.
 
 This is a physical-observation review candidate, not a completed migration. Existing Filesystem remains temporarily for its unmigrated consumers. Namespace membership and reload invalidation, deployment deferral, effective namespace changes, subtree admission without individual file events, watcher handoff gaps, source loading and dependency replacement remain open. No new public methods have been introduced. Native integration has not yet been tested.
@@ -258,7 +260,7 @@ Directory provides its own listing for subscription: the directory's own ID and 
 
 Directory.list(mask='*', recursive=False) returns a flat list of resolved File and Directory carriers without loading their contents. The mask is a case-sensitive fnmatch pattern applied to physical basenames. By default only immediate children are listed. With recursive=True, descent includes every directory returned by existing iteration, even when its own name does not match the mask. The receiving Directory itself is not included.
 
-For example, `directory.list('*.json', recursive=True)` lists matching carriers in nested directories. Listing retains the existing iteration and namespace resolution rules; it does not guarantee a complete inherited namespace listing or detect cyclic directory links. The shared subscribe(callback) method includes the carrier's own path and, for directories, every recursively listed descendant path. The callback receives the Resource change mapping. Call resource.unsubscribe() to stop observation. Neither operation should change namespace caching. The review implementation no longer changes cache settings during subscription; the native test checks preservation of an existing namespace binding. Source activation remains pending.
+For example, `directory.list('*.json', recursive=True)` lists matching carriers in nested directories. Listing retains the existing iteration and namespace resolution rules; it does not guarantee a complete inherited namespace listing or detect cyclic directory links. The shared subscribe(callback) method includes the carrier's own path and, for directories, every recursively listed descendant path. The callback receives the Resource change mapping. Call resource.unsubscribe() to stop observation. Neither operation should change namespace caching. The review implementation no longer changes cache settings during subscription; the native test checks preservation of an existing namespace binding. Core source activation is implemented; native verification remains pending.
 
 ### 6.3. New files and directory identity
 
@@ -552,7 +554,7 @@ The following implementation choices are subject to the owner's review:
   Subscription does not silently skip an empty initial ID set. Resource detects
   empty IDs in `receive_updates()` and calls `unsubscribe()` itself.
   Initial ADDED generation belongs to FileManager. The current DataManager
-  delivers the initial mapping returned by FileManager only to the newly subscribed Resource. Source activation and native verification remain pending.
+  delivers the initial mapping returned by FileManager only to the newly subscribed Resource. Core source activation is implemented; native verification remains pending.
 - Tracker's recording integration and concurrent dependency replacement verification
   are pending owner approval. Its two agreed entry points are explicit
   NotImplementedError stubs until these contracts are resolved. The policy
@@ -638,7 +640,7 @@ The following are unresolved details, including compatibility questions identifi
 
 - Global ID uniqueness across independent O forks: explicitly deferred until after implementation (section 3); do not invent a solution during the current refactoring.
 - Final symmetric, distinct source-manager names that avoid A/O inherited namespace shadowing; FileManager/ObjectManager are proposals only.
-- Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap. Initial file membership notifications belong to FileManager; targeted delivery is implemented for loaded managers, but ordering relative to concurrent native events and source activation still require verification.
+- Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap. Initial file membership notifications belong to FileManager; targeted delivery and Core source activation are implemented; ordering relative to concurrent native events still requires verification.
 - Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks; complete membership for newly added subtrees without moving listing ownership into the file-side manager.
 - File/directory tracking interception points, including cached reads, directory listing reads and failed/partial writes; handling already committed writes when a tracking block subsequently fails.
 - O-specific read interception integration with Core, prospective-ID observations, full-source local commit propagation to Transport, and full invalidation on Transport reconnect. O requires only CHANGED notifications, including deletion. The approved recording callables accept both single IDs and collections and ignore None.

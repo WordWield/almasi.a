@@ -21,26 +21,22 @@ from almasi import a
 
 class FileManager(a.DataManager):
 
-	# ======================================================================
-	# FRAMEWORK METHODS
-	# ======================================================================
-
-	# Run all physical watchers in one dedicated execution context.
-	# ----------------------------------------------------------------------
-	def __new__(cls):
-		instance = super().__new__(cls)
-
-		if '_loop' not in instance.__dict__:
-			instance._watchers = {}
-			instance._loop     = asyncio.new_event_loop()
-
-			threading.Thread(target=instance._loop.run_forever, daemon=True).start()
-
-		return instance
+	_loop = None
+	_lock = threading.Lock()
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Start one observation context only when a filesystem path is subscribed.
+	# ----------------------------------------------------------------------
+	def _start_loop(self):
+		with self._lock:
+			if self._loop is None:
+				self._watchers = {}
+				self._loop     = asyncio.new_event_loop()
+
+				threading.Thread(target=self._loop.run_forever, daemon=True).start()
 
 	# Deliver native filesystem changes and release deleted registrations.
 	# ----------------------------------------------------------------------
@@ -98,6 +94,7 @@ class FileManager(a.DataManager):
 		paths = {identifier for identifier in ids if isinstance(identifier, str)}
 
 		if paths:
+			self._start_loop()
 			self._loop.call_soon_threadsafe(self._add_paths, paths)
 
 		return dict.fromkeys(paths, self.ADDED)
@@ -107,7 +104,7 @@ class FileManager(a.DataManager):
 	def _unsubscribe(self, ids):
 		paths = {identifier for identifier in ids if isinstance(identifier, str)}
 
-		if paths:
+		if paths and self._loop is not None:
 			self._loop.call_soon_threadsafe(self._remove_paths, paths)
 
 	# Match native filesystem events to observed IDs and express Almasi changes.

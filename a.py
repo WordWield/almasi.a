@@ -280,6 +280,11 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# PUBLIC METHODS
 	# ======================================================================
 
+	# Make Core's data source available before subscriptions and tracking.
+	# ----------------------------------------------------------------------
+	def start(self):
+		self.services.FileManager
+
 	# Extend the namespace through an explicit, canonical library name.
 	# Initialization belongs to the caller after extend() returns.
 	# ----------------------------------------------------------------------
@@ -394,3 +399,6 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# ----------------------------------------------------------------------
 	def link(self, name, path):
 		Directory(self, self.__path__, self.__name__).link(name, path)
+
+
+A.__instance__.start()
