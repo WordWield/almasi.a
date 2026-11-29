@@ -26,7 +26,8 @@ class Directory(FilesystemItem):
 	def __init__(self, lib, path, route):
 		super().__init__(lib, path, route)
 		self.__children__     = lib.__children__ if self.get_path() == os.path.realpath(lib.__path__) else {}
-		self.__cached_names__ = {}
+		self.__cached_names__ = set()
+		self.__data_cache__   = {}
 
 		# Keep dynamic namespace names out of the class-wide shared key layout.
 		# ----------------------------------------------------------------------
@@ -36,7 +37,7 @@ class Directory(FilesystemItem):
 	# Realize resolved children without exposing their carriers.
 	# ----------------------------------------------------------------------
 	def __getattr__(self, name):
-		cached = self.__cached_names__.get(name)
+		cached = self.__data_cache__.get(name)
 
 		if cached is not None:
 			file, result = cached
@@ -67,10 +68,10 @@ class Directory(FilesystemItem):
 		result = child.read()
 
 		if isinstance(child, File) and not child.__is_code__:
-			namespace.__cached_names__[name] = (child, result)
+			namespace.__data_cache__[name] = (child, result)
 		else:
-			namespace.__dict__[name]         = result
-			namespace.__cached_names__[name] = None
+			namespace.__dict__[name] = result
+			namespace.__cached_names__.add(name)
 
 		return result
 
@@ -192,12 +193,14 @@ class Directory(FilesystemItem):
 					if is_same_file or is_same_name:
 						del face.__children__[name]
 						face.__dict__.pop(name, None)
-						face.__cached_names__.pop(name, None)
+						face.__cached_names__.discard(name)
+						face.__data_cache__.pop(name, None)
 
-				for name in tuple(face.__cached_names__):
+				for name in face.__cached_names__ | face.__data_cache__.keys():
 					if name == stem or source_lib.String.camel_to_snake(name) == stem:
 						face.__dict__.pop(name, None)
-						face.__cached_names__.pop(name, None)
+						face.__cached_names__.discard(name)
+						face.__data_cache__.pop(name, None)
 
 	# ======================================================================
 	# PUBLIC METHODS

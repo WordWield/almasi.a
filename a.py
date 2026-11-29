@@ -71,7 +71,8 @@ class AMeta(type):
 			instance.__name__ = String.camel_to_snake(name)
 		instance.__spec__         = None
 		instance.__children__     = {}
-		instance.__cached_names__ = {}
+		instance.__cached_names__ = set()
+		instance.__data_cache__   = {}
 		instance.__forks__       = {}
 
 		# Keep dynamic namespace names out of the shared class key layout.
@@ -146,7 +147,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# Resolve native components first, then delegate missing public attributes.
 	# ----------------------------------------------------------------------
 	def __getattr__(self, name):
-		cached = self.__cached_names__.get(name)
+		cached = self.__data_cache__.get(name)
 
 		if cached is not None:
 			file, result = cached
@@ -352,7 +353,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 
 		fork.__forks__        = {}
 		fork.__children__     = {}
-		fork.__cached_names__ = {}
+		fork.__cached_names__ = set()
+		fork.__data_cache__   = {}
 		fork.__PLUGINS__      = {key: type(plugin)(fork) for key, plugin in self.__PLUGINS__.items()}
 
 		# Localize imports of this library and inherited libraries at load time.

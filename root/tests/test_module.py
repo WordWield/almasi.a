@@ -46,7 +46,7 @@ class TestModule(a.Tester):
 
 		a.__children__.pop('tests_runtime', None)
 		a.__dict__.pop('tests_runtime', None)
-		a.__cached_names__.pop('tests_runtime', None)
+		a.__cached_names__.discard('tests_runtime')
 
 	# ----------------------------------------------------------------------
 	@classmethod
