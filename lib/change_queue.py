@@ -54,32 +54,54 @@ class ChangeQueue(Module):
 	# ----------------------------------------------------------------------
 	def _notify(self, changes, group):
 		try:
-			self._on_change(changes, group)
+			self._on_change(frozenset(changes) if isinstance(changes, set) else changes, group)
 		except Exception:
 			logging.exception('ChangeQueue callback failed')
+
+	# Own the worker's merged batch without copying on the producer thread.
+	# ----------------------------------------------------------------------
+	def _copy_changes(self, changes):
+		if changes is None:
+			result = None
+		elif isinstance(changes, dict):
+			result = changes.copy()
+		else:
+			result = set(changes)
+
+		return result
 
 	# Detect conflicting changes of the same identity before merging batches.
 	# ----------------------------------------------------------------------
 	def _has_conflict(self, before, after):
-		return not before.keys().isdisjoint(after) and any(
-			before.get(identifier, change) != change for identifier, change in after.items()
-		)
+		result = False
+
+		if before is not None and after is not None:
+			is_mapping = isinstance(before, dict)
+			result     = is_mapping != isinstance(after, dict) or (
+				is_mapping and not before.keys().isdisjoint(after) and any(
+					before.get(identifier, change) != change for identifier, change in after.items()
+				)
+			)
+
+		return result
 
 	# Preserve group and conflicting-change boundaries while combining repeats.
 	# ----------------------------------------------------------------------
 	def _dispatch(self, first, count):
 		changes, group = first
-		changed        = changes.copy()
+		changed        = self._copy_changes(changes)
 
 		for _ in range(count):
 			changes, origin = self._queue.get_nowait()
 
 			if origin != group or self._has_conflict(changed, changes):
 				self._notify(changed, group)
-				changed = {}
+				changed = self._copy_changes(changes)
 				group   = origin
-
-			changed.update(changes)
+			elif changes is None:
+				changed = None
+			elif changed is not None:
+				changed.update(changes)
 
 		self._notify(changed, group)
 
@@ -95,11 +117,11 @@ class ChangeQueue(Module):
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Queue an owned change dictionary without copying or visiting its IDs.
+	# Queue a change batch or full invalidation without visiting its IDs.
 	# ----------------------------------------------------------------------
 	def submit(self, changes, group=None):
-		if isinstance(changes, dict):
-			if changes:
+		if changes is None or isinstance(changes, (dict, list, set, frozenset)):
+			if changes is None or changes:
 				self._queue.put((changes, group))
 		else:
-			raise TypeError('changes must be a dict')
+			raise TypeError('changes must be a dict, list, set, frozenset or None')

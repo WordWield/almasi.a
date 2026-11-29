@@ -149,7 +149,7 @@ For explicit unsubscription, pass only IDs no longer observed by any remaining R
 The owner approved `a.ChangeQueue` as an ordinary `a.Module`, not a Singleton,
 with constructor `ChangeQueue(on_change, interval_ms=100)` and
 `submit(changes, group=None)`. `on_change(changes, group)` receives a coalesced
-dictionary on the instance's single worker. The window is configurable in
+batch on the instance's single worker. The window is configurable in
 milliseconds and defaults to 100 ms; O can use 0.1 ms to retain its old window.
 
 The component owns the blocking queue, first-event accumulation window,
@@ -157,8 +157,13 @@ captured burst size and built-in coalescing. It merges adjacent equal groups
 and compatible ID-to-change dictionaries, preserving boundaries when the
 same ID has conflicting change kinds. It does not interpret group values,
 own subscribers, match Resources, invalidate caches or reference O/Transport.
-The producer queues the existing dictionary without copying or iterating it;
-submitted dictionaries and group values must not be mutated afterward.
+The owner additionally approved native list/set/frozenset ID batches and
+None for full invalidation. Identifier batches are unioned on the worker and
+delivered as frozenset; None dominates its adjacent group. Dictionary and
+identifier representations retain separate delivery boundaries. This allows
+O to retain its existing zero-copy commit publication contract.
+The producer queues the existing batch without copying or iterating it;
+submitted batches and group values must not be mutated afterward.
 
 The implementation and precise lifecycle/error contract are documented in
 [architecture.change_queue.md](architecture.change_queue.md). This addition

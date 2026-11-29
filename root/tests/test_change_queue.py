@@ -278,7 +278,7 @@ class TestChangeQueue(a.Tester):
 
 		queue = a.ChangeQueue(print)
 
-		for changes in (None, [1], {1}):
+		for changes in (1, 'changed', object()):
 			error = None
 
 			try:
@@ -287,3 +287,67 @@ class TestChangeQueue(a.Tester):
 				error = caught
 
 			assert error is not None
+
+	# Merge native identifier batches off-thread and preserve submitted lists.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_identifier_batches(cls):
+		queue, received, release = cls._start()
+		identifiers             = [1, 1]
+
+		try:
+			queue.submit(identifiers)
+			queue.submit({2})
+			queue.submit(frozenset({3}))
+			queue.submit([])
+			queue.submit(set())
+		finally:
+			release.set()
+
+		changes, group, thread = received.get(timeout=5)
+		assert changes == frozenset({1, 2, 3})
+		assert isinstance(changes, frozenset)
+		assert identifiers == [1, 1]
+		assert group is None
+		assert thread != get_ident()
+		assert received.empty()
+
+	# Keep full invalidation dominant only within its adjacent origin group.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_full_invalidation(cls):
+		queue, received, release = cls._start()
+
+		try:
+			queue.submit([1], group=True)
+			queue.submit(None, group=True)
+			queue.submit([2], group=True)
+			queue.submit({3}, group=False)
+			queue.submit(None, group=True)
+		finally:
+			release.set()
+
+		assert [received.get(timeout=5)[:2] for _ in range(3)] == [
+			(None, True),
+			(frozenset({3}), False),
+			(None, True)
+		]
+
+	# Keep dictionary and identifier representations in separate ordered batches.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_representation_boundaries(cls):
+		queue, received, release = cls._start()
+
+		try:
+			queue.submit({1: 'changed'})
+			queue.submit([2])
+			queue.submit({3: 'added'})
+		finally:
+			release.set()
+
+		assert [received.get(timeout=5)[0] for _ in range(3)] == [
+			{1: 'changed'},
+			frozenset({2}),
+			{3: 'added'}
+		]

@@ -13,9 +13,10 @@ knowledge. DataManager and Resource retain ownership of observation.
   nonnegative int or float in milliseconds; booleans are rejected. The default
   is 100 milliseconds, not the previous O window of 100 microseconds. An O
   integration can select `interval_ms=0.1` to retain its previous window.
-- `submit(changes, group=None) -> None`: enqueue a nonempty dictionary mapping
-  opaque IDs to change-kind strings. An empty dictionary does nothing; other
-  input types raise TypeError. `group` is an opaque, equality-comparable value.
+- `submit(changes, group=None) -> None`: enqueue a dictionary mapping opaque
+  IDs to change-kind strings, a list/set/frozenset of IDs, or None for full
+  invalidation. Empty batches do nothing; other input types raise TypeError.
+  `group` is an opaque, equality-comparable value.
   Adjacent groups compare by equality; the queue does not interpret them.
 
 ```python
@@ -41,10 +42,16 @@ the accumulated dictionary first. For example, removal followed by addition
 of the same ID produces two ordered callbacks. The queue does not interpret
 the change-kind strings or reduce changes to a final state.
 
+Identifier batches are unioned on the worker and delivered as frozenset.
+None absorbs adjacent batches of its group and is delivered as None. A
+dictionary/identifier representation change also starts a new batch, so
+different input representations are not silently converted into each other.
+The callback is synchronous and accepts `(dict | frozenset | None, group)`.
+
 The producer performs no ID traversal, copying, set union or callback. Passing
-a dictionary transfers its read-only use to the queue: callers must not
-mutate submitted dictionaries or group values afterward. The worker builds
-its own merged dictionary and never modifies the input dictionaries. Disjoint
+an input batch transfers its read-only use to the queue: callers must not
+mutate submitted batches or group values afterward. The worker builds its
+own dictionary or set and never modifies input batches. Disjoint dictionary
 ID sets skip the per-ID conflict comparison. No subscriber matching or
 sparse/dense index is duplicated here. The worker drains the captured count
 directly instead of allocating an intermediate list of queued events.
