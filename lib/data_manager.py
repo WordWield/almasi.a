@@ -40,6 +40,15 @@ class DataManager(Singleton):
 	def _match(self, ids, changes):
 		raise NotImplementedError
 
+	# Release the active reference and let sources stop unused observation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _release(cls, resource, ids):
+		DataManager._resources.remove(resource)
+		resource.callback = None
+		for manager in DataManager.__subclasses__():
+			manager()._unsubscribe(ids)
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -56,9 +65,7 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def unsubscribe(cls, resource):
-		DataManager._resources.remove(resource)
-		for manager in DataManager.__subclasses__():
-			manager()._unsubscribe(resource.observed_ids)
+		DataManager._release(resource, resource.observed_ids)
 
 	# Deliver normalized source changes to every interested Resource.
 	# ----------------------------------------------------------------------
@@ -67,4 +74,18 @@ class DataManager(Singleton):
 			matched = self._match(resource.observed_ids, changes)
 
 			if matched:
-				resource.update(matched)
+				previous_ids = resource.observed_ids
+
+				try:
+					resource.update(matched)
+				finally:
+					if resource in DataManager._resources:
+						if not resource.observed_ids:
+							DataManager._release(resource, previous_ids)
+						elif previous_ids != resource.observed_ids:
+							for manager in DataManager.__subclasses__():
+								manager()._unsubscribe(previous_ids)
+								manager()._subscribe(resource.observed_ids)
+					elif previous_ids != resource.observed_ids:
+						for manager in DataManager.__subclasses__():
+							manager()._unsubscribe(previous_ids)
