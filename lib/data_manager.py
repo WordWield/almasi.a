@@ -35,21 +35,17 @@ class DataManager(Singleton):
 	# Let sources start physical observation of newly requested IDs.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
-		return None
+		raise NotImplementedError
 
 	# Let sources stop physical observation of IDs no longer needed.
 	# ----------------------------------------------------------------------
 	def _unsubscribe(self, ids):
-		return None
+		raise NotImplementedError
 
 	# Select changes relevant to the observed IDs, including source-specific membership.
 	# ----------------------------------------------------------------------
 	def _match(self, ids, changes):
-		return {
-			identifier: change
-			for identifier, change in changes.items()
-			if identifier in ids
-		}
+		raise NotImplementedError
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -69,7 +65,7 @@ class DataManager(Singleton):
 		DataManager._resources.remove(resource)
 		cls._broadcast('_unsubscribe', resource.observed_ids)
 
-	# Deliver source changes to every interested Resource.
+	# Deliver normalized source changes to every interested Resource.
 	# ----------------------------------------------------------------------
 	def update(self, changes):
 		for resource in tuple(DataManager._resources):
