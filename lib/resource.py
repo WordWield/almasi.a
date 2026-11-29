@@ -2,9 +2,7 @@
 # RESOURCE
 # ==============================================================================
 # PURPOSE:
-# Observation is independent of the data being observed. One Resource may
-# follow files, directories and O entities together, using their unique IDs.
-# The subscriber wants changes, not knowledge of the underlying data source.
+# Observe a set of data identities independently of their storage.
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: One observed ID set, one callback and the lifetime of the observation.
@@ -22,8 +20,7 @@ class Resource(Module):
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Collecting dependencies must not start a watcher before a consumer
-	# actually needs to observe them.
+	# Create an observation without starting it before a subscriber exists.
 	# ----------------------------------------------------------------------
 	def __init__(self, observed_ids=None):
 		self.observed_ids = set() if observed_ids is None else set(observed_ids)
@@ -33,8 +30,7 @@ class Resource(Module):
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# A Resource has one consumer; any client fan-out belongs to that consumer.
-	# The initial ADDED events describe the current set, not new source data.
+	# Start observation and deliver the initial ID set to one subscriber.
 	# ----------------------------------------------------------------------
 	def subscribe(self, callback):
 		if callable(callback):
@@ -51,16 +47,14 @@ class Resource(Module):
 		else:
 			raise TypeError('Resource callback must be callable')
 
-	# Release this observation before asking sources to stop watching so they
-	# can see whether another active Resource still needs those IDs.
+	# End observation and release the subscriber and its registration.
 	# ----------------------------------------------------------------------
 	def unsubscribe(self):
 		if self.callback is not None:
 			self.callback = None
 			DataManager.unsubscribe(self)
 
-	# Membership belongs here, not in each DataManager. CHANGED leaves it
-	# intact. Keep the callback long enough to deliver even the last removal.
+	# Maintain observed membership and deliver relevant changes to the subscriber.
 	# ----------------------------------------------------------------------
 	def update(self, changes):
 		callback = self.callback
