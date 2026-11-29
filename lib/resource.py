@@ -2,98 +2,94 @@
 # RESOURCE
 # ==============================================================================
 # PURPOSE:
-# Provide one read and change subscription contract for resources.
+# Observation is independent of the data being observed. One Resource may
+# follow files, directories and O entities together, using their unique IDs.
+# The subscriber wants changes, not knowledge of the underlying data source.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Subscriber registrations and delivery.
-# Delegates: Reading and external change detection to concrete producers.
+# Owns: One observed ID set, one callback and the lifetime of the observation.
+# Delegates: Matching incoming source events and physical observation to
+# DataManager; reading and writing data to their natural owners.
 # ==============================================================================
 
-import logging
-from typing import Generic, TypeVar
-
-from .module import Module
+from .data_manager import DataManager
+from .module       import Module
 
 
-T = TypeVar('T')
-
-
-class Resource(Module, Generic[T]):
-
-	_observe       = None
-	_subscriptions = None
+class Resource(Module):
 
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Allow a producer to track the lifetime of a notification-only resource.
+	# Collecting dependencies must not start a watcher before a consumer
+	# actually needs to observe them.
 	# ----------------------------------------------------------------------
-	def __init__(self, observe=None):
-		self._observe = observe
+	def __init__(self, observed_ids=None):
+		self.observed_ids = set() if observed_ids is None else set(observed_ids)
+		self.callback     = None
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Read the resource through its concrete source.
-	# ----------------------------------------------------------------------
-	def read(
-		self,
-		position : int | None = None,
-		length   : int | None = None
-	) -> T:
-		raise NotImplementedError
-
-	# Tell an external detector whether this resource needs observation.
-	# ----------------------------------------------------------------------
-	def is_subscribed(self):
-		return bool(self._subscriptions)
-
-	# Register an independent listener and establish external observation.
+	# A Resource has one consumer; any client fan-out belongs to that consumer.
+	# The initial ADDED events describe the current set, not new source data.
 	# ----------------------------------------------------------------------
 	def subscribe(self, callback):
 		if callable(callback):
-			subscription_id = object()
-			listeners       = self.__dict__.setdefault('_subscriptions', {})
-			listeners[subscription_id] = callback
-
-			if self._observe is not None:
-				try:
-					self._observe(self)
-				except BaseException:
-					listeners.pop(subscription_id, None)
-					raise
+			if self.callback is None:
+				if self.observed_ids:
+					self.callback = callback
+					DataManager.resources.append(self)
+					DataManager.subscribe(self.observed_ids)
+					callback({
+						identifier: DataManager.ADDED
+						for identifier in self.observed_ids
+					})
+			else:
+				raise RuntimeError('Resource already has a subscriber')
 		else:
-			raise TypeError('Subscription callback must be callable')
+			raise TypeError('Resource callback must be callable')
 
-		return subscription_id
-
-	# Remove one listener and release observation after the last listener.
+	# Release this observation before asking sources to stop watching so they
+	# can see whether another active Resource still needs those IDs.
 	# ----------------------------------------------------------------------
-	def unsubscribe(self, subscription_id):
-		if self._subscriptions:
-			callback = self._subscriptions.pop(subscription_id, None)
+	def unsubscribe(self):
+		if self.callback is not None:
+			self.callback = None
+			DataManager.resources.remove(self)
+			DataManager.unsubscribe(self.observed_ids)
 
-			if callback is not None and self._observe is not None:
-				self._observe(self)
-
-	# Deliver a change to one live registration without consuming content.
+	# A new computation replaces the entire dependency set of the same
+	# Resource. Sources receive the full sets; only they know whether a
+	# comparison is necessary. An empty set ends the observation.
 	# ----------------------------------------------------------------------
-	def notify_subscription(self, subscription_id, changed):
-		callback = (self._subscriptions or {}).get(subscription_id)
+	def replace(self, ids):
+		previous          = self.observed_ids
+		self.observed_ids = set(ids)
+
+		if self.callback is not None:
+			if not self.observed_ids:
+				self.callback = None
+				DataManager.resources.remove(self)
+
+			DataManager.unsubscribe(previous)
+
+			if self.observed_ids:
+				DataManager.subscribe(self.observed_ids)
+
+	# Membership belongs here, not in each DataManager. CHANGED leaves it
+	# intact. Keep the callback long enough to deliver even the last removal.
+	# ----------------------------------------------------------------------
+	def update(self, changes):
+		callback = self.callback
 
 		if callback is not None:
-			try:
-				callback(changed)
-			except Exception:
-				if self._observe is not None:
-					logging.exception('Subscription callback failed')
-				else:
-					raise
+			added   = {identifier for identifier, change in changes.items() if change == DataManager.ADDED}
+			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
 
-	# Notify live listeners in registration order.
-	# ----------------------------------------------------------------------
-	def update(self, changed=None):
-		for subscription_id in tuple(self._subscriptions or ()):
-			self.notify_subscription(subscription_id, changed)
+			if added or removed:
+				self.replace((self.observed_ids | added) - removed)
+
+			callback(changes)

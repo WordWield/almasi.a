@@ -21,6 +21,7 @@ from .lib.singleton           import Singleton
 from .lib.reloadable          import Reloadable, ReloadableModule, ReloadableSingleton
 from .lib.logger              import Logger
 from .lib.string              import String
+from .lib.data_manager        import DataManager
 from .lib.resource            import Resource
 from .lib.process             import Process
 from .lib.filesystem_resource import FilesystemResource
@@ -114,6 +115,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Module              = Module
 	Logger              = Logger
 	Process             = Process
+	DataManager         = DataManager
 	Resource            = Resource
 	FilesystemResource  = FilesystemResource
 	File                = File

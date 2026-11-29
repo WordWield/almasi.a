@@ -409,6 +409,35 @@ Stage 1 includes the following classes in implementation order, with agreed and 
 
 `a.py` exports the new Core classes as appropriate. The common event representation, callback delivery, shared active Resource list and source lifecycle broadcasts are agreed. Tracking producer signatures and scope integration, the location/read contract of cached computed values and exact synchronization remain implementation questions. Do not solve these gaps by inventing a parallel framework. Source-specific integration is subsequent to the common contract; stage 1 does not add a second permanent observation architecture.
 
+### 11.1. First Core review candidate
+
+The first code review introduces DataManager, Resource and Tracker before
+migrating any existing source or consumer. It deliberately does not add tests
+yet, per the owner. The code uses the current Core `Singleton` base, not a
+new service abstraction.
+
+The following implementation choices are subject to the owner's review:
+
+- `DataManager.resources` is the shared active Resource list. Source subclasses
+  may override `subscribe(ids)` / `unsubscribe(ids)`; inherited calls on a
+  subclass do nothing. A subclass may specialize `_match(resource, changes)`
+  for source-specific membership while retaining the common public `update`.
+- `Resource(observed_ids=None)` starts inactive; `replace(ids)` takes ownership
+  of a full replacement set. Subscribing requires a callable receiving one
+  changes dictionary; attempting to subscribe twice raises RuntimeError.
+  Subscribing to an empty set does not retain the callback or start observation.
+- `Tracker.record_read(identifier)` records a single identity.
+  `Tracker.record_write(changes)` accepts a common ID-to-change-type dictionary
+  of successful local changes in the caller's thread/task; REMOVED removes an
+  identity from the collected set. Both report to all enclosing scopes of the
+  corresponding kind. On a failed tracking block this first candidate does
+  not replace dependencies, including for writes; the policy for already
+  committed writes on failure remains open.
+- Source integration, synchronization between concurrent publishers and
+  observation changes, source/callback failure handling, computed value
+  ownership and compatibility with old consumers are not complete. This is a
+  review candidate, not a working migration or a merge-ready revision.
+
 **PR disposition:** A [#34](https://github.com/WordWield/almasi.a/pull/34) and [#35](https://github.com/WordWield/almasi.a/pull/35) were closed without merge as superseded: the current native initial/live notification paths already share the Filesystem observation loop and Resource notification operation; a separate Directory executor is not required. O [#18](https://github.com/WordWield/almasi.o/pull/18) is excluded from this work and must be left untouched. O [#24](https://github.com/WordWield/almasi.o/pull/24) (Strict) and [#25](https://github.com/WordWield/almasi.o/pull/25) (Sync to Changes) were still open when the plan was discussed; account for their final revisions when selecting implementation baselines. Their merge is not part of this documentation update.
 
 These are the two repositories whose core observation implementation must change. The following is the current expected source-file scope, revised throughout the discussion. It is not a permission to add mechanisms or a claim that every remaining consumer has already been inspected.
