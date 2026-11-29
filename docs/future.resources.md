@@ -23,7 +23,7 @@ Do not introduce a new entity merely to connect the existing entities.
 | --- | --- |
 | `a.Resource` | Own the observed IDs, a single upstream callback and the observation lifecycle; receive changes, maintain membership and propagate changes upstream. |
 | `DataManager` | Common base class for observable data services. Own the common observation and matching machinery and exclusively manage one shared list of active Resources. Subclasses operate on IDs only. |
-| File-side DataManager subclass (name pending) | Direct integration with watchfiles, file-specific matching and event interpretation, cache invalidation and watcher lifetime. Replaces the existing `a.services.Filesystem`. |
+| File-side DataManager subclass (name pending) | Direct integration with watchfiles, file-specific matching and event interpretation, and watcher lifetime. Replaces the existing `a.services.Filesystem`. |
 | O-side DataManager subclass (name pending) | O-specific committed changes and matching; source of local write tracking. Existing `o.services.Changes` is the current producer/integration point. |
 | `a.services.Tracker` | Common scoped collection of read/write identities and construction or replacement of a Resource's dependencies. |
 | `File`, `Directory` | Own file and directory behavior and explicit creation of a Resource for their data. |
@@ -209,7 +209,7 @@ sparse/dense matching performance remain separate integration work.
 
 `root/services/file_manager.py` implements the three inherited source hooks. `_subscribe(ids)` and `_unsubscribe(ids)` schedule physical observation changes in the watcher loop; only string path IDs participate. Native recursive watchers are shared by non-overlapping parent roots, with physical path registrations and native task state owned by FileManager, not a second Resource or callback registry. `_watch()` passes each `set[tuple[watchfiles.Change, str]]` directly to inherited `receive_updates(changes)`. `_match()` translates relevant events to the Resource dictionary, matches file additions beneath observed directories, and expands deletion to affected observed descendants. Native deletion also removes the corresponding physical path registrations, because Resource removes deleted IDs before calling unsubscribe. If a batch contains conflicting events for an ID, deletion takes precedence, and addition takes precedence over modification in this candidate; this policy still needs review.
 
-This is a physical-observation review candidate, not a completed migration. Existing Filesystem remains temporarily for its unmigrated consumers. Cache invalidation, deployment deferral, effective namespace changes, subtree admission without individual file events, watcher handoff gaps, source loading and dependency replacement remain open. No new public methods have been introduced. Native integration has not yet been tested.
+This is a physical-observation review candidate, not a completed migration. Existing Filesystem remains temporarily for its unmigrated consumers. Namespace membership and reload invalidation, deployment deferral, effective namespace changes, subtree admission without individual file events, watcher handoff gaps, source loading and dependency replacement remain open. No new public methods have been introduced. Native integration has not yet been tested.
 
 The file-side manager replaces the existing Filesystem service completely. References to the existing implementation below identify capabilities to preserve, not permission to retain its observation architecture.
 
@@ -242,7 +242,13 @@ value = directory.notes
 directory.turn_cache_on()
 ~~~
 
-Automatic observation and tracking integration, cross-face aliases, cyclic directory links and overlapping subscription lifetimes remain outside this step.
+**Owner-approved reading and observation contract (2026-11-29):** namespace attribute access (`mylib.myfile` or `mylib.mydir.myfile`) may return a previously cached value. Explicit `file.read()` or `directory.read(name)` invokes the loader without a File or namespace value cache. For data files, use explicit reads whenever current contents are required. This does not imply reloading Python modules or changing their canonical identities.
+
+Observation and namespace caching are independent. Subscribing or unsubscribing must not disable, enable or restore namespace caching. No observed-ID cache policy, cache reference counts, or carrier lookup registry is required for subscription lifetimes. Existing explicit cache switches and mutation/reload behavior are separate concerns.
+
+**Controller migration requirement:** controllers (including MCP and Web consumers) that retrieve current file data, particularly in response to a Resource notification, must use `File.read()` or `Directory.read(name)` rather than a cached namespace attribute. A notification signals a change, not the new contents; a removed path need not be readable. This is a requirement for subsequent controller implementation, not a new controller API.
+
+Cyclic directory links, effective namespace membership and tracking integration remain separate open questions.
 
 ### 6.2. Explicit observation
 
@@ -262,7 +268,7 @@ Directory provides its own listing for subscription: the directory's own ID and 
 
 Directory.list(mask='*', recursive=False) returns a flat list of resolved File and Directory carriers without loading their contents. The mask is a case-sensitive fnmatch pattern applied to physical basenames. By default only immediate children are listed. With recursive=True, descent includes every directory returned by existing iteration, even when its own name does not match the mask. The receiving Directory itself is not included.
 
-For example, `directory.list('*.json', recursive=True)` lists matching carriers in nested directories. Listing retains the existing iteration and namespace resolution rules; it does not guarantee a complete inherited namespace listing or detect cyclic directory links. The shared subscribe(callback) method includes the carrier's own path and, for directories, every recursively listed descendant path. For a Directory, it disables namespace caching before registering the Resource. A File has no cache to disable; its parent namespace bindings still need subscription integration. The callback receives the Resource change mapping. Call resource.unsubscribe() to stop observation. Automatic restoration of caching on the last unsubscribe, parent namespace bindings, and source activation remain pending; this intermediate step does not provide complete observation or cache coherence.
+For example, `directory.list('*.json', recursive=True)` lists matching carriers in nested directories. Listing retains the existing iteration and namespace resolution rules; it does not guarantee a complete inherited namespace listing or detect cyclic directory links. The shared subscribe(callback) method includes the carrier's own path and, for directories, every recursively listed descendant path. The callback receives the Resource change mapping. Call resource.unsubscribe() to stop observation. Neither operation should change namespace caching. The current review implementation still calls `turn_cache_off()` when subscribing to a Directory; removing that call and updating the corresponding tests are pending implementation of the approved contract. Source activation remains pending.
 
 ### 6.3. New files and directory identity
 
@@ -295,13 +301,13 @@ The alternative of keeping a separate collection_id in Resource and clearing the
 
 ### 6.5. Physical changes and namespace ownership
 
-The file-side DataManager subclass watches physical changes directly through watchfiles and owns source-specific event matching, including cache invalidation before consumers read changed data. The current implementation already consumes change-kind/path pairs from watchfiles but discards the event kind. The replacement must preserve the kind. Shared physical watcher roots and consumption of the asynchronous event stream are capabilities to preserve as necessary, not reasons to retain a separate Filesystem service.
+The file-side DataManager subclass watches physical changes directly through watchfiles and owns source-specific event matching. Consumers that require current file data use explicit reads; the subscription lifecycle does not manage namespace caching. The current implementation already consumes change-kind/path pairs from watchfiles but discards the event kind. The replacement must preserve the kind. Shared physical watcher roots and consumption of the asynchronous event stream are capabilities to preserve as necessary, not reasons to retain a separate Filesystem service.
 
 The existing Filesystem service also resolves effective namespace membership across inherited library roots. In the new architecture Directory, not the file-side manager, owns the listing and effective namespace composition. Do not preserve that responsibility in two owners.
 
 The exact runtime handling of an inherited visible file changing, an overridden hidden file changing, or deletion of an override exposing an inherited file has not been settled for the new API. These existing cases must be considered explicitly rather than silently losing behavior. In particular, a change of physical membership is not automatically a change of effective namespace membership. If an added or moved-in subtree is reported without individual child additions, complete collection membership still has to come from Directory, not a new listing implementation in the file-side manager. The exact handoff is open. No new inheritance-resolution machinery is authorized here.
 
-Existing Filesystem behavior also includes deferred change delivery during deployment (`defer_changes(root)`) and cache invalidation before notification. These capabilities are outside the proposed changes to collection ownership and must not be accidentally removed. Their adaptation to the new event mapping remains an implementation question.
+Existing Filesystem behavior also includes deferred change delivery during deployment (`defer_changes(root)`) and cache invalidation before notification. Preserve necessary deployment behavior. Explicit reads no longer depend on invalidating a namespace cache before notification. Any remaining namespace membership or Python reload invalidation requirements must be reviewed independently of subscription caching; their adaptation remains open.
 
 Keep the change kind from the source instead of reducing every source event to an undifferentiated changed path where the kind is meaningful. The agreed common event names are logical names, not a requirement that watchfiles use those exact names.
 
