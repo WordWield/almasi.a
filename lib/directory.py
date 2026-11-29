@@ -20,6 +20,7 @@ class Directory(FilesystemItem):
 
 	# Weak references keep namespace tracking from extending object lifetimes.
 	__namespace_faces__ = weakref.WeakSet()
+	__cache_enabled__   = True
 
 	# Share the existing root face cache when representing that same root.
 	# ----------------------------------------------------------------------
@@ -94,7 +95,7 @@ class Directory(FilesystemItem):
 				if value is not None:
 					self.__children__[name] = value
 
-			if value is not None and not self.__cache_enabled__:
+			if isinstance(value, Directory) and not self.__cache_enabled__:
 				value.turn_cache_off()
 
 		if value is not None:
@@ -201,7 +202,8 @@ class Directory(FilesystemItem):
 		self.__cached_names__.clear()
 
 		for item in items:
-			item.turn_cache_off()
+			if item.is_directory():
+				item.turn_cache_off()
 
 	# Resume caching throughout the directory and its resolved children.
 	# ----------------------------------------------------------------------
@@ -209,7 +211,8 @@ class Directory(FilesystemItem):
 		self.__cache_enabled__ = True
 
 		for item in set(self.list()) | set(self.__children__.values()):
-			item.turn_cache_on()
+			if item.is_directory():
+				item.turn_cache_on()
 
 	# Preserve the established public carrier-type predicate.
 	# ----------------------------------------------------------------------

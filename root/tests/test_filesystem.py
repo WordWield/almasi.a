@@ -99,20 +99,20 @@ class TestFilesystem(a.Tester):
 	# Keep a legitimate null result memoized without freshness probes.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_null_memoization(cls):
+	def test_explicit_null_reads(cls):
 		load = Mock(return_value=None)
 		hash = Mock(side_effect=AssertionError('Unexpected freshness probe'))
 		file = a.File(a, __file__, 'almasi.null', load, hash)
 
 		assert file.load() is None
 		assert file.load() is None
-		load.assert_called_once_with()
+		assert load.call_count == 2
 		hash.assert_not_called()
 
-	# Invalidation during observation setup cannot erase a completed load.
+	# Explicit reads always invoke the loader, including after a load hook.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_invalidation_during_load(cls):
+	def test_explicit_load_hook(cls):
 		source = type('Source', (), {'__on_load__': Mock(side_effect=a.File.invalidate)})
 		loader = Mock(return_value=source)
 		file   = a.File(a, __file__, 'almasi.source', loader)
@@ -124,7 +124,7 @@ class TestFilesystem(a.Tester):
 
 		assert file.load() == 'next revision'
 		assert file.load() == 'next revision'
-		assert loader.call_count == 2
+		assert loader.call_count == 3
 
 	# Resolve former metadata names on both root and nested faces.
 	# ----------------------------------------------------------------------
@@ -207,7 +207,7 @@ class TestFilesystem(a.Tester):
 			with patch.object(plugin, 'load', wraps=plugin.load) as load:
 				assert directory.read('empty.json') is None
 				assert directory.read('empty.json') is None
-				load.assert_called_once()
+				assert load.call_count == 2
 
 	# Reject unsupported and missing reads without interpreting another format.
 	# ----------------------------------------------------------------------
@@ -445,18 +445,10 @@ class TestFilesystem(a.Tester):
 				face.turn_cache_off()
 				assert not face.__cache_enabled__
 				assert 'notes' not in face.__dict__
-				if isinstance(face, a.Directory):
-					assert not file.__cache_enabled__
-					assert face.notes == first
-					assert face.notes is not first
-				else:
-					assert face.notes is first
-
+				assert face.notes == first
+				assert face.notes is not first
 				assert 'notes' not in face.__dict__
 				assert face.__children__['notes'] is file
-
-				file.turn_cache_off()
-				assert not file.__cache_enabled__
 
 				with open(file.get_path(), 'w') as stream:
 					stream.write('{"version": 2}')
@@ -465,14 +457,16 @@ class TestFilesystem(a.Tester):
 				assert face.notes is not face.notes
 				assert 'notes' not in face.__dict__
 
-				file.turn_cache_on()
-				assert file.__cache_enabled__
-				assert face.notes is face.notes
-
 				face.turn_cache_on()
 				assert face.__cache_enabled__
 				assert face.notes is face.__dict__['notes']
 				assert face.__children__['notes'] is file
+
+				with open(file.get_path(), 'w') as stream:
+					stream.write('{"version": 3}')
+
+				assert file.read() == {'version': 3}
+				assert face.notes == {'version': 2}
 
 	# Verify carriers represent data independently of Resource observation.
 	# ----------------------------------------------------------------------
@@ -504,7 +498,6 @@ class TestFilesystem(a.Tester):
 				assert isinstance(resource, a.Resource)
 				assert resource.observed_ids == {file.get_path()}
 				assert resource.callback is callback
-				assert not file.__cache_enabled__
 				subscribe.assert_called_once_with(resource)
 
 			with patch.object(a.DataManager, 'subscribe') as subscribe:
@@ -516,7 +509,6 @@ class TestFilesystem(a.Tester):
 				assert resource.callback is callback
 				assert not directory.__cache_enabled__
 				assert not nested.__cache_enabled__
-				assert not file.__cache_enabled__
 				subscribe.assert_called_once_with(resource)
 
 	# Verify recursive listing applies the mask without pruning subdirectories.
@@ -550,24 +542,18 @@ class TestFilesystem(a.Tester):
 
 			nested.write('notes.json', {'version': 1})
 			first = nested.notes
-			file  = nested.__children__['notes']
 
 			directory.turn_cache_off()
 			assert not nested.__cache_enabled__
-			assert not file.__cache_enabled__
 			assert nested.notes == first
 			assert nested.notes is not first
 
 			nested.write('new.json', {'version': 2})
 			assert nested.new == {'version': 2}
-			new = nested.__children__['new']
-			assert not new.__cache_enabled__
 			assert nested.new is not nested.new
 
 			directory.turn_cache_on()
 			assert nested.__cache_enabled__
-			assert file.__cache_enabled__
-			assert new.__cache_enabled__
 			assert nested.notes is nested.notes
 			assert nested.new is nested.new
 

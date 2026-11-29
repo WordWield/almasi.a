@@ -17,8 +17,6 @@ from .resource import Resource
 
 class FilesystemItem(Module):
 
-	__cache_enabled__ = True
-
 	# ==========================================================================
 	# FRAMEWORK METHODS
 	# ==========================================================================
@@ -47,8 +45,7 @@ class FilesystemItem(Module):
 
 		if self.is_directory():
 			ids.extend(item.get_path() for item in self.list(recursive=True))
-
-		self.turn_cache_off()
+			self.turn_cache_off()
 
 		resource = Resource(ids)
 		resource.subscribe(callback)

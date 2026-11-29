@@ -1,7 +1,12 @@
 # ==============================================================================
 # FILE
 # ==============================================================================
-# Load and memoize content for a filesystem resource.
+# PURPOSE:
+# Read current filesystem data through its format loader.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: File access and format-specific loading.
+# Delegates: Namespace value caching to A and Directory.
 # ==============================================================================
 
 from .filesystem_item import FilesystemItem
@@ -18,8 +23,7 @@ class File(FilesystemItem):
 	def __init__(self, lib, path, route, load_method=None, hash_method=None):
 		super().__init__(lib, path, route)
 
-		self._cache = []
-		self._hash  = None
+		self._hash = None
 
 		self._load_method = load_method
 		self._hash_method = hash_method
@@ -28,50 +32,31 @@ class File(FilesystemItem):
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Forget content after a successful filesystem mutation.
+	# Clear retained hash state after a successful filesystem mutation.
 	# ----------------------------------------------------------------------
 	def invalidate(self):
-		self._cache = []
-		self._hash  = None
-
-	# Read fresh file content while preserving the carrier identity.
-	# ----------------------------------------------------------------------
-	def turn_cache_off(self):
-		self.__cache_enabled__ = False
-		self.invalidate()
-
-	# Resume memoizing file content on subsequent reads.
-	# ----------------------------------------------------------------------
-	def turn_cache_on(self):
-		self.__cache_enabled__ = True
+		self._hash = None
 
 	# Preserve the established public carrier-type predicate.
 	# ----------------------------------------------------------------------
 	def is_directory(self):
 		return False
 
-	# Publish only completed loads. Invalidation replaces the cache generation,
-	# so an in-flight load cannot restore an invalidated cache.
+	# Invoke the format loader for every explicit read.
 	# ----------------------------------------------------------------------
 	def load(self):
-		cache = self._cache if self.__cache_enabled__ else []
-
-		if cache:
-			result = cache[0]
-		elif self._load_method is not None:
+		if self._load_method is not None:
 			result = self._load_method()
 			owner  = result if isinstance(result, type) else type(result)
 
 			if hasattr(owner, '__on_load__'):
 				owner.__on_load__(self)
-
-			cache[:] = [result]
 		else:
 			result = None
 
 		return result
 
-	# Read the file through its memoized format loader.
+	# Read the file through its format loader.
 	# ----------------------------------------------------------------------
 	def read(self):
 		return self.load()
