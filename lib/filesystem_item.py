@@ -1,20 +1,21 @@
 # ==============================================================================
-# FILESYSTEM RESOURCE
+# FILESYSTEM ITEM
 # ==============================================================================
 # PURPOSE:
 # Represent a filesystem carrier in its effective library namespace.
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Carrier identity in its supplying and effective namespaces.
-# Delegates: Reading to concrete carriers and observation to Filesystem.
+# Delegates: Reading to concrete carriers and observation to Resource.
 # ==============================================================================
 
 import os
 
+from .module   import Module
 from .resource import Resource
 
 
-class FilesystemResource(Resource):
+class FilesystemItem(Module):
 
 	# ==========================================================================
 	# FRAMEWORK METHODS
@@ -33,30 +34,26 @@ class FilesystemResource(Resource):
 	def __repr__(self):
 		return f'<{type(self).__name__} `{self.get_route()}` path=`{self.get_path()}`>'
 
-	# ======================================================================
-	# PRIVATE METHODS
-	# ======================================================================
-
-	# Use the canonical Core owner, including for inherited and forked carriers.
-	# ----------------------------------------------------------------------
-	@property
-	def _filesystem(self):
-		return self.get_lib().A.__instance__.services.Filesystem
-
-	# Delegate external observation to the same filesystem service.
-	# ----------------------------------------------------------------------
-	@property
-	def _observe(self):
-		return self._filesystem.observe
-
 	# ==========================================================================
 	# PUBLIC METHODS
 	# ==========================================================================
 
-	# Subscribe through the shared filesystem observation context.
+	# Describe this carrier and its visible descendants as canonical path IDs.
+	# ----------------------------------------------------------------------
+	def get_ids(self):
+		ids = [self.get_path()]
+
+		if self.is_directory():
+			ids.extend(item.get_path() for item in self.list(recursive=True))
+
+		return ids
+
+	# Subscribe through the same Resource lifecycle used by tracked dependencies.
 	# ----------------------------------------------------------------------
 	def subscribe(self, callback):
-		return self._filesystem.subscribe(self, callback)
+		resource = Resource(self.get_ids())
+		resource.subscribe(callback)
+		return resource
 
 	# Return the namespace in which this carrier is observed.
 	# ----------------------------------------------------------------------

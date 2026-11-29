@@ -25,7 +25,7 @@ from .lib.string              import String
 from .lib.data_manager        import DataManager
 from .lib.resource            import Resource
 from .lib.process             import Process
-from .lib.filesystem_resource import FilesystemResource
+from .lib.filesystem_item     import FilesystemItem
 from .lib.file                import File
 from .lib.directory           import Directory
 from .lib.plugin              import Plugin
@@ -119,7 +119,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Process             = Process
 	DataManager         = DataManager
 	Resource            = Resource
-	FilesystemResource  = FilesystemResource
+	FilesystemItem      = FilesystemItem
 	File                = File
 	Directory           = Directory
 	Plugin              = Plugin
@@ -394,3 +394,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# ----------------------------------------------------------------------
 	def link(self, name, path):
 		Directory(self, self.__path__, self.__name__).link(name, path)
+
+
+# Load the Core source manager before DataManager discovers its subclasses.
+# ----------------------------------------------------------------------
+A.__instance__.services.FileManager

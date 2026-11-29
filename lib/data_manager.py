@@ -70,7 +70,10 @@ class DataManager(Singleton):
 	def subscribe(cls, resource):
 		DataManager._resources.append(resource)
 		for manager in DataManager.__subclasses__():
-			manager()._subscribe(resource.observed_ids)
+			changes = manager()._subscribe(resource.observed_ids)
+
+			if changes:
+				resource.receive_updates(changes)
 
 	# Unregister a Resource so sources can release unused observation.
 	# ----------------------------------------------------------------------
