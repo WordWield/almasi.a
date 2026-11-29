@@ -264,7 +264,9 @@ resource.subscribe(callback)
 
 Directory provides its own listing for subscription: the directory's own ID and all the applicable file IDs inside it. Directory determines the composition of its collection; the base DataManager receives the Resource with the initial set already populated; its file-side subclass receives only IDs. The ownership rule is not limited to initial subscription: the manager must not take over listing the files inside Directory or resolving its effective collection. This does not prevent the manager from interpreting native events or matching them against known observed IDs.
 
-The exact listing depth and treatment of nested directory IDs, symlinks and inherited items must respect the existing Directory contract; their detailed mapping to the new observation semantics has not yet been decided.
+Directory.list(mask='*', recursive=False) returns a flat list of resolved File and Directory carriers without loading their contents. The mask is a case-sensitive fnmatch pattern applied to physical basenames. By default only immediate children are listed. With recursive=True, descent includes every directory returned by existing iteration, even when its own name does not match the mask. The receiving Directory itself is not included.
+
+For example, `directory.list('*.json', recursive=True)` lists matching carriers in nested directories. Listing retains the existing iteration and namespace resolution rules; it does not guarantee a complete inherited namespace listing or detect cyclic directory links. Subscription integration and the precise mapping to observed IDs remain separate steps.
 
 ### 6.3. New files and directory identity
 

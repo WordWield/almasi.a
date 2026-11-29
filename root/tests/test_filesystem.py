@@ -474,6 +474,27 @@ class TestFilesystem(a.Tester):
 				assert face.notes is face.__dict__['notes']
 				assert face.__children__['notes'] is file
 
+	# Verify recursive listing applies the mask without pruning subdirectories.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_recursive_directory_list(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.recursive_list')
+			nested    = directory.mkdir('nested')
+
+			directory.write('first.json', 1)
+			nested.write('second.json', 2)
+			nested.mkdir('deep').write('third.txt', 'three')
+
+			assert {item.get_name() for item in directory.list()} == {'first.json', 'nested'}
+			assert {item.get_name() for item in directory.list(recursive=True)} == {
+				'first.json', 'nested', 'second.json', 'deep', 'third.txt'
+			}
+			assert {item.get_name() for item in directory.list('*.json', recursive=True)} == {
+				'first.json', 'second.json'
+			}
+			assert {item.get_name() for item in directory.list('*.txt', recursive=True)} == {'third.txt'}
+
 	# Verify recursive switching and newly resolved members of an uncached directory.
 	# ----------------------------------------------------------------------
 	@classmethod

@@ -216,14 +216,23 @@ class Directory(FilesystemResource):
 	def is_directory(self):
 		return True
 
-	# List direct resources matching a filename mask without loading them.
+	# List matching filesystem carriers with optional descent into subdirectories.
 	# ----------------------------------------------------------------------
-	def list(self, mask='*'):
-		return [
-			resource
-			for resource in self
-			if fnmatchcase(resource.get_name(), mask)
-		]
+	def list(
+		self,
+		mask      = '*',
+		recursive = False
+	):
+		items = []
+
+		for item in self:
+			if fnmatchcase(item.get_name(), mask):
+				items.append(item)
+
+			if recursive and item.is_directory():
+				items.extend(item.list(mask, recursive=True))
+
+		return items
 
 	# Join relative components without creating or requiring the result.
 	# ----------------------------------------------------------------------
