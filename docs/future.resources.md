@@ -238,8 +238,6 @@ A and Directory are the sole owners of realized namespace value caches. Namespac
 
 Observation and namespace caching are independent. Subscribing or unsubscribing must not disable, enable or restore namespace caching. No observed-ID cache policy, cache reference counts, or carrier lookup registry is required for subscription lifetimes. Native mutation/reload invalidation is a separate concern.
 
-**Owner-approved tracking distinction (2026-11-29):** resolving executable Python components (including services) is not a file data read. Python components and directory namespace faces retain native attribute caching, even inside tracking scopes. Data-file namespace values remain cached per face, but every access records the supplying file's canonical path when tracking is active. Explicit reads of data files also record that path and invoke the loader without altering the namespace cache. There is no global attribute interception. Directory listing and filesystem write tracking remain separate open questions.
-
 **Controller migration requirement:** controllers (including MCP and Web consumers) that retrieve current file data, particularly in response to a Resource notification, must use `File.read()` or `Directory.read(name)` rather than a cached namespace attribute. A notification signals a change, not the new contents; a removed path need not be readable. This is a requirement for subsequent controller implementation, not a new controller API.
 
 Cyclic directory links, effective namespace membership and tracking integration remain separate open questions.

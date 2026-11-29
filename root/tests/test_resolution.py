@@ -72,7 +72,7 @@ class TestResolution(a.Tester):
 			assert EagerCarrier.value == 11
 			assert isinstance(directory, a.Directory)
 			assert isinstance(carrier, a.File)
-			assert directory.__dict__['EagerCarrier'] is EagerCarrier
+			assert carrier._cache == [EagerCarrier]
 		finally:
 			cls._remove_runtime()
 
@@ -108,22 +108,21 @@ class TestResolution(a.Tester):
 				'almasi.a.tests_runtime.IterTwo',
 			]
 			assert all(isinstance(child, a.File) for child in children)
-			assert 'IterOne' not in directory.__dict__
-			assert 'IterTwo' not in directory.__dict__
+			assert all(not child._cache for child in children)
 		finally:
 			cls._remove_runtime()
 
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_file_load_invokes_loader_each_time(cls):
-		load = Mock(side_effect=[{'count': 1}, {'count': 2}])
+	def test_file_load_is_memoized(cls):
+		load = Mock(return_value={'count': 1})
 		file = a.File(a, __file__, 'almasi.tests.FileMemo', load)
 		one  = file.load()
 		two  = file.load()
 
+		assert one is two
 		assert one == {'count': 1}
-		assert two == {'count': 2}
-		assert load.call_count == 2
+		load.assert_called_once_with()
 
 	# ----------------------------------------------------------------------
 	@classmethod

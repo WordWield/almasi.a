@@ -248,7 +248,6 @@ class TestDirectory(a.Tester):
 			a.__children__.pop(name, None)
 			a.__dict__.pop(name, None)
 			a.__cached_names__.discard(name)
-			a.__data_cache__.pop(name, None)
 
 
 if __name__ == '__main__':

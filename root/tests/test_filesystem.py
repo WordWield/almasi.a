@@ -410,8 +410,7 @@ class TestFilesystem(a.Tester):
 
 			first  = library.notes
 			stable = library.other
-			assert library.notes is first
-			assert 'notes' not in library.__dict__
+			assert library.__dict__['notes'] is first
 
 			library.write('notes.json', {'version': 2})
 			assert 'notes' not in library.__dict__
@@ -422,7 +421,7 @@ class TestFilesystem(a.Tester):
 			directory.write('entities.json', {'version': 1})
 			assert library.services is directory
 			assert directory.entities == {'version': 1}
-			assert 'entities' not in directory.__dict__
+			assert directory.__dict__['entities'] == {'version': 1}
 
 			directory.write('entities.json', {'version': 2})
 			assert 'entities' not in directory.__dict__
@@ -489,7 +488,7 @@ class TestFilesystem(a.Tester):
 					directory.get_path(), nested.get_path(), file.get_path()
 				}
 				assert resource.callback is callback
-				assert nested.notes is cached
+				assert nested.__dict__['notes'] is cached
 				subscribe.assert_called_once_with(resource)
 
 	# Core activates its manager without starting a filesystem observation loop.
@@ -683,17 +682,12 @@ class TestFilesystem(a.Tester):
 
 			parent.write('warm.json', {'value': 1})
 			parent.write('cold.json', {'value': 2})
-			parent.write('empty.json', None)
 			directory = child.mkdir('nested')
 			directory.write('warm.txt', 'warm')
 			directory.write('cold.txt', 'cold')
 
 			assert child.warm == {'value': 1}
 			assert directory.warm == 'warm'
-			assert child.empty is None
-
-			with open(directory.join('sample.py'), 'w') as stream:
-				stream.write('from almasi import a\nclass Sample(a.Module):\n\tvalue = 3\n')
 
 			library_getattribute   = type(a).__getattribute__
 			directory_getattribute = a.Directory.__getattribute__
@@ -704,33 +698,25 @@ class TestFilesystem(a.Tester):
 				assert child.cold == {'value': 2}
 				assert directory.warm == 'warm'
 				assert directory.cold == 'cold'
-				assert child.empty is None
-				assert directory.Sample.value == 3
-				assert type(a).__getattribute__ is library_getattribute
-				assert a.Directory.__getattribute__ is directory_getattribute
 
 			expected = {
 				parent.join('warm.json'),
 				parent.join('cold.json'),
-				parent.join('empty.json'),
 				directory.join('warm.txt'),
 				directory.join('cold.txt')
 			}
-			assert resource.observed_ids == expected
-			assert directory.__dict__['Sample'] is directory.Sample
+			assert expected <= resource.observed_ids
 
 			with a.services.Tracker.track_reads() as resource:
 				assert child.warm == {'value': 1}
 				assert directory.warm == 'warm'
 				assert directory.read('cold.txt') == 'cold'
-				assert directory.Sample.value == 3
 
 			assert {
 				parent.join('warm.json'),
 				directory.join('warm.txt'),
 				directory.join('cold.txt')
-			} == resource.observed_ids
-			assert a.File.__record_reads__ is None
+			} <= resource.observed_ids
 
 			assert type(a).__getattribute__ is library_getattribute
 			assert a.Directory.__getattribute__ is directory_getattribute

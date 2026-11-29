@@ -25,6 +25,8 @@ class FileManager(a.DataManager):
 	_lock = threading.Lock()
 
 	_read_tracking_count = 0
+	_record_reads        = None
+	_original_file_load  = None
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -136,20 +138,57 @@ class FileManager(a.DataManager):
 
 		return matched
 
-	# Enable file data recording without changing native namespace access.
+	# Record a cached namespace binding without reloading its physical file.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _read_namespace_attribute(namespace, name):
+		result = object.__getattribute__(namespace, name)
+		state  = object.__getattribute__(namespace, '__dict__')
+
+		if name in state.get('__cached_names__', ()):
+			carrier = state['__children__'].get(name)
+
+			if carrier is None and isinstance(namespace, type(a)):
+				for layer in namespace.__instances__():
+					carrier = layer.__children__.get(name)
+					if carrier is not None:
+						break
+
+			if isinstance(carrier, a.File):
+				FileManager._record_reads(carrier.get_path())
+
+		return result
+
+	# Record explicit and first-time namespace reads before invoking the loader.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _read_file(file):
+		FileManager._record_reads(file.get_path())
+
+		return FileManager._original_file_load(file)
+
+	# Install file access interception only while read scopes exist.
 	# ----------------------------------------------------------------------
 	def _start_read_tracking(self, record):
 		with self._lock:
 			if self._read_tracking_count == 0:
-				a.File.__record_reads__ = record
+				FileManager._record_reads       = record
+				FileManager._original_file_load = a.File.load
+
+				type(a).__getattribute__     = FileManager._read_namespace_attribute
+				a.Directory.__getattribute__ = FileManager._read_namespace_attribute
+				a.File.load                  = FileManager._read_file
 
 			self._read_tracking_count += 1
 
-	# Disable data recording after the last active scope exits.
+	# Restore native attribute access after the last scope exits.
+	# Keep the recording callable available to already executing reads.
 	# ----------------------------------------------------------------------
 	def _end_read_tracking(self):
 		with self._lock:
 			self._read_tracking_count -= 1
 
 			if self._read_tracking_count == 0:
-				a.File.__record_reads__ = None
+				del type(a).__getattribute__
+				del a.Directory.__getattribute__
+				a.File.load = FileManager._original_file_load

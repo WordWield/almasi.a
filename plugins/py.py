@@ -67,6 +67,5 @@ class Py(a.Plugin):
 			# - - - - - - - - - - - - - - - - - - - - 
 
 			file = self.lib.File(source_lib, path, route, load_method, hash_method)
-			file.__is_code__ = True
 		
 		return file
