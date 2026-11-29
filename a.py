@@ -22,6 +22,7 @@ from .lib.reloadable          import Reloadable, ReloadableModule, ReloadableSin
 from .lib.logger              import Logger
 from .lib.string              import String
 from .lib.resource            import Resource
+from .lib.annotation          import Annotation
 from .lib.process             import Process
 from .lib.filesystem_resource import FilesystemResource
 from .lib.file                import File
@@ -115,6 +116,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Logger              = Logger
 	Process             = Process
 	Resource            = Resource
+	Annotation          = Annotation
 	FilesystemResource  = FilesystemResource
 	File                = File
 	Directory           = Directory
