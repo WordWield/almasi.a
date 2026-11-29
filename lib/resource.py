@@ -44,10 +44,10 @@ class Resource(Module):
 
 	# End observation and release the subscriber and its registration.
 	# ----------------------------------------------------------------------
-	def unsubscribe(self):
+	def unsubscribe(self, ids_before_removal=None):
 		if self.callback is not None:
 			self.callback = None
-			DataManager.unsubscribe(self)
+			DataManager.unsubscribe(self, ids_before_removal)
 
 	# Maintain observed membership and deliver relevant changes to the subscriber.
 	# ----------------------------------------------------------------------
@@ -61,10 +61,12 @@ class Resource(Module):
 			added   = {identifier for identifier, change in changes.items() if change == DataManager.ADDED}
 			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
 
+			ids_before_removal = self.observed_ids
+
 			if added or removed:
 				self.observed_ids = (self.observed_ids | added) - removed
 
 			callback(changes)
 
 			if not self.observed_ids:
-				self.unsubscribe()
+				self.unsubscribe(ids_before_removal)
