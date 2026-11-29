@@ -31,7 +31,7 @@ Do not introduce a new entity merely to connect the existing entities.
 
 DataManager is the common base of the two source-specific managers, not a central service or an intermediary between another observer service and Resource. The existing Filesystem service is to be removed and replaced by a DataManager subclass directly consuming watchfiles events. The O-side subclass integrates with the existing committed-change path. The two managers retain only their necessary source-specific differences. In the rest of this document, references to the future file-side manager mean this replacement, not a retained Filesystem service.
 
-**Naming requirement:** the two subclass names must be symmetric but distinct because O inherits A's namespace. Identical service names would shadow the inherited service. The latest proposed names are `a.services.FileManager` and `o.services.ObjectManager`; neither name has been approved. The earlier proposal `a.services.Data` / `o.services.Data` was rejected because of shadowing. Do not interpret the proposed names as a decision to rename the O-side source before agreement.
+**Naming requirement:** the two subclass names must be symmetric but distinct because O inherits A's namespace. Identical service names would shadow the inherited service. The owner approved `a.services.FileManager`; `o.services.ObjectManager` remains a proposed name. The earlier proposal `a.services.Data` / `o.services.Data` was rejected because of shadowing. Do not interpret the proposed names as a decision to rename the O-side source before agreement.
 
 There is no universal DataItem base class. All observable data need identity, not necessarily a common Python ancestor. O's existing data classes do not have to inherit a new class to participate.
 
@@ -118,7 +118,7 @@ The agreed file notification path is:
 watchfiles → file-side DataManager subclass → Resource → subscriber
 ```
 
-The subclass consumes native watchfiles events and calls the inherited **public** `receive_updates(changes)` operation. There is no `_receive_updates(changes)` entry point in the agreed common contract and no separate filesystem observation service between watchfiles, the subclass and Resource. Watchfiles is an asynchronous iterator, not a callable notification interface: the subclass consumes its batches and supplies the common change mapping, with canonical path IDs and preserved change kinds. Directory-specific matching and removal expansion remain source-specific responsibilities, not another service.
+The subclass consumes native watchfiles events and calls the inherited **public** `receive_updates(changes)` operation. There is no `_receive_updates(changes)` entry point in the agreed common contract and no separate filesystem observation service between watchfiles, the subclass and Resource. Watchfiles is an asynchronous iterator, not a callable notification interface: the subclass passes its native batches directly to the inherited operation. `_match(ids, changes)` selects relevant events and returns the common change mapping with canonical path IDs and preserved change kinds. Directory-specific matching and removal expansion remain source-specific responsibilities, not another service.
 
 ### 5.1. Agreed public interface
 
@@ -126,11 +126,11 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 | --- | --- | --- |
 | `subscribe(resource)` | Register the Resource, call source subscription hooks with its full ID set, and send its initial ADDED notification through Resource.receive_updates. | Agreed. |
 | `unsubscribe(resource)` | Remove the Resource from the common active list and pass only IDs no longer observed by any remaining Resource to source unsubscription hooks. | Agreed. |
-| `receive_updates(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
+| `receive_updates(changes)` | Source-specific subclasses pass native event batches directly to the common matching/delivery operation; `_match()` returns the common ID-to-change-type dictionary. | Agreed. |
 
 The common event constants are `DataManager.ADDED = 'added'`, `DataManager.REMOVED = 'removed'`, and `DataManager.CHANGED = 'changed'`.
 
-Each manager owns its native event reception and normalization, then calls the inherited `receive_updates(changes)` with the common mapping. The common operation is delivery, not the native source callback. Only the base implementation iterates the shared list and delivers the relevant mapping via `resource.receive_updates(changes)`. The source-specific matching method `_match(ids, changes)` receives the Resource's ID set, not the Resource. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
+Each manager owns native event reception and passes the native batch to the inherited `receive_updates(changes)` without normalizing it first. Its `_match()` interprets the native batch and returns normalized Resource changes. The common operation is delivery, not the native source callback. Only the base implementation iterates the shared list and delivers the relevant mapping via `resource.receive_updates(changes)`. The source-specific matching method `_match(ids, changes)` receives the Resource's ID set, not the Resource. There is no separate dependency scope owned by the manager. Any necessary optimization must preserve this ownership and be justified by measurements, not reintroduce the earlier dependency-set grouping by default.
 
 Exact ID membership is a set lookup. O uses exact ID matching. The file-side manager additionally understands whether an event belongs to an observed directory, since it is the only source with that directory-membership responsibility.
 
@@ -145,6 +145,12 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 For explicit unsubscription, pass only IDs no longer observed by any remaining Resource. Subscription still receives the full ID set. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. The active dependency replacement mechanism remains undecided; the explicit unsubscription rule above does not settle it. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
 ## 6. File-side DataManager and filesystem carriers
+
+### FileManager review candidate
+
+`root/services/file_manager.py` implements the three inherited source hooks. `_subscribe(ids)` and `_unsubscribe(ids)` schedule physical observation changes in the watcher loop; only string path IDs participate. Native recursive watchers are shared by non-overlapping parent roots, with physical path registrations and native task state owned by FileManager, not a second Resource or callback registry. `_watch()` passes each `set[tuple[watchfiles.Change, str]]` directly to inherited `receive_updates(changes)`. `_match()` translates relevant events to the Resource dictionary, matches file additions beneath observed directories, and expands deletion to affected observed descendants. Native deletion also removes the corresponding physical path registrations, because Resource removes deleted IDs before calling unsubscribe. If a batch contains conflicting events for an ID, deletion takes precedence, and addition takes precedence over modification in this candidate; this policy still needs review.
+
+This is a physical-observation review candidate, not a completed migration. Existing Filesystem remains temporarily for its unmigrated consumers. Cache invalidation, deployment deferral, effective namespace changes, subtree admission without individual file events, watcher handoff gaps, source loading and dependency replacement remain open. No new public methods have been introduced. Native integration has not yet been tested.
 
 The file-side manager replaces the existing Filesystem service completely. References to the existing implementation below identify capabilities to preserve, not permission to retain its observation architecture.
 
