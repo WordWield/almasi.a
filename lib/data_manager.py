@@ -25,13 +25,6 @@ class DataManager(Singleton):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Notify every source of subscription changes without exposing Resources.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def _broadcast(cls, operation, ids):
-		for manager in DataManager.__subclasses__():
-			getattr(manager(), operation)(ids)
-
 	# Let sources start physical observation of newly requested IDs.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
@@ -56,14 +49,16 @@ class DataManager(Singleton):
 	@classmethod
 	def subscribe(cls, resource):
 		DataManager._resources.append(resource)
-		cls._broadcast('_subscribe', resource.observed_ids)
+		for manager in DataManager.__subclasses__():
+			manager()._subscribe(resource.observed_ids)
 
 	# Unregister a Resource so sources can release unused observation.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def unsubscribe(cls, resource):
 		DataManager._resources.remove(resource)
-		cls._broadcast('_unsubscribe', resource.observed_ids)
+		for manager in DataManager.__subclasses__():
+			manager()._unsubscribe(resource.observed_ids)
 
 	# Deliver normalized source changes to every interested Resource.
 	# ----------------------------------------------------------------------
