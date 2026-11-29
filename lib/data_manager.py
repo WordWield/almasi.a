@@ -57,8 +57,14 @@ class DataManager(Singleton):
 	@classmethod
 	def unsubscribe(cls, resource):
 		DataManager._resources.remove(resource)
-		for manager in DataManager.__subclasses__():
-			manager()._unsubscribe(resource.observed_ids)
+		unused_ids = resource.observed_ids.copy()
+
+		for other in DataManager._resources:
+			unused_ids.difference_update(other.observed_ids)
+
+		if unused_ids:
+			for manager in DataManager.__subclasses__():
+				manager()._unsubscribe(unused_ids)
 
 	# Deliver normalized source changes to every interested Resource.
 	# ----------------------------------------------------------------------
