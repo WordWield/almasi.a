@@ -5,7 +5,7 @@
 **Scope:** `almasi.a` and `almasi.o`. MCP and Web are subsequent consumers.
 **Baseline:** A master at `bc166d0edf63d202e002abe4dda4df62bc5b882b`; O Changes rename in [PR #25](https://github.com/WordWield/almasi.o/pull/25), head `8aa5f2f533062d9da0d74ea0baa45d428d22e473`.
 
-This document records the architectural decisions made in the discussion, including the alternatives that were rejected and the problems that remain open. It does not describe the current implemented API. Examples below express the intended contract, not executable examples of the current system. The current implementation remains documented in [architecture.resource.md](architecture.resource.md).
+This document records the architectural decisions made in the discussion, including the alternatives that were rejected and the problems that remain open. Review status (2026-11-29): the latest explicit owner corrections to Resource and DataManager are incorporated. Earlier sections retain their prior wording pending verification against the original full conversation; their presence alone is not evidence of owner approval. It does not describe the current implemented API. Examples below express the intended contract, not executable examples of the current system. The current implementation remains documented in [architecture.resource.md](architecture.resource.md).
 
 ## 1. Intent and necessary symmetry
 
@@ -83,16 +83,16 @@ resource.unsubscribe()
 
 Here "upstream" means the higher-level consumer of Resource notifications (for example MCP), not the data source. Resource holds exactly one callback and invokes it with the relevant `changes` dictionary. No subscriber ID, subscription handle, callback registry, or ID-to-callback routing is required. The upstream layer owns any necessary subscription identities and client fan-out.
 
-Creation of a Resource, including leaving a tracking context that creates a new Resource, does not start observation. A newly constructed Resource may have an empty set while its dependencies are being collected; this is not an active observation. Observation begins when the higher-level subscriber calls `resource.subscribe(callback)`. An empty dependency set must not keep a watcher or a live observation merely because subscribe was called. The empty-set release rule concerns the lifetime of an observation, not construction of an initially empty Resource.
+Creation of a Resource, including leaving a tracking context that creates a new Resource, does not start observation. A newly constructed Resource may have an empty set while its dependencies are being collected; this is not an active observation. Observation begins when the higher-level subscriber calls `resource.subscribe(callback)`. The Resource must not silently skip subscription or callback registration because its initial `observed_ids` is empty. Resource checks for an empty set when receiving updates.
 
-On subscription the Resource sends `ADDED` for all its current observed items. This is the initial state of the observed set, not an assertion that those items were newly created on disk or in O. Directory subscription includes the directory's own ID in this state.
+On subscription DataManager sends `ADDED` for all the Resource's current observed items to that Resource through `receive_updates(changes)`. Resource forwards the notification through its normal callback delivery; it does not generate the initial changes itself. This is the initial state of the observed set, not an assertion that those items were newly created on disk or in O. Directory subscription includes the directory's own ID in this state.
 
 Observation ends in either case:
 
-1. `observed_ids` becomes empty.
+1. Resource receives updates and detects that its `observed_ids` is empty; it calls its own `unsubscribe()`.
 2. The higher-level subscriber calls `resource.unsubscribe()`.
 
-In both cases observation is stopped and the Resource is released. The base DataManager removes the Resource from its shared active list and broadcasts `_unsubscribe(ids)` to its subclasses, allowing sources to release unnecessary observation. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
+Both cases converge on `Resource.unsubscribe()`, which calls `DataManager.unsubscribe(resource)`. DataManager releases its reference to Resource only in that operation; it does not check for empty IDs in `receive_updates()` or modify Resource's callback or other internal state. The base DataManager removes the Resource from its shared active list and broadcasts `_unsubscribe(ids)` to its subclasses, allowing sources to release unnecessary observation. Stop only the observation belonging to this Resource: other Resources observing the same data remain valid. A source's underlying shared watcher is needed only while there are active observations requiring it.
 
 Deliver the removal event to the upstream subscriber even when the last ID is removed. Release does not mean deleting the underlying data.
 
@@ -124,7 +124,7 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 
 | Method | Caller and responsibility | Status |
 | --- | --- | --- |
-| `subscribe(resource)` | Register the Resource in the common active list and broadcast its full ID set. | Agreed. |
+| `subscribe(resource)` | Register the Resource, call source subscription hooks with its full ID set, and send its initial ADDED notification through Resource.receive_updates. | Agreed. |
 | `unsubscribe(resource)` | Remove the Resource from the common active list and broadcast its full ID set. | Agreed. |
 | `receive_updates(changes)` | Source-specific subclasses pass incoming ID-to-change-type dictionaries to the common matching/delivery operation. | Agreed. |
 
@@ -140,7 +140,7 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 ### 5.2. Source observation lifecycle
 
-`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the currently observed IDs to determine which paths still require observation. The union is derived on demand; how the subclass obtains it is pending owner approval. Source implementations need not know about Resource instances, callbacks, or the active list.
+`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch full ID sets to `_subscribe(ids)` and `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The file-side manager starts or stops physical watchers as necessary, using set intersection with the currently observed IDs to determine which paths still require observation. The union is derived on demand; how the subclass obtains it is pending owner approval. Source implementations need not know about Resource instances, callbacks, or the active list. The base calls the subclass hooks directly; there is no `_broadcast()` dispatch method.
 
 Pass the complete set of affected IDs, not a globally deduplicated delta. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. Do not compute a difference in Resource or the common DataManager. A source that needs set comparisons performs them itself. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
 
@@ -379,7 +379,7 @@ The detailed migration of Log has not been agreed. Preserve the existing observa
 | Track writes loses information about deleted data | Intentional: Tracker tracks surviving identities, not history; deletion ends observation of that identity. |
 | Computed dependencies can change | Both tracking contexts take an existing Resource; replace its dependency set while preserving identity and subscriber. |
 
-These are the resolutions agreed during the discussion. They do not establish that every implementation detail is solved or that the current code already implements the contract. In particular the first resolution is conditional on the global identity invariant, not proof that existing O forks satisfy it.
+These are the previously recorded resolutions; their original approval history has not been fully verified against the complete conversation transcript. They do not establish that every implementation detail is solved or that the current code already implements the contract. In particular the first resolution is conditional on the global identity invariant, not proof that existing O forks satisfy it.
 
 ## 11. Implementation scope
 
@@ -427,7 +427,10 @@ The following implementation choices are subject to the owner's review:
 - `Resource(observed_ids=None)` starts inactive. Its dependency replacement
   contract remains open. Subscribing requires a callable receiving one
   changes dictionary; attempting to subscribe twice raises RuntimeError.
-  Subscribing to an empty set does not retain the callback or start observation.
+  Subscription does not silently skip an empty initial ID set. Resource detects
+  empty IDs in `receive_updates()` and calls `unsubscribe()` itself.
+  Initial ADDED generation belongs to DataManager; the current candidate still
+  generates it in Resource and requires correction.
 - Tracker's source recording entry points and active dependency replacement
   are pending owner approval. Its two agreed entry points are explicit
   NotImplementedError stubs until these contracts are resolved. The policy
