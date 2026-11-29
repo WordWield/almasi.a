@@ -92,13 +92,15 @@ class FileManager(a.DataManager):
 				self._watchers.pop(root)
 				task.cancel()
 
-	# Start physical observation of the requested filesystem identities.
+	# Start observing requested paths and report their initial membership.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
 		paths = {identifier for identifier in ids if isinstance(identifier, str)}
 
 		if paths:
 			self._loop.call_soon_threadsafe(self._add_paths, paths)
+
+		return dict.fromkeys(paths, self.ADDED)
 
 	# Release physical observation of filesystem identities no longer needed.
 	# ----------------------------------------------------------------------

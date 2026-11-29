@@ -85,7 +85,7 @@ Here "upstream" means the higher-level consumer of Resource notifications (for e
 
 Creation of a Resource, including leaving a tracking context that creates a new Resource, does not start observation. A newly constructed Resource may have an empty set while its dependencies are being collected; this is not an active observation. Observation begins when the higher-level subscriber calls `resource.subscribe(callback)`. The Resource must not silently skip subscription or callback registration because its initial `observed_ids` is empty. Resource checks for an empty set when receiving updates.
 
-Initial `ADDED` notification belongs to FileManager, not the common DataManager or Resource. It describes initial file membership, including an observed directory's own ID, rather than a physical creation event. O subscriptions do not generate ADDED. DataManager must retain source-independent registration and delivery; the initial notification must reach the newly subscribed Resource without broadcasting fictitious additions to existing Resources. The precise source-hook return/delivery contract is pending owner review.
+Initial `ADDED` notification belongs to FileManager, not the common DataManager or Resource. It describes initial file membership, including an observed directory's own ID, rather than a physical creation event. O subscriptions do not generate ADDED. DataManager must retain source-independent registration and delivery; the initial notification must reach the newly subscribed Resource without broadcasting fictitious additions to existing Resources. In the review implementation, `_subscribe(ids)` returns an initial change mapping or None. DataManager combines any returned changes and delivers them through `resource.receive_updates()` to the newly registered Resource only, after all loaded source hooks return. FileManager returns ADDED for every requested string ID, including the directory itself and all recursively listed descendants. O returns None. No extra enumeration or callback registry is needed.
 
 Observation ends in either case:
 
@@ -124,7 +124,7 @@ The subclass consumes native watchfiles events and calls the inherited **public*
 
 | Method | Caller and responsibility | Status |
 | --- | --- | --- |
-| `subscribe(resource)` | Register the Resource and call source subscription hooks with its full ID set. Initial file notifications originate in FileManager; exact targeted delivery is pending review. | Agreed ownership; delivery detail open. |
+| `subscribe(resource)` | Register the Resource and call source subscription hooks with its full ID set. Initial file notifications originate in FileManager and are delivered only to the new Resource. | Implemented for loaded managers; native verification pending. |
 | `unsubscribe(resource)` | Remove the Resource from the common active list and pass only IDs no longer observed by any remaining Resource to source unsubscription hooks. | Agreed. |
 | `receive_updates(changes)` | Source-specific subclasses pass native event batches directly to the common matching/delivery operation; `_match()` returns the common ID-to-change-type dictionary. | Agreed. |
 
@@ -140,7 +140,7 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 ### 5.2. Source observation lifecycle
 
-`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch the full subscribed ID set to `_subscribe(ids)` and only IDs no longer observed by any remaining Resource to `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The base subtracts every remaining Resource's observed IDs from a copy of the removed Resource's IDs and calls the unsubscription hooks only if the resulting set is nonempty. The file-side manager owns physical watcher lifecycle; it does not need access to other Resources' ID sets. Source implementations need not know about Resource instances, callbacks, or the active list. The base calls the subclass hooks directly; there is no `_broadcast()` dispatch method.
+`DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch the full subscribed ID set to `_subscribe(ids)` and only IDs no longer observed by any remaining Resource to `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The private `_subscribe(ids)` hook may return a normalized initial change mapping or None; the base delivers the combined initial mapping only to the new Resource before subscribe returns. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The base subtracts every remaining Resource's observed IDs from a copy of the removed Resource's IDs and calls the unsubscription hooks only if the resulting set is nonempty. The file-side manager owns physical watcher lifecycle; it does not need access to other Resources' ID sets. Source implementations need not know about Resource instances, callbacks, or the active list. The base calls the subclass hooks directly; there is no `_broadcast()` dispatch method.
 
 For explicit unsubscription, pass only IDs no longer observed by any remaining Resource. Subscription still receives the full ID set. For dependency replacement, Tracker retains the same Resource and saves its callback, calls Resource.unsubscribe() (which delegates to DataManager.unsubscribe()) before replacing the ID set, then calls Resource.subscribe(callback) for a nonempty replacement if there was a subscriber. Unsubscription releases only IDs unused by other Resources; subscription receives the full new set. An empty replacement releases the subscription; an unchanged set does not restart observation. No new public method is needed. Atomic handoff and concurrent delivery still require verification.
 
@@ -228,23 +228,13 @@ The old inherited observation hook and callback subscription delegation have bee
 
 File owns its file access; Directory owns its namespace and collection behavior. Both provide `subscribe()`, but the methods create different initial observed sets. The shared method returns an active ordinary Resource.
 
-### 6.1.1. Local cache switches
+### 6.1.1. Namespace caching and explicit reads
 
-The implemented local cache controls are available on A and Directory. Caching is enabled by default. Call `turn_cache_off()` to clear and disable the cache owned by that instance, and `turn_cache_on()` to enable lazy caching on subsequent reads. Both methods take no arguments and return None. The framework flag is `__cache_enabled__`; use the methods rather than assigning the flag directly, because disabling also clears existing cached values.
-
-A and Directory are the sole owners of realized namespace value caches. Directory recursively switches nested Directory instances, including already resolved aliases; newly resolved nested directories inherit disabled caching. Carrier caches in `__children__` are retained. File has no content cache and no cache switches: `File.read()` and `File.load()` invoke the loader on every call, and `Directory.read(name)` also reads explicitly without a content cache. Python source loaders still use canonical module and singleton identity; the switches do not change sys.modules or subscriptions. Existing references to previously returned values are not refreshed.
-
-For example, disable caching for a directory and its contents, then restore it:
-
-~~~python
-directory.turn_cache_off()
-value = directory.notes
-directory.turn_cache_on()
-~~~
+A and Directory are the sole owners of realized namespace value caches. Namespace attribute access caches resolved values, including None. Carrier caches in `__children__` are retained. File has no content cache: `File.read()` and `File.load()` invoke the loader on every call, and `Directory.read(name)` also reads explicitly without a content cache. Python source loaders still use canonical module and singleton identity. Existing references to previously returned values are not refreshed. The redundant cache switches and their flags have been removed from A and Directory.
 
 **Owner-approved reading and observation contract (2026-11-29):** namespace attribute access (`mylib.myfile` or `mylib.mydir.myfile`) may return a previously cached value. Explicit `file.read()` or `directory.read(name)` invokes the loader without a File or namespace value cache. For data files, use explicit reads whenever current contents are required. This does not imply reloading Python modules or changing their canonical identities.
 
-Observation and namespace caching are independent. Subscribing or unsubscribing must not disable, enable or restore namespace caching. No observed-ID cache policy, cache reference counts, or carrier lookup registry is required for subscription lifetimes. Existing explicit cache switches and mutation/reload behavior are separate concerns.
+Observation and namespace caching are independent. Subscribing or unsubscribing must not disable, enable or restore namespace caching. No observed-ID cache policy, cache reference counts, or carrier lookup registry is required for subscription lifetimes. Native mutation/reload invalidation is a separate concern.
 
 **Controller migration requirement:** controllers (including MCP and Web consumers) that retrieve current file data, particularly in response to a Resource notification, must use `File.read()` or `Directory.read(name)` rather than a cached namespace attribute. A notification signals a change, not the new contents; a removed path need not be readable. This is a requirement for subsequent controller implementation, not a new controller API.
 
@@ -562,7 +552,7 @@ The following implementation choices are subject to the owner's review:
   Subscription does not silently skip an empty initial ID set. Resource detects
   empty IDs in `receive_updates()` and calls `unsubscribe()` itself.
   Initial ADDED generation belongs to FileManager. The current DataManager
-  does not generate it; FileManager's targeted delivery remains to be agreed.
+  delivers the initial mapping returned by FileManager only to the newly subscribed Resource. Source activation and native verification remain pending.
 - Tracker's recording integration and concurrent dependency replacement verification
   are pending owner approval. Its two agreed entry points are explicit
   NotImplementedError stubs until these contracts are resolved. The policy
@@ -648,7 +638,7 @@ The following are unresolved details, including compatibility questions identifi
 
 - Global ID uniqueness across independent O forks: explicitly deferred until after implementation (section 3); do not invent a solution during the current refactoring.
 - Final symmetric, distinct source-manager names that avoid A/O inherited namespace shadowing; FileManager/ObjectManager are proposals only.
-- Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap. Initial file membership notifications belong to FileManager; targeted delivery through the existing subscription path is pending review.
+- Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap. Initial file membership notifications belong to FileManager; targeted delivery is implemented for loaded managers, but ordering relative to concurrent native events and source activation still require verification.
 - Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks; complete membership for newly added subtrees without moving listing ownership into the file-side manager.
 - File/directory tracking interception points, including cached reads, directory listing reads and failed/partial writes; handling already committed writes when a tracking block subsequently fails.
 - O-specific read interception integration with Core, prospective-ID observations, full-source local commit propagation to Transport, and full invalidation on Transport reconnect. O requires only CHANGED notifications, including deletion. The approved recording callables accept both single IDs and collections and ignore None.

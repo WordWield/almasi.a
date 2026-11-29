@@ -427,46 +427,26 @@ class TestFilesystem(a.Tester):
 			assert 'entities' not in directory.__dict__
 			assert library.services.entities == {'version': 2}
 
-	# Verify independent cache switches without losing resolved carriers.
+	# Explicit reads bypass cached namespace data without changing the binding.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_cache_switches(cls):
+	def test_explicit_reads_bypass_namespace_cache(cls):
 		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
-			library   = cls._library('filesystem_cache_switches', root, a.A)
+			library   = cls._library('filesystem_explicit_reads', root, a.A)
 			directory = library.mkdir('data')
 
-			library.write('notes.json', {'version': 1})
-			directory.write('notes.json', {'version': 1})
-
 			for face in (library, directory):
+				face.write('notes.json', {'version': 1})
 				first = face.notes
 				file  = face.__children__['notes']
-
-				face.turn_cache_off()
-				assert not face.__cache_enabled__
-				assert 'notes' not in face.__dict__
-				assert face.notes == first
-				assert face.notes is not first
-				assert 'notes' not in face.__dict__
-				assert face.__children__['notes'] is file
 
 				with open(file.get_path(), 'w') as stream:
 					stream.write('{"version": 2}')
 
-				assert face.notes == {'version': 2}
-				assert face.notes is not face.notes
-				assert 'notes' not in face.__dict__
-
-				face.turn_cache_on()
-				assert face.__cache_enabled__
-				assert face.notes is face.__dict__['notes']
+				assert file.read() == {'version': 2}
+				assert face.read('notes.json') == {'version': 2}
+				assert face.notes is first
 				assert face.__children__['notes'] is file
-
-				with open(file.get_path(), 'w') as stream:
-					stream.write('{"version": 3}')
-
-				assert file.read() == {'version': 3}
-				assert face.notes == {'version': 2}
 
 	# Verify carriers represent data independently of Resource observation.
 	# ----------------------------------------------------------------------
@@ -508,10 +488,52 @@ class TestFilesystem(a.Tester):
 					directory.get_path(), nested.get_path(), file.get_path()
 				}
 				assert resource.callback is callback
-				assert directory.__cache_enabled__
-				assert nested.__cache_enabled__
 				assert nested.__dict__['notes'] is cached
 				subscribe.assert_called_once_with(resource)
+
+	# Deliver initial filesystem membership only to each new subscriber.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_initial_filesystem_membership(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.initial_membership')
+			nested    = directory.mkdir('nested')
+			empty     = directory.mkdir('empty')
+			nested.write('notes.json', 1)
+			file      = nested.list()[0]
+			manager   = a.services.FileManager
+			first     = Mock()
+			second    = Mock()
+			mixed     = Mock()
+			only_o    = Mock()
+			resources = []
+
+			with patch.object(manager._loop, 'call_soon_threadsafe'):
+				try:
+					resources.append(directory.subscribe(first))
+					resources.append(directory.subscribe(second))
+					expected = dict.fromkeys(
+						(directory.get_path(), nested.get_path(), empty.get_path(), file.get_path()),
+						a.DataManager.ADDED
+					)
+					first.assert_called_once_with(expected)
+					second.assert_called_once_with(expected)
+
+					resource = a.Resource({file.get_path(), 42})
+					resources.append(resource)
+					resource.subscribe(mixed)
+					mixed.assert_called_once_with({file.get_path(): a.DataManager.ADDED})
+					assert resource.observed_ids == {file.get_path(), 42}
+
+					resource = a.Resource({42})
+					resources.append(resource)
+					resource.subscribe(only_o)
+					only_o.assert_not_called()
+					first.assert_called_once_with(expected)
+					second.assert_called_once_with(expected)
+				finally:
+					for resource in resources:
+						resource.unsubscribe()
 
 	# Verify recursive listing applies the mask without pruning subdirectories.
 	# ----------------------------------------------------------------------
@@ -533,31 +555,6 @@ class TestFilesystem(a.Tester):
 				'first.json', 'second.json'
 			}
 			assert {item.get_name() for item in directory.list('*.txt', recursive=True)} == {'third.txt'}
-
-	# Verify recursive switching and newly resolved members of an uncached directory.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def test_directory_cache_switches(cls):
-		with tempfile.TemporaryDirectory() as root:
-			directory = a.Directory(a, root, 'almasi.cache_switches')
-			nested    = directory.mkdir('nested')
-
-			nested.write('notes.json', {'version': 1})
-			first = nested.notes
-
-			directory.turn_cache_off()
-			assert not nested.__cache_enabled__
-			assert nested.notes == first
-			assert nested.notes is not first
-
-			nested.write('new.json', {'version': 2})
-			assert nested.new == {'version': 2}
-			assert nested.new is not nested.new
-
-			directory.turn_cache_on()
-			assert nested.__cache_enabled__
-			assert nested.notes is nested.notes
-			assert nested.new is nested.new
 
 	# A parent mutation must also refresh a child's previously resolved path.
 	# ----------------------------------------------------------------------

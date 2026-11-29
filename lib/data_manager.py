@@ -25,7 +25,7 @@ class DataManager(Singleton):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Let sources start physical observation of newly requested IDs.
+	# Start source observation and return any initial change mapping.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids):
 		raise NotImplementedError
@@ -69,8 +69,16 @@ class DataManager(Singleton):
 	@classmethod
 	def subscribe(cls, resource):
 		DataManager._resources.append(resource)
+		initial = {}
+
 		for manager in DataManager.__subclasses__():
-			manager()._subscribe(resource.observed_ids)
+			changes = manager()._subscribe(resource.observed_ids)
+
+			if changes:
+				initial.update(changes)
+
+		if initial:
+			resource.receive_updates(initial)
 
 	# Unregister a Resource so sources can release unused observation.
 	# ----------------------------------------------------------------------
