@@ -35,7 +35,7 @@ class DataManager(Singleton):
 	def _unsubscribe(self, ids):
 		raise NotImplementedError
 
-	# Select changes relevant to the observed IDs, including source-specific membership.
+	# Match native source events to observed IDs and return the Resource changes dict.
 	# ----------------------------------------------------------------------
 	def _match(self, ids, changes):
 		raise NotImplementedError
@@ -66,11 +66,11 @@ class DataManager(Singleton):
 			for manager in DataManager.__subclasses__():
 				manager()._unsubscribe(unused_ids)
 
-	# Deliver normalized source changes to every interested Resource.
+	# Deliver native source changes to every interested Resource.
 	# ----------------------------------------------------------------------
 	def receive_updates(
 		self,
-		changes  # dict[str | int, str]: ID -> 'added' | 'removed' | 'changed'
+		changes  # Native source event batch; _match() returns the Resource changes dict.
 	):
 		for resource in tuple(DataManager._resources):
 			matched = self._match(resource.observed_ids, changes)
