@@ -34,6 +34,17 @@ class File(FilesystemResource):
 		self._cache = []
 		self._hash  = None
 
+	# Read fresh file content while preserving the carrier identity.
+	# ----------------------------------------------------------------------
+	def turn_cache_off(self):
+		self.__cache_enabled__ = False
+		self.invalidate()
+
+	# Resume memoizing file content on subsequent reads.
+	# ----------------------------------------------------------------------
+	def turn_cache_on(self):
+		self.__cache_enabled__ = True
+
 	# Preserve the established public carrier-type predicate.
 	# ----------------------------------------------------------------------
 	def is_directory(self):
@@ -43,7 +54,7 @@ class File(FilesystemResource):
 	# so an in-flight load cannot restore an invalidated cache.
 	# ----------------------------------------------------------------------
 	def load(self):
-		cache = self._cache
+		cache = self._cache if self.__cache_enabled__ else []
 
 		if cache:
 			result = cache[0]

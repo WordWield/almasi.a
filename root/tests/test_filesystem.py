@@ -427,6 +427,47 @@ class TestFilesystem(a.Tester):
 			assert 'entities' not in directory.__dict__
 			assert library.services.entities == {'version': 2}
 
+	# Verify independent cache switches without losing resolved carriers.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_cache_switches(cls):
+		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
+			library   = cls._library('filesystem_cache_switches', root, a.A)
+			directory = library.mkdir('data')
+
+			library.write('notes.json', {'version': 1})
+			directory.write('notes.json', {'version': 1})
+
+			for face in (library, directory):
+				first = face.notes
+				file  = face.__children__['notes']
+
+				face.turn_cache_off()
+				assert not face.__cache_enabled__
+				assert 'notes' not in face.__dict__
+				assert face.notes is first
+				assert 'notes' not in face.__dict__
+				assert face.__children__['notes'] is file
+
+				file.turn_cache_off()
+				assert not file.__cache_enabled__
+
+				with open(file.get_path(), 'w') as stream:
+					stream.write('{"version": 2}')
+
+				assert face.notes == {'version': 2}
+				assert face.notes is not face.notes
+				assert 'notes' not in face.__dict__
+
+				file.turn_cache_on()
+				assert file.__cache_enabled__
+				assert face.notes is face.notes
+
+				face.turn_cache_on()
+				assert face.__cache_enabled__
+				assert face.notes is face.__dict__['notes']
+				assert face.__children__['notes'] is file
+
 	# A parent mutation must also refresh a child's previously resolved path.
 	# ----------------------------------------------------------------------
 	@classmethod

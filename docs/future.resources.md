@@ -230,6 +230,24 @@ Remove the old inherited observation hook and callback subscription delegation. 
 
 File owns its file access; Directory owns its namespace and collection behavior. Both provide `subscribe()`, but the methods create different initial observed sets. The methods return ordinary Resources, not active observer handles.
 
+### 6.1.1. Local cache switches
+
+The implemented local cache controls are available on A, Directory and File. Caching is enabled by default. Call `turn_cache_off()` to clear and disable the cache owned by that instance, and `turn_cache_on()` to enable lazy caching on subsequent reads. Both methods take no arguments and return None. The framework flag is `__cache_enabled__`; use the methods rather than assigning the flag directly, because disabling also clears existing cached values.
+
+A and Directory control realized namespace attributes, not the resolved carriers in `__children__`. File controls its loaded content and clears its existing hash state on disabling. The switches are independent, non-recursive and do not change other faces, Python module identity in sys.modules, or subscriptions. Existing references to previously returned values are not refreshed.
+
+For example, to bypass both local cache levels for an existing Directory and one of its File carriers:
+
+~~~python
+directory.turn_cache_off()
+file.turn_cache_off()
+value = file.read()
+file.turn_cache_on()
+directory.turn_cache_on()
+~~~
+
+Automatic observation and tracking integration, inherited bindings, aliases, recursive directory coverage and overlapping subscription lifetimes are not implemented by this step.
+
 ### 6.2. Explicit observation
 
 Intended usage:

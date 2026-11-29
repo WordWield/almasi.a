@@ -133,8 +133,9 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Timer               = Timer
 	Progress            = Progress
 
-	__app__      = None
-	__fallback__ = None
+	__app__           = None
+	__fallback__      = None
+	__cache_enabled__ = True
 
 	dual_method   = DualMethod
 	dual_property = DualProperty
@@ -163,8 +164,9 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 
 		if value is not None:
 			result = value.read()
-			self.__dict__[name] = result
-			self.__cached_names__.add(name)
+			if self.__cache_enabled__:
+				self.__dict__[name] = result
+				self.__cached_names__.add(name)
 		elif self.__fallback__ is not None and not name.startswith('_'):
 			result = getattr(self.__fallback__, name)
 		else:
@@ -364,6 +366,21 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 		self.__forks__[name] = fork
 
 		return fork
+
+	# Bypass realized namespace values while preserving resolved carriers.
+	# ----------------------------------------------------------------------
+	def turn_cache_off(self):
+		self.__cache_enabled__ = False
+
+		for name in self.__cached_names__:
+			self.__dict__.pop(name, None)
+
+		self.__cached_names__.clear()
+
+	# Resume memoizing realized namespace values on subsequent reads.
+	# ----------------------------------------------------------------------
+	def turn_cache_on(self):
+		self.__cache_enabled__ = True
 
 	# Join relative paths without mutating the library root.
 	# ----------------------------------------------------------------------

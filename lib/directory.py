@@ -42,8 +42,10 @@ class Directory(FilesystemResource):
 			raise AttributeError(f'Module `{self.get_route()}.{name}` does not exist or no loading method is provided')
 
 		result = value.read()
-		self.__dict__[name] = result
-		self.__cached_names__.add(name)
+		if self.__cache_enabled__:
+			self.__dict__[name] = result
+			self.__cached_names__.add(name)
+
 		return result
 
 	# Discover visible carriers without loading their content.
@@ -183,6 +185,21 @@ class Directory(FilesystemResource):
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Bypass realized namespace values while preserving resolved carriers.
+	# ----------------------------------------------------------------------
+	def turn_cache_off(self):
+		self.__cache_enabled__ = False
+
+		for name in self.__cached_names__:
+			self.__dict__.pop(name, None)
+
+		self.__cached_names__.clear()
+
+	# Resume memoizing realized namespace values on subsequent reads.
+	# ----------------------------------------------------------------------
+	def turn_cache_on(self):
+		self.__cache_enabled__ = True
 
 	# Preserve the established public carrier-type predicate.
 	# ----------------------------------------------------------------------

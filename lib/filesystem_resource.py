@@ -16,6 +16,8 @@ from .resource import Resource
 
 class FilesystemResource(Resource):
 
+	__cache_enabled__ = True
+
 	# ==========================================================================
 	# FRAMEWORK METHODS
 	# ==========================================================================
