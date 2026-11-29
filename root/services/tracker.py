@@ -58,15 +58,16 @@ class Tracker(a.Singleton):
 	# Record one identity or a batch in every enclosing matching scope.
 	# ----------------------------------------------------------------------
 	def _record(self, operation, ids):
-		collections = self._get_active_id_collections(operation)
+		if ids is not None:
+			collections = self._get_active_id_collections(operation)
 
-		if collections:
-			if type(ids) is int or type(ids) is str:
-				for collection in collections:
-					collection.add(ids)
-			else:
-				for collection in collections:
-					collection.update(ids)
+			if collections:
+				if type(ids) is int or type(ids) is str:
+					for collection in collections:
+						collection.add(ids)
+				else:
+					for collection in collections:
+						collection.update(ids)
 
 	# Collect IDs read in the current execution context.
 	# ----------------------------------------------------------------------
@@ -99,10 +100,13 @@ class Tracker(a.Singleton):
 			if not collections:
 				del self._thread.scopes[(self._get_current_task(), operation)]
 
-		if resource.callback is None:
+		if resource.observed_ids != ids:
+			callback = resource.callback
+			resource.unsubscribe()
 			resource.observed_ids = ids
-		elif resource.observed_ids != ids:
-			raise NotImplementedError('Active Resource dependency replacement is pending approval')
+
+			if callback is not None and ids:
+				resource.subscribe(callback)
 
 	# ======================================================================
 	# PUBLIC METHODS

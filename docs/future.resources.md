@@ -142,7 +142,7 @@ DataManager does not need to know about MCP URLs, controller methods, applicatio
 
 `DataManager.subscribe(resource)` and `DataManager.unsubscribe(resource)` manage the common list in the base and dispatch the full subscribed ID set to `_subscribe(ids)` and only IDs no longer observed by any remaining Resource to `_unsubscribe(ids)` on loaded direct subclasses, using native Python subclass discovery and canonical Almasi singleton instances. All three source hooks (`_subscribe`, `_unsubscribe`, `_match`) require explicit subclass implementations; the base raises `NotImplementedError`. There is no explicit source registration, manager registry, or manager reference in Resource. The O-side manager explicitly implements subscription hooks as no-ops: its change source is already active independently of Resource subscriptions. The base subtracts every remaining Resource's observed IDs from a copy of the removed Resource's IDs and calls the unsubscription hooks only if the resulting set is nonempty. The file-side manager owns physical watcher lifecycle; it does not need access to other Resources' ID sets. Source implementations need not know about Resource instances, callbacks, or the active list. The base calls the subclass hooks directly; there is no `_broadcast()` dispatch method.
 
-For explicit unsubscription, pass only IDs no longer observed by any remaining Resource. Subscription still receives the full ID set. When replacing dependencies, the source receives the full previous and new sets (no subscribe for an empty new set). The mechanism for replacing an active Resource's dependencies is pending owner approval; no additional public method is authorized. The active dependency replacement mechanism remains undecided; the explicit unsubscription rule above does not settle it. The active list and Resource's current observed set must reflect the new state when the source reconciles its watchers. Exact synchronization, dispatch implementation and reconciliation ordering remain implementation details; avoid stopping watchers still needed by active Resources.
+For explicit unsubscription, pass only IDs no longer observed by any remaining Resource. Subscription still receives the full ID set. For dependency replacement, Tracker retains the same Resource and saves its callback, calls Resource.unsubscribe() (which delegates to DataManager.unsubscribe()) before replacing the ID set, then calls Resource.subscribe(callback) for a nonempty replacement if there was a subscriber. Unsubscription releases only IDs unused by other Resources; subscription receives the full new set. An empty replacement releases the subscription; an unchanged set does not restart observation. No new public method is needed. Atomic handoff and concurrent delivery still require verification.
 
 ### 5.2.1. Tracking lifecycle (owner approved)
 
@@ -302,7 +302,7 @@ Tracker belongs to Core, not O. It provides two context managers with the same R
 | `track_reads(resource=None)` | Collect read dependencies in a scope and yield a Resource. |
 | `track_writes(resource=None)` | Collect successful writes in a scope and yield a Resource. |
 
-The two methods express the agreed context-manager contract. Tracker passes its private `_record_reads(ids)` and `_record_writes(ids)` bound methods through the corresponding DataManager start hooks. Both accept a single integer or string ID, or a collection of IDs, without forcing a source to wrap individual identities or unpack batches. No public recording method is exposed on Tracker. The meaning of O's full-invalidation sentinel `None` for write tracking and the path from Memory's successful commit to the write callable remain to be resolved. See section 7.3.
+The two methods express the agreed context-manager contract. Tracker passes its private `_record_reads(ids)` and `_record_writes(ids)` bound methods through the corresponding DataManager start hooks. Both accept a single integer or string ID, or a collection of IDs, without forcing a source to wrap individual identities or unpack batches. No public recording method is exposed on Tracker. The recording callbacks ignore `None`, leaving already collected IDs intact. O still delivers full invalidation to observers independently. The path from Memory's successful commit to the write callable remains to be resolved. See section 7.3.
 
 ### 7.2. Context contract
 
@@ -330,7 +330,7 @@ with a.services.Tracker.track_writes(existing_resource) as resource:
 	directory.write('example.txt', 'content')
 ~~~
 
-When no Resource is supplied, the context creates one. When an existing Resource is supplied, its identity and upstream subscription are preserved. On successful exit, the collected IDs replace its previous set, not merely extend it. This is how recomputation replaces dependencies. Source observation follows the new set if the Resource is already subscribed: DataManager receives the full previous and new sets, rather than a dependency delta. Resource identity and its single callback survive replacement. An inactive Resource stays inactive until a higher-level subscriber subscribes. An empty resulting set follows the agreed release rule.
+When no Resource is supplied, the context creates one. When an existing Resource is supplied, its identity and upstream subscription are preserved. On successful exit, the collected IDs replace its previous set, not merely extend it. This is how recomputation replaces dependencies. If the Resource is subscribed, Tracker uses the existing unsubscribe/subscribe lifecycle with the old callback, as described in section 5.2. Resource identity and its single callback survive replacement. An inactive Resource stays inactive until a higher-level subscriber subscribes. An empty resulting set follows the agreed release rule.
 
 The discussion established successful replacement and preservation of prior dependencies on a failed read recomputation. Do not publish an incomplete read dependency replacement on exception. This does not imply that a tracking context is a transaction: an earlier successful write can survive a later exception. The treatment of an unsuccessful write-tracking block containing already committed writes has not been decided.
 
@@ -353,16 +353,16 @@ The supplied recording callables accept a single int/str ID or a repeatable
 collection of IDs. Sources report accesses in the caller's context. Source
 instrumentation uses the agreed four DataManager lifecycle methods.
 
-The review implementation yields an ordinary Resource, replaces the observed
-set on successful completion for an inactive Resource, and leaves an unchanged
-active dependency set untouched. Changing an active dependency set explicitly
-raises NotImplementedError until its replacement contract is approved. A failed
-scope does not publish a new dependency set; the final policy for already
-committed writes in a failing scope remains open. None is not an accepted
-recording ID or collection; its O-specific full-invalidation interpretation
-must be settled before connecting that producer. The actual write producer,
-removal semantics, filesystem access recording, and partial-start recovery
-remain unfinished. This is not a completed tracking implementation.
+The review implementation yields an ordinary Resource and replaces its observed
+set on successful completion. For changed dependencies it saves the callback,
+unsubscribes through Resource, replaces the IDs, then resubscribes with the
+same callback if the new set is nonempty. Inactive Resources remain inactive;
+unchanged sets are untouched. A failed scope does not publish a new dependency
+set; the final policy for already committed writes in a failing scope remains
+open. None is ignored by both recording callbacks; full invalidation delivery
+is unaffected. The actual write producer, removal semantics, filesystem access
+recording, concurrent delivery and partial-start recovery remain unfinished.
+This is not a completed tracking implementation.
 
 ### 7.3. Verified existing producers and remaining gaps
 
@@ -399,7 +399,7 @@ Changes observes writes; it cannot discover which cached attributes were read. O
 
 Keep the O-specific read interception on the O side, and use the common Core Tracker for the collected identities and Resource lifecycle. Do not reproduce the read interception in generic Core, and do not change the O data classes just to introduce a shared abstraction.
 
-O-specific read interception moves from `root/services/tracker.py` into ObjectManager, through the agreed DataManager tracking hooks in section 5.2.1. The generic scope/Resource machinery belongs in Core Tracker. The O Tracker is removed once its consumers migrate. The source recording callable contract is agreed; the successful-commit connection and full-invalidation handling remain open.
+O-specific read interception moves from `root/services/tracker.py` into ObjectManager, through the agreed DataManager tracking hooks in section 5.2.1. The generic scope/Resource machinery belongs in Core Tracker. The O Tracker is removed once its consumers migrate. The source recording callable contract is agreed; None is ignored by Tracker, and the successful-commit connection remains open.
 
 Preserve existing read transparency and performance. The current O implementation also handles prospective identities and class membership observations; verify those use cases against the agreed new lifetime rule rather than assuming that they are equivalent to ordinary reads of existing objects.
 
@@ -516,7 +516,7 @@ The following implementation choices are subject to the owner's review:
   empty IDs in `receive_updates()` and calls `unsubscribe()` itself.
   Initial ADDED generation belongs to DataManager; the current candidate still
   generates it in Resource and requires correction.
-- Tracker's recording implementation and active dependency replacement
+- Tracker's recording integration and concurrent dependency replacement verification
   are pending owner approval. Its two agreed entry points are explicit
   NotImplementedError stubs until these contracts are resolved. The policy
   for already committed writes on failure also remains open.
@@ -604,7 +604,7 @@ The following are unresolved details, including compatibility questions identifi
 - Exact synchronization of membership changes, replacement and delivery, apart from the intentionally deferred read-to-observation gap.
 - Directory listing depth and effective namespace/physical identity behavior under inheritance, override changes, nested directories and symlinks; complete membership for newly added subtrees without moving listing ownership into the file-side manager.
 - File/directory tracking interception points, including cached reads, directory listing reads and failed/partial writes; handling already committed writes when a tracking block subsequently fails.
-- O-specific read interception integration with Core, prospective-ID observations, how the existing Changes publication distinguishes removal, full-source local commit propagation to Transport, and full invalidation on Transport reconnect. The approved recording callables accept both single IDs and collections; the full-invalidation sentinel remains unresolved.
+- O-specific read interception integration with Core, prospective-ID observations, how the existing Changes publication distinguishes removal, full-source local commit propagation to Transport, and full invalidation on Transport reconnect. The approved recording callables accept both single IDs and collections and ignore None.
 - Storage/access and invalidation of a cached computed result after removal of Computed, and the Resource/MCP read contract.
 - Stream's observable backing path, closure notification, publication ordering for Log, ownership of temporary files, and exact stream/MCP read integration.
 
