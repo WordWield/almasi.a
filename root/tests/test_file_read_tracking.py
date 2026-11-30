@@ -157,10 +157,12 @@ class TestFileReadTracking(a.Tester):
 			directory.write('outer.json', 1)
 			directory.write('inner.json', 2)
 
-			with a.services.Tracker.track_reads() as outer:
+			tracker = a.services.Tracker
+
+			with tracker.track_reads() as outer:
 				assert directory.outer == 1
 
-				with a.services.Tracker.track_reads() as inner:
+				with tracker.track_reads() as inner:
 					assert directory.inner == 2
 
 				assert inner.observed_ids == {directory.join('inner.json')}
