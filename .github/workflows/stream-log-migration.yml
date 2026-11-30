@@ -1,0 +1,79 @@
+name: Stream and Log migration
+on:
+  push:
+    branches: [experiment/file-read-descriptors]
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: self-hosted
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: after
+      - uses: actions/checkout@v4
+        with:
+          ref: 6ad6264c4e80690a3d31ad6fc21d62eb63296651
+          path: before
+      - uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi
+          ref: 42f45c8912ea48e07797378a94b159ad78a4bb11
+          path: loader
+      - name: Prepare isolated runtimes
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-stream.XXXXXX")"
+          echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
+          python3.11 -m venv "$ci_root/venv"
+          echo "$ci_root/venv/bin" >> "$GITHUB_PATH"
+          "$ci_root/venv/bin/python" -m pip install ./loader -r after/requirements.txt
+          for revision in before after; do
+            mkdir -p "$ci_root/$revision"
+            ln -s "$GITHUB_WORKSPACE/$revision" "$ci_root/$revision/almasi.a"
+          done
+      - name: Run native Stream and Log tests
+        run: |
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestStreamResource.run() == 7; assert a.tests.TestLogResource.run() == 6'
+      - name: Compare storage performance
+        if: always()
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import statistics
+          import json
+          probe = '''
+          import sys
+          import json
+          import runpy
+          from almasi import a
+          measure = runpy.run_path(sys.argv[1])['measure']
+          stream = a.Stream if hasattr(a, 'Stream') else a.resources.Stream
+          results = {}
+          for size, count in ((256, 20000), (65536, 2000), (1048576, 200)):
+              for retention in ('all', 'ring', 'oversized'):
+                  for operation in (('write',) if retention == 'oversized' else ('write', 'read')):
+                      results[f'{operation}/{size}/{retention}'] = measure(stream, size, count, retention, operation)
+          print(json.dumps(results))
+          '''
+          samples = {revision: [] for revision in ('before','after')}
+          for i in range(3):
+              for revision in (tuple(samples) if i % 2 == 0 else tuple(reversed(samples))):
+                  env = {**os.environ, 'ALMASI_PATH': os.path.join(os.environ['CI_ROOT'], revision)}
+                  runner = os.path.join(os.environ['GITHUB_WORKSPACE'], 'after/root/tests/_benchmark_stream.py')
+                  result = subprocess.run([sys.executable, '-c', probe, runner], env=env, capture_output=True, text=True)
+                  if result.returncode:
+                      raise RuntimeError(result.stdout + result.stderr)
+                  samples[revision].append(json.loads(result.stdout.strip().splitlines()[-1]))
+          for key in samples['before'][0]:
+              before, after = (statistics.median(row[key] for row in samples[revision]) for revision in samples)
+              print(f'| {key} | {before:.6f} | {after:.6f} | {(after / before - 1) * 100:+.2f}% |', flush=True)
+          PY
+      - name: Clean isolated environment
+        if: always()
+        run: |
+          if [ -n "${CI_ROOT:-}" ]; then
+            rm -rf "$CI_ROOT"
+          fi

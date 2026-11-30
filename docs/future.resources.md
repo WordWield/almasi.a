@@ -492,7 +492,7 @@ A temporary file was considered, including a RAM-backed filesystem, but rejected
 
 Commands should use O. O already provides identity, writes, observation and interprocess synchronization. Web owns the command data and its lifecycle. The exact O representation of commands (for example a value or queue) is a Web design decision, not an additional Core resource type.
 
-Delete `root/resources/writable.py` and migrate its consumers. No memory-file abstraction, new writable data manager, or temporary-file command service is required in A or O.
+Delete `root/resources/writable.py` after migrating its consumers. Web commands use O. An additional Core consumer, `a.Process.state`, must remain independent of O; its replacement data-access contract requires owner review. Writable remains temporarily on the review branch until that decision. No replacement writable abstraction is approved.
 
 ### 9.2. Stream uses the singleton-set case
 
@@ -516,7 +516,7 @@ observed_ids = {stream_file_path}
 
 Stream keeps its necessary specialized data access and storage semantics. The exact class composition/inheritance and read API are not yet decided, but must satisfy the requirement that Stream be a Resource for MCP. Do not demote it to a data-only object at that boundary or infer that its range-read API can be deleted.
 
-The present Stream uses `tempfile.TemporaryFile`, which does not necessarily have an observable filesystem path. To observe it through the file-side DataManager subclass, its data file must have an observable identity/path. Also, closing a stream changes its logical state even when the bytes do not change: preserve the existing notification of closure. Closure is not removal of the observed file: the retained bytes remain readable. CHANGED is the applicable common event kind; the means of publishing it has not been agreed. The precise means of generating that notification is still open, as are the notification timing and temporary-file lifetime details. Do not introduce a new service solely to implement these details without demonstrating its necessity.
+`a.Stream` is exported from `lib/stream.py` and inherits Resource. Its named temporary byte file supplies a canonical physical path. The native FileManager watcher observes flushed writes and an `os.utime()` metadata change on logical close. The file remains readable until the Stream is released; logical close never deletes it. Observation requires `a.start()` and uses the same single-callback contract as ordinary Resource. Notifications are asynchronous, coalesced change hints, not individual writes or a guaranteed atomic subscribe/read boundary. Native watcher startup remains a common FileManager limitation. No stream-specific observation machinery is added.
 
 ### 9.3. Log
 
@@ -524,7 +524,7 @@ Log specializes Stream with timestamp-indexed reads. It currently uses a second 
 
 Preserve this specialized read behavior. The index is implementation data belonging to Log; the agreement about a stream's ordinary one-file Resource does not require a separate observable Resource for its index.
 
-The detailed migration of Log has not been agreed. Preserve the existing observable guarantee that both the byte data and its index have been published before consumers are notified. Log must be considered along with Stream, not accidentally removed with Writable or Computed.
+Log is exported as `a.Log` from `lib/log.py` and inherits `a.Stream`. Its timestamp index stays private and shares Stream's storage lock.
 
 ## 10. Review of the six identified logical holes
 

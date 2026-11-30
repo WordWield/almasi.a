@@ -9,13 +9,14 @@
 # Delegates: Subscriber registration and notification delivery to Resource.
 # ==============================================================================
 
+import os
 import tempfile
 from threading import Lock
 
-from almasi import a
+from .resource import Resource
 
 
-class Stream(a.Resource):
+class Stream(Resource):
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -25,14 +26,14 @@ class Stream(a.Resource):
 	# ----------------------------------------------------------------------
 	def __init__(self, max_bytes: int | None = None):
 		if max_bytes is None or (type(max_bytes) is int and max_bytes > 0):
-			super().__init__()
-
-			self._file      = tempfile.TemporaryFile(mode='w+b')
+			self._file      = tempfile.NamedTemporaryFile(mode='w+b')
 			self._lock      = Lock()
 			self._max_bytes = max_bytes
 
 			self._end_position = 0
 			self._closed       = False
+
+			super().__init__({os.path.realpath(self._file.name)})
 		else:
 			raise ValueError('max_bytes must be a positive integer or None')
 
@@ -145,15 +146,10 @@ class Stream(a.Resource):
 			else:
 				raise ValueError('Stream is closed')
 
-		if data:
-			self.update()
-
 	# Finish input once, retaining the file for remaining readers.
 	# ----------------------------------------------------------------------
 	def close(self) -> None:
 		with self._lock:
-			changed      = not self._closed
-			self._closed = True
-
-		if changed:
-			self.update()
+			if not self._closed:
+				self._closed = True
+				os.utime(self._file.name, None)

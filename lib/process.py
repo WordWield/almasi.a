@@ -17,6 +17,8 @@ from functools import partial
 from threading import Lock, Thread, current_thread
 from typing    import BinaryIO
 
+from .log import Log
+
 
 class Process:
 
@@ -35,15 +37,13 @@ class Process:
 		env       : dict[str, str] | None = None,
 		max_bytes : int | None            = None
 	):
-		resources = sys.modules['almasi.a'].resources
-
 		self._command = command
 		self._cwd     = cwd
 		self._env     = env
 
-		self._stdout = resources.Log(max_bytes=max_bytes)
-		self._stderr = resources.Log(max_bytes=max_bytes)
-		self._state  = resources.Writable({'status': 'created', 'returncode': None})
+		self._stdout = Log(max_bytes=max_bytes)
+		self._stderr = Log(max_bytes=max_bytes)
+		self._state  = sys.modules['almasi.a'].resources.Writable({'status': 'created', 'returncode': None})
 
 		self._process    = None
 		self._monitor    = None

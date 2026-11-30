@@ -14,10 +14,11 @@ from math   import isfinite
 from struct import Struct
 from time   import time
 
-from almasi import a
+from .stream    import Stream
+from .undefined import Undefined
 
 
-class Log(a.resources.Stream):
+class Log(Stream):
 
 	_ENTRY = Struct('<dQ')
 
@@ -132,9 +133,9 @@ class Log(a.resources.Stream):
 		position : int | None = None,
 		length   : int | None = None,
 		*,
-		since = a.Undefined
+		since = Undefined
 	) -> bytes | dict:
-		if since is a.Undefined:
+		if since is Undefined:
 			result = super().read(position, length)
 		else:
 			if position is None and length is None:

@@ -13,7 +13,8 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from functools          import partial
 from unittest           import TestCase
-from unittest.mock      import Mock
+from queue              import Queue
+from time               import sleep
 
 from almasi import a
 
@@ -35,7 +36,7 @@ class TestStreamResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _record(cls, resource, events, changed):
-		events.append((resource.read(), resource.closed))
+		events.put((resource.read(), resource.closed))
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -45,7 +46,7 @@ class TestStreamResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_ranges(cls):
-		resource = a.resources.Stream()
+		resource = a.Stream()
 
 		assert isinstance(resource, a.Resource)
 		assert resource.read() == b''
@@ -70,7 +71,7 @@ class TestStreamResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_invalid_ranges(cls):
-		resource = a.resources.Stream()
+		resource = a.Stream()
 
 		for position, length in ((-1, None), (0, -1), ('1', None), (True, None), (0, 1.5)):
 			with TestCase().assertRaises(ValueError):
@@ -78,52 +79,62 @@ class TestStreamResource(a.Tester):
 
 		for max_bytes in (0, -1, True, 1.5):
 			with TestCase().assertRaises(ValueError):
-				a.resources.Stream(max_bytes=max_bytes)
+				a.Stream(max_bytes=max_bytes)
 
 		with TestCase().assertRaises(TypeError):
 			resource.write('not bytes')
 
 		assert resource.end_position == 0
 
-	# Independent registrations remain on their own stream and can be canceled.
+	# Share one physical stream identity through independent ordinary Resources.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_subscriptions(cls):
-		resource = a.resources.Stream()
-		other    = a.resources.Stream()
-		callback = Mock()
+		a.start()
+		resource = a.Stream()
+		other    = a.Stream()
+		observer = a.Resource(resource.observed_ids)
+		events   = Queue()
+		second   = Queue()
+		isolated = Queue()
+		path     = next(iter(resource.observed_ids))
 
-		first  = resource.subscribe(callback)
-		second = resource.subscribe(callback)
-		third  = other.subscribe(callback)
+		assert os.path.isfile(path)
+		assert resource.observed_ids.isdisjoint(other.observed_ids)
+
+		resource.subscribe(events.put)
+		observer.subscribe(second.put)
+		other.subscribe(isolated.put)
 
 		try:
+			assert events.get(timeout=2) == {path: a.DataManager.ADDED}
+			assert second.get(timeout=2) == {path: a.DataManager.ADDED}
+			assert isolated.get(timeout=2) == {next(iter(other.observed_ids)): a.DataManager.ADDED}
+
+			# Native watcher registration is asynchronous.
+			# ----------------------------------------------------------------------
+			sleep(0.5)
 			resource.write(b'a')
-			assert callback.call_count == 2
 
-			resource.unsubscribe(first)
-			resource.unsubscribe(first)
+			assert events.get(timeout=5) == {path: a.DataManager.CHANGED}
+			assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
+			assert isolated.empty()
+
+			resource.unsubscribe()
 			resource.write(b'b')
-			assert callback.call_count == 3
-
-			other.write(b'c')
-			assert callback.call_count == 4
-
-			resource.unsubscribe(second)
-			resource.write(b'd')
-			assert callback.call_count == 4
-			assert resource.read() == b'abd'
-			assert other.read() == b'c'
+			assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
+			assert events.empty()
+			assert resource.read() == b'ab'
 		finally:
-			resource.unsubscribe(first)
-			resource.unsubscribe(second)
-			other.unsubscribe(third)
+			resource.unsubscribe()
+			observer.unsubscribe()
+			other.unsubscribe()
 
 	# Retain the latest absolute byte range without growing the backing file.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_bounded_history(cls):
-		resource = a.resources.Stream(max_bytes=5)
+		resource = a.Stream(max_bytes=5)
 
 		for data, start, end, expected in (
 			(b'abc',       0,  3, b'abc'),
@@ -142,38 +153,48 @@ class TestStreamResource(a.Tester):
 		with TestCase().assertRaises(ValueError):
 			resource.read(11, 1)
 
-	# Closing announces EOF once, does not discard content or accept more data.
+	# Closing announces EOF without discarding bytes or removing the identity.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_close(cls):
-		resource = a.resources.Stream()
-		callback = Mock()
-		subscription = resource.subscribe(callback)
+		a.start()
+		resource = a.Stream()
+		events   = Queue()
+		path     = next(iter(resource.observed_ids))
+
+		resource.subscribe(events.put)
 
 		try:
+			assert events.get(timeout=2) == {path: a.DataManager.ADDED}
+			sleep(0.5)
+
 			assert not resource.closed
 			resource.write(b'')
-			assert callback.call_count == 0
+			assert events.empty()
 
 			resource.write(b'output')
+			assert events.get(timeout=5) == {path: a.DataManager.CHANGED}
+
 			resource.close()
+			assert events.get(timeout=5) == {path: a.DataManager.CHANGED}
 			resource.close()
 
 			assert resource.closed
 			assert resource.read() == b'output'
 			assert resource.end_position == 6
-			assert callback.call_count == 2
+			assert os.path.isfile(path)
+			assert resource.observed_ids == {path}
 
 			with TestCase().assertRaises(ValueError):
 				resource.write(b'late')
 		finally:
-			resource.unsubscribe(subscription)
+			resource.unsubscribe()
 
 	# Read binary data concurrently while the producer appends further bytes.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_concurrent_ranges(cls):
-		resource = a.resources.Stream()
+		resource = a.Stream()
 		data     = bytes(range(256)) * 4096
 		resource.write(data)
 
@@ -190,20 +211,41 @@ class TestStreamResource(a.Tester):
 		assert resource.end_position == len(data) * 11
 		assert resource.read(len(data) * 10) == data
 
-	# Notify only after readers can observe the published bytes and EOF.
+	# Notify through the native watcher after bytes and EOF are visible.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_notification_visibility(cls):
-		resource = a.resources.Stream()
-		events   = []
-		subscription = resource.subscribe(partial(cls._record, resource, events))
+		a.start()
+		resource = a.Stream()
+		events   = Queue()
+
+		resource.subscribe(partial(cls._record, resource, events))
 
 		try:
+			assert events.get(timeout=2) == (b'', False)
+			sleep(0.5)
 			resource.write(b'abc')
+			assert events.get(timeout=5) == (b'abc', False)
+
 			resource.close()
-			assert events == [(b'abc', False), (b'abc', True)]
+			assert events.get(timeout=5) == (b'abc', True)
 		finally:
-			resource.unsubscribe(subscription)
+			resource.unsubscribe()
+
+	# Release the temporary identity when the unsubscribed stream is released.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_file_lifetime(cls):
+		resource = a.Stream()
+		path     = next(iter(resource.observed_ids))
+
+		resource.write(b'abc')
+		resource.close()
+		assert os.path.isfile(path)
+
+		del resource
+
+		assert not os.path.exists(path)
 
 
 if __name__ == '__main__':

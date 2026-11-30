@@ -65,8 +65,8 @@ class TestProcess(a.Tester):
 			assert process.stdout is stdout
 			assert process.stderr is stderr
 			assert process.state is state
-			assert isinstance(stdout, a.resources.Log)
-			assert isinstance(stderr, a.resources.Log)
+			assert isinstance(stdout, a.Log)
+			assert isinstance(stderr, a.Log)
 			assert ''.join(entry['text'] for entry in stdout.read(since=None)['log']) == 'input'
 			assert ''.join(entry['text'] for entry in stderr.read(since=None)['log']) == 'error'
 			assert stdout.read() == b'input'
