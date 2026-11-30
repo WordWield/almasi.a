@@ -14,8 +14,6 @@ import sys
 import tempfile
 from threading import Lock
 
-from watchfiles import Change
-
 from .resource import Resource
 
 
@@ -150,13 +148,10 @@ class Stream(Resource):
 			else:
 				raise ValueError('Stream is closed')
 
-		# macOS FSEvents may miss writes until the writing descriptor closes.
-		# Publish after Log has finished updating its index and released the lock.
+		# Make changes to an open writing descriptor visible to macOS FSEvents.
 		# ----------------------------------------------------------------------
 		if data and sys.platform == 'darwin':
-			sys.modules['almasi.a'].services.FileManager.publish({
-				(Change.modified, self._file.name)
-			})
+			os.utime(self._file.fileno(), None)
 
 	# Finish input once, retaining the file for remaining readers.
 	# ----------------------------------------------------------------------

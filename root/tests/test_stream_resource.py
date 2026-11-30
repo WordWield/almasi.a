@@ -206,9 +206,9 @@ class TestStreamResource(a.Tester):
 
 			assert not resource.closed
 
-			with patch.object(a.services.FileManager, 'publish') as publish:
+			with patch.object(os, 'utime') as touch:
 				resource.write(b'')
-				publish.assert_not_called()
+				touch.assert_not_called()
 
 			assert resource.read() == b''
 			assert resource.end_position == 0
