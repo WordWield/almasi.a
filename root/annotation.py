@@ -14,10 +14,7 @@ import sys
 import types
 import typing as t
 
-from .module    import Module
-from .resource  import Resource
-from .string    import String
-from .undefined import Undefined
+from almasi.a import Module, Resource, String, Undefined
 
 
 class Annotation(Module):

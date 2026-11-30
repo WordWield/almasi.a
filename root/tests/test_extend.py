@@ -82,6 +82,34 @@ extend_child = extend_parent.extend('extend_child')
 			assert parent.api.Shared is child.api.Shared
 			assert sys.modules[type(child.api.Shared).__module__].__lib__ is parent
 
+	# Resolve a local Annotation even after the Core implementation is cached.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_annotation_local_priority(cls):
+		with cls._runtime() as root:
+			core = a.Annotation
+			parent_dir = cls._source(root, 'annotation_parent', '''from almasi import a
+
+annotation_parent = a.extend('annotation_parent')
+''')
+			child_dir = cls._source(root, 'annotation_child', '''import annotation_parent
+
+annotation_child = annotation_parent.extend('annotation_child')
+''')
+			with open(os.path.join(child_dir, 'root', 'annotation.py'), 'w') as source:
+				source.write('from almasi import a\n\nclass Annotation(a.Annotation):\n\tlocal = True\n')
+
+			sys.path[:0] = [child_dir, parent_dir]
+			parent = importlib.import_module('annotation_parent')
+			child  = importlib.import_module('annotation_child')
+
+			assert parent.Annotation is core
+			assert child.Annotation is not core
+			assert issubclass(child.Annotation, core)
+			assert child.Annotation.local
+			assert child.Annotation(int).matches(1)
+			assert a.Annotation is core
+
 	# Import inherited Python definitions and prefer local files on collision.
 	# ----------------------------------------------------------------------
 	@classmethod
