@@ -1,10 +1,16 @@
 name: Stream, Log and Process migration
 on:
-  push:
-    branches: [experiment/file-read-descriptors]
+  pull_request:
+    types: [labeled]
+    branches: [future-resources]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   verify:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'benchmark-stream'
     name: 'almasi.a: Stream, Log and Process tests and performance'
     runs-on: self-hosted
     timeout-minutes: 15
