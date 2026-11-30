@@ -32,13 +32,21 @@ jobs:
             mkdir -p "$ci_root/$revision"
             ln -s "$GITHUB_WORKSPACE/$revision" "$ci_root/$revision/almasi.a"
           done
-      - name: Run native Stream and Log tests
+      - name: Run native Stream tests
         run: |
-          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestStreamResource.run() == 8; assert a.tests.TestLogResource.run() == 6'
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestStreamResource.run() == 8'
+      - name: Run native Log tests
+        if: always()
+        run: |
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestLogResource.run() == 6'
       - name: Run native Process tests
         if: always()
         run: |
           ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestProcess.run() == 8'
+      - name: Verify Process state independently of output watcher
+        if: always()
+        run: |
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; a.tests.TestProcess.test_state_file_lifetime(); a.tests.TestProcess.test_launch_failure(); print("State lifetime and failed launch verified")'
       - name: Compare storage performance
         if: always()
         run: |

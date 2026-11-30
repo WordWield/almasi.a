@@ -514,7 +514,7 @@ Conceptually:
 observed_ids = {stream_file_path}
 ~~~
 
-Stream keeps its necessary specialized data access and storage semantics. The exact class composition/inheritance and read API are not yet decided, but must satisfy the requirement that Stream be a Resource for MCP. Do not demote it to a data-only object at that boundary or infer that its range-read API can be deleted.
+Stream preserves its existing specialized data access and storage semantics. It inherits Resource directly; Log inherits Stream. The remaining MCP read integration is deferred to the consumer migration.
 
 `a.Stream` is exported from `lib/stream.py` and inherits Resource. Its byte file in a private temporary directory supplies a canonical physical path. The native FileManager watcher observes flushed writes and an `os.utime()` metadata change on logical close. The file remains readable until the Stream is released; logical close never deletes it. Observation requires `a.start()` and uses the same single-callback contract as ordinary Resource. Notifications are asynchronous, coalesced change hints, not individual writes or a guaranteed atomic subscribe/read boundary. Native watcher startup remains a common FileManager limitation. No stream-specific observation machinery is added.
 
@@ -648,7 +648,6 @@ Migrate the existing native tests in both repositories. The following existing p
 - `root/tests/test_reloadable.py`
 - `root/tests/test_stream_resource.py`
 - `root/tests/test_log_resource.py`
-- `root/tests/test_writable.py` (obsolete when Writable is removed)
 - `root/tests/_benchmark_stream.py`
 
 **O tests:**

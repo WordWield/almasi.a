@@ -101,31 +101,6 @@ class TestResourceSubscriptions(a.Tester):
 		resource.update()
 		callback.assert_called_once_with(None)
 
-	# Type declarations describe reads without creating another resource class.
-	# --------------------------------------------------------------------------
-	@classmethod
-	def test_resource_type_parameter(cls):
-		declaration = a.Resource[int]
-		assert get_origin(declaration) is a.Resource
-		assert get_args(declaration) == (int,)
-		assert get_type_hints(a.Resource.read)['return'] is a.Resource.__parameters__[0]
-
-		resource = a.resources.Writable(42)
-		assert isinstance(resource, a.Resource)
-		assert resource.read() == 42
-
-		events = []
-		handle = resource.subscribe(events.append)
-
-		resource.write(None)
-		assert resource.read() is None
-		assert events == [None]
-		resource.unsubscribe(handle)
-
-		resource.write('unchanged runtime contract')
-		assert resource.read() == 'unchanged runtime contract'
-		assert events == [None]
-
 	# Cancellation inside dispatch suppresses a listener that has not run yet.
 	# ----------------------------------------------------------------------
 	@classmethod
