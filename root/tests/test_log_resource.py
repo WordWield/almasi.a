@@ -14,7 +14,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from functools          import partial
 from queue              import Queue
-from time               import sleep
+from time               import monotonic, sleep
 from unittest           import TestCase
 from unittest.mock      import patch
 
@@ -27,11 +27,24 @@ class TestLogResource(a.Tester):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Capture the entire indexed history from a synchronous callback.
+	# Capture the complete indexed history and EOF from each change hint.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _record(cls, resource, events, changed):
-		events.put(resource.read(since=None))
+		events.put((changed, resource.read(since=None), resource.closed))
+
+	# Await the indexed state rather than a particular number of native events.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _wait_for_state(cls, events, path, expected):
+		deadline = monotonic() + 5
+		state    = None
+
+		while state != expected:
+			changed, history, closed = events.get(timeout=max(0, deadline - monotonic()))
+			assert changed == {path: a.DataManager.CHANGED}
+			state = history, closed
+			assert monotonic() <= deadline
 
 	# Verify coherent timestamp and text snapshots during concurrent writes.
 	# ----------------------------------------------------------------------
@@ -122,24 +135,25 @@ class TestLogResource(a.Tester):
 		assert resource.read(resource.start_position) == b'ghi'
 		assert os.fstat(resource._index.fileno()).st_size <= 3 * 16
 
-	# Expose the completed index through the same native watcher as Stream.
+	# Expose the completed index through the same delivery path as Stream.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_notifications(cls):
 		a.start()
 		resource = a.Log()
 		events   = Queue()
+		path     = next(iter(resource.observed_ids))
 
 		resource.subscribe(partial(cls._record, resource, events))
 
 		try:
-			assert events.get(timeout=2) == {'log': [], 'last_timestamp': None}
+			assert events.get(timeout=2) == ({path: a.DataManager.ADDED}, {'log': [], 'last_timestamp': None}, False)
 			sleep(0.5)
 			resource.write(b'abc')
-			assert events.get(timeout=5) == resource.read(since=None)
+			cls._wait_for_state(events, path, (resource.read(since=None), False))
 
 			resource.close()
-			assert events.get(timeout=5) == resource.read(since=None)
+			cls._wait_for_state(events, path, (resource.read(since=None), True))
 			resource.close()
 
 			assert resource.read(since=None)['log'][0]['text'] == 'abc'

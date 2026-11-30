@@ -14,7 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from functools          import partial
 from unittest           import TestCase
 from queue              import Queue
-from time               import sleep
+from threading          import Event
+from time               import monotonic, sleep
+from unittest.mock      import patch
 
 from almasi import a
 
@@ -36,7 +38,30 @@ class TestStreamResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _record(cls, resource, events, changed):
-		events.put((resource.read(), resource.closed))
+		events.put((changed, resource.read(), resource.closed))
+
+	# Await a newly visible state, allowing repeated or coalesced change hints.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _wait_for_state(cls, events, path, expected):
+		deadline = monotonic() + 5
+		state    = None
+
+		while state != expected:
+			changed, data, closed = events.get(timeout=max(0, deadline - monotonic()))
+			assert changed == {path: a.DataManager.CHANGED}
+			state = data, closed
+			assert monotonic() <= deadline
+
+	# Hold a live callback while the producer continues writing.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _hold_notification(cls, resource, events, entered, release, changed):
+		cls._record(resource, events, changed)
+
+		if resource.end_position and not release.is_set():
+			entered.set()
+			assert release.wait(10)
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -102,28 +127,38 @@ class TestStreamResource(a.Tester):
 		assert os.path.isfile(path)
 		assert resource.observed_ids.isdisjoint(other.observed_ids)
 
-		resource.subscribe(events.put)
-		observer.subscribe(second.put)
-		other.subscribe(isolated.put)
+		resource.subscribe(partial(cls._record, resource, events))
+		observer.subscribe(partial(cls._record, resource, second))
+		other.subscribe(partial(cls._record, other, isolated))
 
 		try:
-			assert events.get(timeout=2) == {path: a.DataManager.ADDED}
-			assert second.get(timeout=2) == {path: a.DataManager.ADDED}
-			assert isolated.get(timeout=2) == {next(iter(other.observed_ids)): a.DataManager.ADDED}
+			assert events.get(timeout=2) == ({path: a.DataManager.ADDED}, b'', False)
+			assert second.get(timeout=2) == ({path: a.DataManager.ADDED}, b'', False)
+			other_path = next(iter(other.observed_ids))
+			assert isolated.get(timeout=2) == ({other_path: a.DataManager.ADDED}, b'', False)
 
 			# Native watcher registration is asynchronous.
 			# ----------------------------------------------------------------------
 			sleep(0.5)
 			resource.write(b'a')
 
-			assert events.get(timeout=5) == {path: a.DataManager.CHANGED}
-			assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
-			assert isolated.empty()
+			cls._wait_for_state(events, path, (b'a', False))
+			cls._wait_for_state(second, path, (b'a', False))
 
 			resource.unsubscribe()
 			resource.write(b'b')
-			assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
-			assert events.empty()
+			cls._wait_for_state(second, path, (b'ab', False))
+
+			# Delayed native hints may refer to the initial file creation.
+			# Neither an independent stream nor a canceled callback may
+			# observe the new bytes through an unrelated registration.
+			# ------------------------------------------------------------------
+			while not isolated.empty():
+				assert isolated.get_nowait() == ({other_path: a.DataManager.CHANGED}, b'', False)
+
+			while not events.empty():
+				assert events.get_nowait() == ({path: a.DataManager.CHANGED}, b'a', False)
+
 			assert resource.read() == b'ab'
 		finally:
 			resource.unsubscribe()
@@ -162,21 +197,26 @@ class TestStreamResource(a.Tester):
 		events   = Queue()
 		path     = next(iter(resource.observed_ids))
 
-		resource.subscribe(events.put)
+		resource.subscribe(partial(cls._record, resource, events))
 
 		try:
-			assert events.get(timeout=2) == {path: a.DataManager.ADDED}
+			assert events.get(timeout=2) == ({path: a.DataManager.ADDED}, b'', False)
 			sleep(0.5)
 
 			assert not resource.closed
-			resource.write(b'')
-			assert events.empty()
+
+			with patch.object(a.services.FileManager, 'publish') as publish:
+				resource.write(b'')
+				publish.assert_not_called()
+
+			assert resource.read() == b''
+			assert resource.end_position == 0
 
 			resource.write(b'output')
-			assert events.get(timeout=5) == {path: a.DataManager.CHANGED}
+			cls._wait_for_state(events, path, (b'output', False))
 
 			resource.close()
-			assert events.get(timeout=5) == {path: a.DataManager.CHANGED}
+			cls._wait_for_state(events, path, (b'output', True))
 			resource.close()
 
 			assert resource.closed
@@ -211,25 +251,41 @@ class TestStreamResource(a.Tester):
 		assert resource.end_position == len(data) * 11
 		assert resource.read(len(data) * 10) == data
 
-	# Notify through the native watcher after bytes and EOF are visible.
+	# Keep writes independent of live callbacks and expose the completed state.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_notification_visibility(cls):
 		a.start()
 		resource = a.Stream()
 		events   = Queue()
+		entered  = Event()
+		release  = Event()
+		path     = next(iter(resource.observed_ids))
 
-		resource.subscribe(partial(cls._record, resource, events))
+		resource.subscribe(partial(cls._hold_notification, resource, events, entered, release))
 
 		try:
-			assert events.get(timeout=2) == (b'', False)
+			assert events.get(timeout=2) == ({path: a.DataManager.ADDED}, b'', False)
 			sleep(0.5)
-			resource.write(b'abc')
-			assert events.get(timeout=5) == (b'abc', False)
 
+			with ThreadPoolExecutor(max_workers=1) as executor:
+				try:
+					first = executor.submit(resource.write, b'abc')
+					assert entered.wait(5)
+					first.result(timeout=2)
+					cls._wait_for_state(events, path, (b'abc', False))
+
+					second = executor.submit(resource.write, b'def')
+					second.result(timeout=2)
+					assert resource.read() == b'abcdef'
+				finally:
+					release.set()
+
+			cls._wait_for_state(events, path, (b'abcdef', False))
 			resource.close()
-			assert events.get(timeout=5) == (b'abc', True)
+			cls._wait_for_state(events, path, (b'abcdef', True))
 		finally:
+			release.set()
 			resource.unsubscribe()
 
 	# Release the temporary identity when the unsubscribed stream is released.

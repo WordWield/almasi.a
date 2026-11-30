@@ -154,7 +154,7 @@ class Stream(Resource):
 		# Publish after Log has finished updating its index and released the lock.
 		# ----------------------------------------------------------------------
 		if data and sys.platform == 'darwin':
-			sys.modules['almasi.a'].services.FileManager.receive_updates({
+			sys.modules['almasi.a'].services.FileManager.publish({
 				(Change.modified, self._file.name)
 			})
 

@@ -16,7 +16,7 @@ import sys
 from functools import partial
 from queue     import Queue
 from threading import Event
-from time      import sleep
+from time      import monotonic, sleep
 
 from almasi import a
 
@@ -36,9 +36,20 @@ class TestProcess(a.Tester):
 	# Wake the test as soon as real output becomes available.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _signal(cls, event, changed):
-		if a.DataManager.CHANGED in changed.values():
+	def _signal(cls, output, event, changed):
+		if a.DataManager.CHANGED in changed.values() and output.end_position:
 			event.set()
+
+	# Await a lifecycle snapshot without assuming one hint per transition.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _wait_for_state(cls, states, expected):
+		deadline = monotonic() + 5
+		state    = None
+
+		while state != expected:
+			state = states.get(timeout=max(0, deadline - monotonic()))
+			assert monotonic() <= deadline
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -66,7 +77,7 @@ class TestProcess(a.Tester):
 			sleep(0.5)
 			process.start()
 			assert state.read() == {'status': 'running', 'returncode': None}
-			assert states.get(timeout=5) == state.read()
+			cls._wait_for_state(states, state.read())
 
 			assert process.stdin.write(b'input') == 5
 			process.stdin.close()
@@ -83,7 +94,7 @@ class TestProcess(a.Tester):
 			assert stderr.read() == b'error'
 			assert stdout.closed and stderr.closed
 			assert state.read() == {'status': 'exited', 'returncode': 7}
-			assert states.get(timeout=5) == state.read()
+			cls._wait_for_state(states, state.read())
 		finally:
 			process.stop()
 			observation.unsubscribe()
@@ -110,7 +121,7 @@ class TestProcess(a.Tester):
 		event   = Event()
 
 		a.start()
-		process.stdout.subscribe(partial(cls._signal, event))
+		process.stdout.subscribe(partial(cls._signal, process.stdout, event))
 
 		try:
 			sleep(0.5)
@@ -159,7 +170,7 @@ except KeyboardInterrupt:
 			event = Event()
 
 			a.start()
-			process.stdout.subscribe(partial(cls._signal, event))
+			process.stdout.subscribe(partial(cls._signal, process.stdout, event))
 
 			try:
 				sleep(0.5)

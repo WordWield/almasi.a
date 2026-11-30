@@ -2,7 +2,7 @@
 # FILE MANAGER
 # ==============================================================================
 # PURPOSE:
-# Observe physical filesystem identities through native watchfiles events.
+# Observe physical filesystem identities through native and published changes.
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Native watcher tasks and the paths requiring each task.
@@ -146,3 +146,13 @@ class FileManager(a.DataManager):
 	# ----------------------------------------------------------------------
 	def _end_read_tracking(self):
 		self._read_tracking.uninstall()
+
+	# ======================================================================
+	# PUBLIC METHODS
+	# ======================================================================
+
+	# Deliver internally published file changes on the existing watcher loop.
+	# ----------------------------------------------------------------------
+	def publish(self, changes):
+		if self._loop is not None:
+			self._loop.call_soon_threadsafe(self.receive_updates, changes)
