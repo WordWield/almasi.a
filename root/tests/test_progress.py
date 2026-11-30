@@ -10,8 +10,8 @@
 # ==============================================================================
 
 import asyncio
-import errno
 import os
+import select
 from contextlib import redirect_stderr
 from io         import StringIO
 
@@ -83,20 +83,14 @@ class TestProgress(a.Tester):
 
 				progress.update('Verified')
 
-			# Drain the entire PTY after closing its slave, including split writes.
-			# Linux reports EIO at PTY EOF; other systems return empty bytes.
-			# ----------------------------------------------------------------------
-			chunks = []
+				# Read while the slave is open: macOS can discard unread data on close.
+				# ----------------------------------------------------------------------
+				chunks = []
+				ready  = select.select([master], [], [], 1)[0]
 
-			try:
-				chunk = os.read(master, 65536)
-
-				while chunk:
-					chunks.append(chunk)
-					chunk = os.read(master, 65536)
-			except OSError as error:
-				if error.errno != errno.EIO:
-					raise
+				while ready:
+					chunks.append(os.read(master, 65536))
+					ready = select.select([master], [], [], 1)[0]
 
 			output = b''.join(chunks).decode('utf-8')
 			assert '\033[1;32m✔\033[0m Completed' in output, repr(output)
