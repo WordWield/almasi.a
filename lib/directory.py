@@ -42,12 +42,8 @@ class Directory(FilesystemItem):
 			raise AttributeError(f'Module `{self.get_route()}.{name}` does not exist or no loading method is provided')
 
 		result = value.read()
-
-		if self.get_lib().__cache_enabled__:
-			self.__dict__[name] = result
-			self.__cached_names__.add(name)
-		else:
-			self.get_lib().__submit_read__(value.get_path())
+		self.__dict__[name] = result
+		self.__cached_names__.add(name)
 
 		return result
 

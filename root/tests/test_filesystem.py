@@ -427,40 +427,6 @@ class TestFilesystem(a.Tester):
 			assert 'entities' not in directory.__dict__
 			assert library.services.entities == {'version': 2}
 
-	# Verify one cache switch covers existing and newly created namespace faces.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def test_global_namespace_cache_switch(cls):
-		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
-			library   = cls._library('filesystem_cache_switch', root, a.A)
-			directory = library.mkdir('nested')
-
-			library.write('notes.json', {'value': 1})
-			directory.write('notes.json', {'value': 1})
-
-			assert library.notes is library.notes
-			assert directory.notes is directory.notes
-
-			try:
-				a.turn_cache_off()
-
-				assert 'notes' not in library.__dict__
-				assert 'notes' not in directory.__dict__
-				assert library.notes is not library.notes
-				assert directory.notes is not directory.notes
-
-				new_face = library.mkdir('new_face')
-				new_face.write('notes.json', {'value': 2})
-
-				assert new_face.notes is not new_face.notes
-				assert 'notes' not in new_face.__dict__
-			finally:
-				a.turn_cache_on()
-
-			assert library.notes is library.notes
-			assert directory.notes is directory.notes
-			assert new_face.notes is new_face.notes
-
 	# Explicit reads bypass cached namespace data without changing the binding.
 	# ----------------------------------------------------------------------
 	@classmethod

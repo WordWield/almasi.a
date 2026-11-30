@@ -133,9 +133,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Timer               = Timer
 	Progress            = Progress
 
-	__app__           = None
-	__fallback__      = None
-	__cache_enabled__ = True
+	__app__      = None
+	__fallback__ = None
 
 	dual_method   = DualMethod
 	dual_property = DualProperty
@@ -164,12 +163,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 
 		if value is not None:
 			result = value.read()
-
-			if self.__cache_enabled__:
-				self.__dict__[name] = result
-				self.__cached_names__.add(name)
-			else:
-				self.__submit_read__(value.get_path())
+			self.__dict__[name] = result
+			self.__cached_names__.add(name)
 		elif self.__fallback__ is not None and not name.startswith('_'):
 			result = getattr(self.__fallback__, name)
 		else:
@@ -374,23 +369,6 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 		self.__forks__[name] = fork
 
 		return fork
-
-	# Disable realized namespace caching throughout this process.
-	# ----------------------------------------------------------------------
-	def turn_cache_off(self):
-		A.__submit_read__   = A.__instance__.services.Temp.submit
-		A.__cache_enabled__ = False
-
-		for face in tuple(Directory.__namespace_faces__):
-			for name in face.__cached_names__:
-				face.__dict__.pop(name, None)
-
-			face.__cached_names__.clear()
-
-	# Resume realized namespace caching on subsequent accesses.
-	# ----------------------------------------------------------------------
-	def turn_cache_on(self):
-		A.__cache_enabled__ = True
 
 	# Join relative paths without mutating the library root.
 	# ----------------------------------------------------------------------
