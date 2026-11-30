@@ -24,6 +24,7 @@ from .lib.logger              import Logger
 from .lib.string              import String
 from .lib.data_manager        import DataManager
 from .lib.resource            import Resource
+from .lib.annotation          import Annotation
 from .lib.stream              import Stream
 from .lib.log                 import Log
 from .lib.process             import Process
@@ -121,6 +122,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Process             = Process
 	DataManager         = DataManager
 	Resource            = Resource
+	Annotation          = Annotation
 	Stream              = Stream
 	Log                 = Log
 	FilesystemItem      = FilesystemItem

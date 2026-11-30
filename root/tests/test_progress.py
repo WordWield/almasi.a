@@ -11,9 +11,9 @@
 
 import asyncio
 import os
+import select
 from contextlib import redirect_stderr
 from io         import StringIO
-from select     import select
 
 from almasi import a
 
@@ -83,13 +83,14 @@ class TestProgress(a.Tester):
 
 				progress.update('Verified')
 
-				# Read flushed terminal output before closing the slave.
-				# macOS can discard unread PTY output at slave close.
+				# Read while the slave is open: macOS can discard unread data on close.
 				# ----------------------------------------------------------------------
 				chunks = []
+				ready  = select.select([master], [], [], 1)[0]
 
-				while select([master], [], [], 0.1)[0]:
+				while ready:
 					chunks.append(os.read(master, 65536))
+					ready = select.select([master], [], [], 1)[0]
 
 			output = b''.join(chunks).decode('utf-8')
 			assert '\033[1;32m✔\033[0m Completed' in output, repr(output)

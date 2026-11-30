@@ -10,13 +10,17 @@
 # ==============================================================================
 
 import math
+import sys
 import types
 import typing as t
 
-from almasi import a
+from .module    import Module
+from .resource  import Resource
+from .string    import String
+from .undefined import Undefined
 
 
-class Annotation(a.Module):
+class Annotation(Module):
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -47,7 +51,7 @@ class Annotation(a.Module):
 		self.args            = t.get_args(annotation)
 		self.is_none         = annotation in (None, type(None))
 		self.options         = self._get_options()
-		self.is_module       = isinstance(annotation, a.Module)
+		self.is_module       = isinstance(annotation, Module)
 		self.is_union        = bool(self.options)
 		self.is_optional     = any(option.is_none for option in self.options)
 		self.is_list         = origin is list
@@ -95,7 +99,7 @@ class Annotation(a.Module):
 	# Preserve the established deterministic identity hash.
 	# ----------------------------------------------------------------------
 	def __hash__(self):
-		return a.String.hash(self.id, 15)
+		return String.hash(self.id, 15)
 
 	# Compare the canonical notation within the same annotation family.
 	# ----------------------------------------------------------------------
@@ -110,7 +114,7 @@ class Annotation(a.Module):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _resolve_source(source):
-		return eval(source)
+		return eval(source, globals() | {'a': sys.modules['almasi.a'], 'UNDEFINED': Undefined})
 
 	# Render a concrete Python type without imposing a persistent address.
 	# ----------------------------------------------------------------------
@@ -376,7 +380,7 @@ class Annotation(a.Module):
 				result     = all(annotation.matches(item) for item in value)
 		elif self.is_tuple:
 			result = self._matches_tuple(value)
-		elif origin is a.Resource:
+		elif origin is Resource:
 			result = isinstance(value, origin)
 		elif isinstance(self.annotation, type) and not args:
 			result = isinstance(value, self.annotation)
