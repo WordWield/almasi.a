@@ -6,6 +6,7 @@
 
 import builtins
 import copy
+import logging
 import os, sys
 
 from types import SimpleNamespace
@@ -219,6 +220,18 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 					if value is not None: break
 				if value is not None: break
 		return value
+
+	# Terminate the process if an essential infrastructure operation fails.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def __succeed_or_fail__(operation, *args):
+		try:
+			operation(*args)
+		except BaseException:
+			try:
+				logging.critical('Infrastructure operation failed', exc_info=True)
+			finally:
+				os._exit(1)
 
 	# ======================================================================
 	# PRIVATE METHODS

@@ -9,8 +9,6 @@
 # Delegates: Source metadata to ModuleMeta and reflection to Reflection.
 # ==============================================================================
 
-import logging
-import os
 import sys
 
 from .function    import Function
@@ -68,18 +66,6 @@ class Module(Reflection, metaclass=ModuleMeta):
 			text = route
 
 		return f'<Module \'{text}\'>'
-
-	# Terminate the process if an essential infrastructure operation fails.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def __succeed_or_fail__(operation, *args):
-		try:
-			operation(*args)
-		except BaseException:
-			try:
-				logging.critical('Infrastructure operation failed', exc_info=True)
-			finally:
-				os._exit(1)
 
 	# ======================================================================
 	# PUBLIC METHODS

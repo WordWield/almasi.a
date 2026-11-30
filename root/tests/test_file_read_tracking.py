@@ -259,7 +259,7 @@ with patch.object(installer, '_' + method, side_effect=RuntimeError('installer p
 print('continued')
 '''
 			result = subprocess.run(
-				[sys.executable, '-c', 'method = ' + repr(method) + '\\n' + code],
+				[sys.executable, '-c', 'method = ' + repr(method) + '\n' + code],
 				capture_output=True,
 				text=True,
 				timeout=30

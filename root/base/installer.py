@@ -38,10 +38,10 @@ class Installer(a.Module):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def install(cls, record):
-		cls.__succeed_or_fail__(cls._install, record)
+		a.__succeed_or_fail__(cls._install, record)
 
 	# Restore instrumentation or terminate the process on failure.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def uninstall(cls):
-		cls.__succeed_or_fail__(cls._uninstall)
+		a.__succeed_or_fail__(cls._uninstall)
