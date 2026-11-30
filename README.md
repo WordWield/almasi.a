@@ -185,6 +185,10 @@ This is relevant to AI-native applications, agent infrastructure, developer tool
 
 - [Source and issues](https://github.com/WordWield/almasi.a)
 - [Architecture and invariants](docs/almasi_invariants8.md)
+- [Resources and data tracking](docs/architecture.resources.md)
+- [ChangeQueue](docs/architecture.change_queue.md)
+- [Process](docs/architecture.process.md)
+- [Distribution and on-demand libraries](docs/architecture.distribution.md)
 - [Python CI](https://github.com/WordWield/almasi.a/actions/workflows/python-tests.yml)
 
 ## Project status

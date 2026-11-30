@@ -68,9 +68,7 @@ across code replacements.
   arbitrary Python modules have different lifecycle requirements.
 - Fresh class bodies execute during staging. Their import-time side
   effects are not reversible by the reload mechanism.
-- External changes (including `git pull`) are not watched automatically.
-  A caller must detect the source change and invoke `__reload__()` at the
-  appropriate safe boundary. No request-draining mechanism is included.
+- External changes are observed by the opt-in source-backed reload mechanism below. Applications must arrange a safe execution boundary themselves; no request-draining mechanism is included.
 
 A syntax or class-contract failure leaves the published module and namespace
 unchanged. When class reassignment fails, changed instances and direct
@@ -87,7 +85,7 @@ class Counter(a.ReloadableSingleton):
 		return self.value
 ```
 
-The loaded source class retains its exact `a.File` and opaque subscription ID.
+The loaded source class retains its exact `a.File` and the Resource returned by file.subscribe(callback).
 A successful reload transfers these to its replacement class, without a global registry
 of observed source paths. On every notification, Reloadable compares the file's
 modification time with the loaded class's existing `__mtime__`. Equal times
@@ -96,7 +94,7 @@ remains unconditional, including when source timestamps have been preserved.
 If replacement fails, the current published class remains in place and the
 exception is logged.
 
-**Concurrency limitation:** filesystem callbacks run in the Filesystem observation context.
+**Concurrency limitation:** filesystem callbacks run in the FileManager observation context.
 Reloading from a callback does not drain in-flight calls or suspended
 coroutines. Applications requiring concurrent safety must arrange for affected
 execution to be quiescent before a source update is applied. This implementation

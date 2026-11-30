@@ -10,6 +10,8 @@
 # DataManager; reading and writing data to their natural owners.
 # ==============================================================================
 
+import logging
+
 from .data_manager import DataManager
 from .module       import Module
 
@@ -67,4 +69,8 @@ class Resource(Module):
 				self.unsubscribe()
 
 			self.observed_ids = new_observed_ids
-			callback(changes)
+
+			try:
+				callback(changes)
+			except Exception:
+				logging.exception('Resource callback failed')

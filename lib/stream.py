@@ -9,13 +9,20 @@
 # Delegates: Subscriber registration and notification delivery to Resource.
 # ==============================================================================
 
+import os
+import sys
 import tempfile
-from threading import Lock
+from contextlib import suppress
+from threading  import Lock
 
-from almasi import a
+from .change_queue import ChangeQueue
+from .resource     import Resource
 
 
-class Stream(a.Resource):
+class Stream(Resource):
+
+	_metadata_queue = None
+	_metadata_lock  = Lock()
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -25,20 +32,35 @@ class Stream(a.Resource):
 	# ----------------------------------------------------------------------
 	def __init__(self, max_bytes: int | None = None):
 		if max_bytes is None or (type(max_bytes) is int and max_bytes > 0):
-			super().__init__()
-
-			self._file      = tempfile.TemporaryFile(mode='w+b')
+			self._directory = tempfile.TemporaryDirectory()
+			self._file      = open(os.path.join(self._directory.name, 'stream'), 'w+b')
 			self._lock      = Lock()
 			self._max_bytes = max_bytes
 
 			self._end_position = 0
 			self._closed       = False
+
+			super().__init__({os.path.realpath(self._file.name)})
+
+			if sys.platform == 'darwin':
+				with Stream._metadata_lock:
+					if Stream._metadata_queue is None:
+						Stream._metadata_queue = ChangeQueue(Stream._touch_files)
 		else:
 			raise ValueError('max_bytes must be a positive integer or None')
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Make open-file writes visible through one native metadata update per path.
+	# Released Streams need no further notification; queued paths retain no file.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _touch_files(paths, group):
+		for path in paths:
+			with suppress(FileNotFoundError):
+				os.utime(path, None)
 
 	# Map an absolute range to its first contiguous file segment.
 	# ----------------------------------------------------------------------
@@ -145,15 +167,15 @@ class Stream(a.Resource):
 			else:
 				raise ValueError('Stream is closed')
 
-		if data:
-			self.update()
+		# Make changes to an open writing descriptor visible to macOS FSEvents.
+		# ----------------------------------------------------------------------
+		if data and sys.platform == 'darwin':
+			Stream._metadata_queue.submit([self._file.name])
 
 	# Finish input once, retaining the file for remaining readers.
 	# ----------------------------------------------------------------------
 	def close(self) -> None:
 		with self._lock:
-			changed      = not self._closed
-			self._closed = True
-
-		if changed:
-			self.update()
+			if not self._closed:
+				self._closed = True
+				os.utime(self._file.name, None)

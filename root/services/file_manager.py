@@ -7,7 +7,8 @@
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Native watcher tasks and the paths requiring each task.
 # Delegates: Resource registration and delivery to DataManager; effective
-# namespace membership and file listing to Directory.
+# namespace membership and file listing to Directory; read interception to
+# FileReadTracking.
 # ==============================================================================
 
 import asyncio
@@ -24,6 +25,8 @@ class FileManager(a.DataManager):
 	_loop = None
 	_lock = threading.Lock()
 
+	_read_tracking = a.installers.FileReadTracking
+
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
@@ -38,11 +41,9 @@ class FileManager(a.DataManager):
 
 				threading.Thread(target=self._loop.run_forever, daemon=True).start()
 
-	# Deliver native filesystem changes and release deleted registrations.
+	# Report a disappearing root even if native observation has not begun.
 	# ----------------------------------------------------------------------
-	async def _watch(self, root):
-		task, registered = self._watchers[root]
-
+	async def _watch_changes(self, root):
 		try:
 			async for changes in awatch(
 				root,
@@ -50,6 +51,20 @@ class FileManager(a.DataManager):
 				debounce     = 100,
 				step         = 50
 			):
+				yield changes
+		except FileNotFoundError:
+			if not os.path.exists(root):
+				yield {(Change.deleted, root)}
+			else:
+				raise
+
+	# Deliver native filesystem changes and release deleted registrations.
+	# ----------------------------------------------------------------------
+	async def _watch(self, root):
+		task, registered = self._watchers[root]
+
+		try:
+			async for changes in self._watch_changes(root):
 				self.receive_updates(changes)
 				deleted = {event for event in changes if event[0] == Change.deleted}
 
@@ -128,8 +143,18 @@ class FileManager(a.DataManager):
 					)
 
 					if should_add and matched.get(path) != self.REMOVED:
-						matched[path] = self.ADDED
+						matched[path] = self.CHANGED if path in paths else self.ADDED
 				elif change == Change.modified and path in paths:
 					matched.setdefault(path, self.CHANGED)
 
 		return matched
+
+	# Activate file read observation for the current tracking scope.
+	# ----------------------------------------------------------------------
+	def _start_read_tracking(self, record):
+		self._read_tracking.install(record)
+
+	# Release file read observation for the completed scope.
+	# ----------------------------------------------------------------------
+	def _end_read_tracking(self):
+		self._read_tracking.uninstall()

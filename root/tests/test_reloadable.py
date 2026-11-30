@@ -4,11 +4,12 @@
 # Verify automatic source reload and persistent service identity.
 # ==============================================================================
 
-import asyncio
 import os
 import tempfile
 
 from unittest.mock import patch
+
+from watchfiles import Change
 
 from almasi import a
 
@@ -19,18 +20,11 @@ class TestReloadable(a.Tester):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Publish source changes from the real Filesystem observation context.
-	# ----------------------------------------------------------------------
-	@classmethod
-	async def _publish(cls, filesystem, path):
-		filesystem._process_changed_paths(a.__path__, {path})
-
-	# Complete the synthetic source notification before checking the class.
+	# Deliver a source event through the common FileManager matcher.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _change(cls, path):
-		filesystem = a.services.Filesystem
-		asyncio.run_coroutine_threadsafe(cls._publish(filesystem, path), filesystem._loop).result(timeout=5)
+		a.services.FileManager.receive_updates({(Change.modified, path)})
 
 	# ==========================================================================
 	# PUBLIC METHODS
@@ -50,7 +44,7 @@ class TestReloadable(a.Tester):
 				)
 
 			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
-			with patch.object(type(a.services.Filesystem), '_watch', return_value=None):
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
 				service = directory.Counter
 				service.initialize()
 				assert service.read() == 6
@@ -84,8 +78,8 @@ class TestReloadable(a.Tester):
 				assert seen == [service, service]
 
 				assert type(service)._reload_file is file
-				file.unsubscribe(subscription)
-				assert not file.is_subscribed()
+				subscription.unsubscribe()
+				assert subscription.callback is None
 				del type(service).__reload_callback__
 
 	# Report initialized instances and retain class-specific listeners after reload.
@@ -98,7 +92,7 @@ class TestReloadable(a.Tester):
 				stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tpass\n')
 
 			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
-			with patch.object(type(a.services.Filesystem), '_watch', return_value=None):
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
 				handler = directory.Handler
 				seen         = []
 				file         = handler._reload_file
@@ -124,8 +118,8 @@ class TestReloadable(a.Tester):
 				del type(first).__reload_callback__
 
 				assert type(first)._reload_file is file
-				file.unsubscribe(subscription)
-				assert not file.is_subscribed()
+				subscription.unsubscribe()
+				assert subscription.callback is None
 
 	# A subclass inherits one callback, or replaces it with its own.
 	# ----------------------------------------------------------------------

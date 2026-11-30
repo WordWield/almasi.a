@@ -12,13 +12,14 @@
 import logging
 from math      import isfinite
 from queue     import SimpleQueue
-from threading import Thread
-from time      import sleep
+from threading import Event, Thread, current_thread
 
 from .module import Module
 
 
 class ChangeQueue(Module):
+
+	_flush_marker = object()
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -33,12 +34,14 @@ class ChangeQueue(Module):
 					self._on_change = on_change
 					self._interval  = interval_ms / 1000
 					self._queue     = SimpleQueue()
+					self._wake      = Event()
 
-					Thread(
+					self._worker = Thread(
 						target = self._run_worker_loop,
 						name   = 'change-queue',
 						daemon = True
-					).start()
+					)
+					self._worker.start()
 				else:
 					raise ValueError('interval_ms must be finite and nonnegative')
 			else:
@@ -53,10 +56,13 @@ class ChangeQueue(Module):
 	# Deliver a coalesced batch while isolating receiver failures.
 	# ----------------------------------------------------------------------
 	def _notify(self, changes, group):
-		try:
-			self._on_change(frozenset(changes) if isinstance(changes, set) else changes, group)
-		except Exception:
-			logging.exception('ChangeQueue callback failed')
+		if isinstance(group, tuple) and group and group[0] is self._flush_marker:
+			group[1].set()
+		else:
+			try:
+				self._on_change(frozenset(changes) if isinstance(changes, set) else changes, group)
+			except Exception:
+				logging.exception('ChangeQueue callback failed')
 
 	# Own the worker's merged batch without copying on the producer thread.
 	# ----------------------------------------------------------------------
@@ -110,7 +116,8 @@ class ChangeQueue(Module):
 	def _run_worker_loop(self):
 		while True:
 			first = self._queue.get()
-			sleep(self._interval)
+			self._wake.wait(self._interval)
+			self._wake.clear()
 			self._dispatch(first, self._queue.qsize())
 
 	# ======================================================================
@@ -125,3 +132,15 @@ class ChangeQueue(Module):
 				self._queue.put((changes, group))
 		else:
 			raise TypeError('changes must be a dict, list, set, frozenset or None')
+
+	# Complete callbacks for all submissions preceding this ordered barrier.
+	# ----------------------------------------------------------------------
+	def flush(self):
+		if current_thread() is not self._worker:
+			completed = Event()
+
+			self._queue.put((None, (self._flush_marker, completed)))
+			self._wake.set()
+			completed.wait()
+		else:
+			raise RuntimeError('Cannot flush from the delivery worker')

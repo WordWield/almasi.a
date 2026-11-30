@@ -26,3 +26,11 @@ Read the current architecture guides directly from `apodgorny/Knowledge` before 
 - https://github.com/apodgorny/Knowledge/blob/master/arch_style.md
 
 Do not maintain local copies of these guides. Repository-specific architecture remains documented in `docs/`.
+
+## Canonical agent instructions
+
+Before starting work, read and follow the current [Knowledge/AGENTS.md](https://github.com/apodgorny/Knowledge/blob/master/AGENTS.md) in full. It defines shared instructions for all Almasi projects, including CI job naming and shared runner economy. This local file adds repository-specific requirements.
+
+## Core experimental benchmarks
+
+For Core's current review branches, request an experimental benchmark by applying the PR label `benchmark-stream` or `benchmark-tracker` (remove and reapply to repeat). The label trigger works before the workflow is merged into the default branch; `workflow_dispatch` is also available once the workflow exists there.

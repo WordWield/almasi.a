@@ -2,12 +2,20 @@ name: Core Python tests
 
 on:
   push:
+    branches: [master]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   tests:
+    name: 'almasi.a: Core tests (Python ${{ matrix.python-version }})'
     runs-on: self-hosted
     strategy:
+      fail-fast: false
       matrix:
         python-version: ['3.11', '3.13']
 
@@ -65,10 +73,10 @@ jobs:
           file = a.File(a, __file__, 'almasi.concurrent_probe', lambda: Source)
 
           with ThreadPoolExecutor(max_workers=2) as executor:
-              first = executor.submit(file.load)
+              first = executor.submit(file.read)
               try:
                   assert entered.wait(5)
-                  second = executor.submit(file.load)
+                  second = executor.submit(file.read)
                   try:
                       result = second.result(timeout=0.5)
                   except TimeoutError:

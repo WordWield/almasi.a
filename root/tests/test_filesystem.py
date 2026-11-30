@@ -72,6 +72,53 @@ class TestFilesystem(a.Tester):
 	# PUBLIC METHODS
 	# ======================================================================
 
+
+	# Install descriptors for warm and cold files only inside read scopes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_scoped_file_descriptors(cls):
+		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
+			library = cls._library('descriptor_files', root, a.A)
+			left    = library.mkdir('left')
+			right   = library.mkdir('right')
+			branch  = library.mkdir('branch', 'entry')
+			tracker = a.services.Tracker
+
+			left.write('entry.json', {'value': 1})
+			right.write('entry.json', None)
+			library.write('entry.json', {'root': True})
+			left.write('new_entry.json', {'cold': True})
+
+			cached = left.entry
+			assert right.entry is None
+			assert library.entry == {'root': True}
+			assert library.branch.entry is branch
+			assert 'entry' not in vars(type(left))
+
+			with tracker.track_reads() as outer:
+				assert isinstance(vars(type(left))['entry'], property)
+				assert left.entry is cached
+				assert right.entry is None
+				assert library.entry == {'root': True}
+				assert library.branch.entry is branch
+
+				with tracker.track_reads() as inner:
+					assert left.new_entry == {'cold': True}
+					assert isinstance(vars(type(left))['new_entry'], property)
+					assert left.new_entry == {'cold': True}
+					assert left.read('entry.json') == cached
+
+				assert 'entry' in vars(type(left))
+				assert left.entry is cached
+
+			assert {left.join('entry.json'), left.join('new_entry.json')} <= inner.observed_ids
+			assert {left.join('entry.json'), right.join('entry.json'), library.join('entry.json'), left.join('new_entry.json')} <= outer.observed_ids
+			assert branch.get_path() not in outer.observed_ids
+			assert 'entry' not in vars(type(left))
+			assert 'new_entry' not in vars(type(left))
+			assert 'entry' not in vars(type(library))
+			assert left.entry is cached
+
 	# Derive carrier metadata without ordinary property aliases.
 	# ----------------------------------------------------------------------
 	@classmethod
