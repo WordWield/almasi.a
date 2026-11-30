@@ -11,8 +11,7 @@
 # ==============================================================================
 
 import logging
-from contextlib import ExitStack
-from threading  import RLock
+from threading import RLock
 
 from .singleton import Singleton
 
@@ -64,29 +63,6 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	def _end_write_tracking(self):
 		return None
-
-	# Roll back completed source hooks if a later source cannot start tracking.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def _start_tracking(cls, operation, record):
-		with ExitStack() as rollback:
-			for manager in DataManager.__subclasses__():
-				source = manager()
-				start  = getattr(source, '_start_' + operation + '_tracking')
-				end    = getattr(source, '_end_' + operation + '_tracking')
-
-				start(record)
-				rollback.callback(end)
-
-			rollback.pop_all()
-
-	# Release every source even when another source's cleanup fails.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def _end_tracking(cls, operation):
-		with ExitStack() as cleanup:
-			for manager in DataManager.__subclasses__():
-				cleanup.callback(getattr(manager(), '_end_' + operation + '_tracking'))
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -147,22 +123,26 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def start_read_tracking(cls, record):
-		cls._start_tracking('read', record)
+		for manager in DataManager.__subclasses__():
+			manager()._start_read_tracking(record)
 
 	# Notify every loaded source when a read tracking scope ends.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def end_read_tracking(cls):
-		cls._end_tracking('read')
+		for manager in DataManager.__subclasses__():
+			manager()._end_read_tracking()
 
 	# Notify every loaded source when a write tracking scope starts.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def start_write_tracking(cls, record):
-		cls._start_tracking('write', record)
+		for manager in DataManager.__subclasses__():
+			manager()._start_write_tracking(record)
 
 	# Notify every loaded source when a write tracking scope ends.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def end_write_tracking(cls):
-		cls._end_tracking('write')
+		for manager in DataManager.__subclasses__():
+			manager()._end_write_tracking()
