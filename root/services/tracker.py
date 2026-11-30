@@ -19,8 +19,7 @@ from almasi import a
 
 class Tracker(a.Singleton):
 
-	_thread       = threading.local()
-	_file_changes = a.services.FileChangeQueue
+	_thread = threading.local()
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -70,16 +69,10 @@ class Tracker(a.Singleton):
 					for collection in collections:
 						collection.update(ids)
 
-	# Queue file reads for the submitting scopes; record other IDs directly.
+	# Collect IDs read in the current execution context.
 	# ----------------------------------------------------------------------
 	def _record_reads(self, ids):
-		if type(ids) is str:
-			collections = self._get_active_id_collections('read')
-
-			if collections:
-				self._file_changes.submit([ids], tuple(collection.update for collection in collections))
-		else:
-			self._record('read', ids)
+		self._record('read', ids)
 
 	# Collect IDs successfully written in the current execution context.
 	# ----------------------------------------------------------------------
@@ -101,11 +94,8 @@ class Tracker(a.Singleton):
 			try:
 				yield resource
 			finally:
-				try:
-					if operation == 'read': self._file_changes.flush()
-				finally:
-					collections.pop()
-					end()
+				collections.pop()
+				end()
 		finally:
 			if not collections:
 				del self._thread.scopes[(self._get_current_task(), operation)]

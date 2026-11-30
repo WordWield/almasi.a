@@ -366,12 +366,10 @@ collection of IDs. Sources report accesses in the caller's context. Source
 instrumentation uses the agreed four DataManager lifecycle methods.
 
 The list-accumulation experiment was rejected; scopes again accumulate sets.
-The file queue experiment submits individual file paths with an immutable tuple
-of the originating scope sets' bound update methods. The worker coalesces paths
-and updates those exact sets, never resolves its own execution context. Tracker
-flushes before removing a read scope; O IDs and mixed batches retain synchronous
-collection. No new context registry is introduced. Scope lookup is still on the
-producer thread. The queue uses the default 100 ms interval, interrupted by flush.
+The file queue experiment was rejected: context lookup and queue submission
+cost more than direct set insertion. FileChangeQueue is removed. Both file and O
+IDs are collected synchronously by the same Tracker; scope completion requires
+no queue barrier. ChangeQueue.flush() remains available independently.
 
 The review implementation yields an ordinary Resource and replaces its observed
 set on successful completion. For changed dependencies it saves the callback,
@@ -697,4 +695,3 @@ The objective is one observation architecture for files, directories, O and stre
 
 `ChangeQueue.flush()` takes no arguments and returns None after callbacks for all submissions preceding its internal FIFO barrier have returned. It interrupts the current accumulation wait. It must not be called by its own delivery worker (RuntimeError). Existing callback failure logging is unchanged; flush does not guarantee that receivers succeeded. `submit()` is unchanged.
 
-`a.services.FileChangeQueue` owns one ChangeQueue instance, ready on first service resolution. `submit(changes, group)` accepts file ID batches (lists/sets/frozensets) and a tuple of bound set.update receivers selected in the submitting scope; it returns None without waiting for delivery. `flush()` waits for earlier submissions as above. The receivers are internal to Tracker and must remain live until completion; the service is not an application API for registering dependencies.

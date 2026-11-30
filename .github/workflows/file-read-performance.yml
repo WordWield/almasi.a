@@ -32,6 +32,12 @@ jobs:
           repository: WordWield/almasi.o
           ref: 1eeff34e37c61a9a6dd137cedbd5e92f0bf10769
           path: o
+      - name: Checkout optimized O installer
+        uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi.o
+          ref: c15e9b905d1efa63d5deccf3099acc00498930f5
+          path: optimized_o
       - name: Checkout Almasi loader
         uses: actions/checkout@v4
         with:
@@ -61,112 +67,12 @@ jobs:
           for revision in before previous after; do
             mkdir -p "$CI_ROOT/$revision/almasi.a"
             cp -a "$revision/a.py" "$revision/lib" "$revision/root" "$revision/plugins" "$revision/requirements.txt" "$CI_ROOT/$revision/almasi.a/"
-            ln -s "$GITHUB_WORKSPACE/o" "$CI_ROOT/$revision/almasi.o"
+            if [ "$revision" = after ]; then
+              ln -s "$GITHUB_WORKSPACE/optimized_o" "$CI_ROOT/$revision/almasi.o"
+            else
+              ln -s "$GITHUB_WORKSPACE/o" "$CI_ROOT/$revision/almasi.o"
+            fi
           done
-          # Experimental copies only; no production Tracker changes.
-          cp -a "$CI_ROOT/previous" "$CI_ROOT/fast"
-          cp -a "$CI_ROOT/previous" "$CI_ROOT/inner"
-          python - <<'PY'
-          import os
-          for variant in ('fast', 'inner'):
-              path = os.path.join(os.environ['CI_ROOT'], variant, 'almasi.a/root/services/tracker.py')
-              with open(path) as stream:
-                  source = stream.read()
-              before = "\t\ttry:\n\t\t\ttask = asyncio.current_task()\n\t\texcept RuntimeError:\n\t\t\ttask = None"
-              after = "\t\tloop = asyncio.events._get_running_loop()\n\t\ttask = asyncio.current_task(loop) if loop is not None else None"
-              assert before in source
-              source = source.replace(before, after)
-              if variant == 'inner':
-                  before = '\t\t\t\t\tfor collection in collections:\n\t\t\t\t\t\tcollection.add(ids)\n\t\t\t\telse:\n\t\t\t\t\tfor collection in collections:\n\t\t\t\t\t\tcollection.update(ids)'
-                  after = '\t\t\t\t\tcollections[-1].add(ids)\n\t\t\t\telse:\n\t\t\t\t\tcollections[-1].update(ids)'
-                  assert before in source
-                  source = source.replace(before, after)
-                  before = '\t\t\t\tcollections.pop()\n\t\t\t\tend()'
-                  after = '\t\t\t\tcollections.pop()\n\n\t\t\t\tif collections:\n\t\t\t\t\tcollections[-1].update(ids)\n\n\t\t\t\tend()'
-                  assert before in source
-                  source = source.replace(before, after)
-              compile(source, path, 'exec')
-              with open(path, 'w') as stream:
-                  stream.write(source)
-          PY
-      - name: Diagnose execution context and installer cost
-        run: |
-          ALMASI_PATH="$CI_ROOT/previous" python - <<'PY'
-          import asyncio
-          import cProfile
-          import pstats
-          import runpy
-          import statistics
-          import os
-          import tempfile
-          import timeit
-          from types import SimpleNamespace
-          from almasi import a, o
-
-          def old_task():
-              try:
-                  task = asyncio.current_task()
-              except RuntimeError:
-                  task = None
-              return task
-
-          def fast_task():
-              loop = asyncio.events._get_running_loop()
-              return asyncio.current_task(loop) if loop is not None else None
-
-          def measure(label, call):
-              value = statistics.median(timeit.repeat(call, number=100000, repeat=5)) * 10000
-              print(f'{label}: {value:.1f} ns', flush=True)
-
-          async def async_context():
-              assert old_task() is fast_task()
-              measure('async old_task', old_task)
-              measure('async fast_task', fast_task)
-              with tracker.track_reads():
-                  measure('async scope lookup', lambda: tracker._get_active_id_collections('read'))
-                  measure('async record', lambda: tracker._record_reads(1))
-
-          with tempfile.TemporaryDirectory() as directory:
-              type(o).__app__ = SimpleNamespace(__lib_path__=directory)
-              o.start(tree_mode=False)
-              tracker = a.services.Tracker
-              fm = a.services.FileManager
-              om = o.services.ObjectManager
-              memory = o.services.Memory
-              benchmark = runpy.run_path(os.path.join(os.environ['GITHUB_WORKSPACE'], 'o/root/tests/_test_performance.py'))['TestPerformance']
-              with tracker.track_reads():
-                  benchmark.test_performance(1000, 'expanded', quiet=True)
-              assert old_task() is fast_task() is None
-              measure('sync old_task', old_task)
-              measure('sync fast_task', fast_task)
-              collected = set()
-              measure('set.add', lambda: collected.add(1))
-              with tracker.track_reads():
-                  measure('sync scope lookup', lambda: tracker._get_active_id_collections('read'))
-                  measure('sync record', lambda: tracker._record_reads(1))
-              asyncio.run(async_context())
-              print('Cache keys:', len(o.services.Cache.entities), flush=True)
-              print('Cached classes:', sum(type(key) is int and isinstance(value, type) for key, value in o.services.Cache.entities.items()), flush=True)
-              for name, manager in (('FileManager', fm), ('ObjectManager', om)):
-                  starts, ends = [], []
-                  for _ in range(15):
-                      start = timeit.default_timer()
-                      manager._start_read_tracking(tracker._record_reads)
-                      middle = timeit.default_timer()
-                      manager._end_read_tracking()
-                      end = timeit.default_timer()
-                      starts.append((middle - start) * 1e6)
-                      ends.append((end - middle) * 1e6)
-                  print(f'{name} start={statistics.median(starts):.3f} us end={statistics.median(ends):.3f} us', flush=True)
-              profiler = cProfile.Profile()
-              profiler.enable()
-              with tracker.track_reads():
-                  pass
-              profiler.disable()
-              pstats.Stats(profiler).strip_dirs().sort_stats('cumulative').print_stats(30)
-              pstats.Stats(profiler).strip_dirs().sort_stats('tottime').print_stats(20)
-              memory.env.close()
-          PY
       - name: Compare real O in alternating rounds
         run: |
           python - <<'PY'
@@ -229,7 +135,7 @@ jobs:
                       assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                   paths.clear()
               try:
-                  scope = tracker.track_reads() if mode in ('tracker_set', 'tracker', 'tracker_fast', 'tracker_inner') else nullcontext()
+                  scope = tracker.track_reads() if mode in ('tracker_set', 'tracker') else nullcontext()
                   started = timeit.default_timer()
                   with scope as resource:
                       assert o.V is root
@@ -240,7 +146,7 @@ jobs:
                       results['file_lookup'] = timeit.timeit('fixture.descriptor_probe', globals=globals(), number=100000) * 10
                       body_end = timeit.default_timer()
                   finished = timeit.default_timer()
-                  if mode in ('tracker_set', 'tracker', 'tracker_fast', 'tracker_inner'):
+                  if mode in ('tracker_set', 'tracker'):
                       results['workload_scope_total'] = (finished - started) * 1e6
                       results['workload_scope_exit'] = (finished - body_end) * 1e6
                       file_ids = {identifier for identifier in resource.observed_ids if isinstance(identifier, str)}
@@ -286,7 +192,7 @@ jobs:
                       assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                   memory.env.close()
           '''
-          revisions = {'native': 'before', 'inactive': 'after', 'tracking': 'after', 'tracker_set': 'previous', 'tracker': 'after', 'restored': 'after', 'tracker_fast': 'fast', 'tracker_inner': 'inner'}
+          revisions = {'native': 'before', 'inactive': 'after', 'tracking': 'after', 'tracker_set': 'previous', 'tracker': 'after', 'restored': 'after'}
           samples = {mode: {} for mode in revisions}
           for round_index in range(3):
               order = tuple(revisions) if round_index % 2 == 0 else tuple(reversed(revisions))
@@ -299,15 +205,15 @@ jobs:
                   print(round_index, mode, result.stdout, flush=True)
                   for name, value in values.items():
                       samples[mode].setdefault(name, []).append(value)
-          rows = ['| Operation | Native (us) | Inactive (us) | Append (us) | Tracker set (us) | Tracker CQ (us) | Restored (us) | Fast task (us) | Inner only (us) |', '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
+          rows = ['| Operation | Native (us) | Inactive (us) | Append (us) | Tracker set (us) | Final Tracker (us) | Restored (us) | Final vs set |', '|---|---:|---:|---:|---:|---:|---:|---:|']
           for name in samples['native']:
-              native, inactive, tracking, tracker_set, tracker, restored, fast, inner = (statistics.median(samples[mode][name]) for mode in revisions)
-              rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {tracker_set:.6f} | {tracker:.6f} | {restored:.6f} | {fast:.6f} | {inner:.6f} |')
+              native, inactive, tracking, tracker_set, tracker, restored = (statistics.median(samples[mode][name]) for mode in revisions)
+              rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {tracker_set:.6f} | {tracker:.6f} | {restored:.6f} | {(tracker / tracker_set - 1) * 100:+.2f}% |')
           for name in ('scope_start', 'scope_end'):
               rows.append(f'{name}: {statistics.median(samples["restored"][name]):.3f} us')
           for name in ('tracker_scope', 'workload_scope_total', 'workload_scope_exit'):
-              values = [f'{mode}={statistics.median(samples[mode][name]):.3f} us' for mode in ('tracker_set', 'tracker', 'tracker_fast', 'tracker_inner')]
-              rows.append(f'{name}: ' + ', '.join(values))
+              before, after = (statistics.median(samples[mode][name]) for mode in ('tracker_set', 'tracker'))
+              rows.append(f'{name}: set={before:.3f} us, final={after:.3f} us, delta={(after / before - 1) * 100:+.2f}%')
           report = '\n'.join(rows)
           print(report)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
@@ -317,12 +223,21 @@ jobs:
         if: always()
         run: |
           ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestFileReadTracking.run() == 7'
-      - name: Verify isolated Tracker variants
+      - name: Run native O installer integration tests
         if: always()
         run: |
-          for revision in fast inner; do
-            ALMASI_PATH="$CI_ROOT/$revision" python -c 'from almasi import a; assert a.tests.TestFileReadTracking.run() == 6'
-          done
+          ALMASI_PATH="$CI_ROOT/after" python - <<'PY'
+          import tempfile
+          from types import SimpleNamespace
+          from almasi import o
+          with tempfile.TemporaryDirectory() as directory:
+              type(o).__app__ = SimpleNamespace(__lib_path__=directory)
+              o.start(tree_mode=False)
+              try:
+                  assert o.tests.TestObjectReadTracking.run() == 2
+              finally:
+                  o.services.Memory.env.close()
+          PY
       - name: Run native ChangeQueue tests
         if: always()
         run: |
