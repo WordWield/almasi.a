@@ -12,16 +12,14 @@ item.get_path()
 item.get_route()
 item.get_name()
 item.is_directory()
-item.read()
+item.load()
 ```
 
 `get_path()` returns the canonical physical path; `get_route()` returns the logical namespace route; `get_name()` derives the physical basename. Both subclasses inherit their identity getters; `Directory.is_directory()` returns `True`, `File.is_directory()` returns `False`. `Resource.subscribe(callback)` registers interest in the resource through the owning filesystem service and returns a cancellable `Subscription` handle.
 
-There are no `.lib`, `.path`, `.route`, `.name`, `.data`, `.hash`, `.load_method`, or `.hash_method` compatibility properties. Those ordinary names can resolve filesystem children. Methods remain reserved: `get_lib`, `get_path`, `get_route`, `get_name`, `is_directory`, `subscribe`, `join`, `mkdir`, `read`, `write`, `copy`, and `link`. Explicit `read('is_directory.md')` can read a resource whose stem coincides with a method.
+There are no `.lib`, `.path`, `.route`, `.name`, `.data`, `.hash`, `.load_method`, or `.hash_method` compatibility properties. Those ordinary names can resolve filesystem children. Methods remain reserved: `get_lib`, `get_path`, `get_route`, `get_name`, `is_directory`, `subscribe`, `load`, `join`, `mkdir`, `read`, `write`, `copy`, and `link`. Explicit `read('is_directory.md')` can read a resource whose stem coincides with a method.
 
 Library class metadata, Python module special attributes, plugin ownership, and domain fields are separate contracts. For example, `A.__path__`, `module.__file__`, `Plugin.lib`, and `Container.path` are not carrier property aliases.
-
-`File.read()` is the sole public operation for reading a file; it uses the existing memoized format loader. `Directory.read()` returns the directory itself, and `Directory.read(name)` reads an exact child filename. The former `File.load()` synonym is removed.
 
 ## Directory operations
 
@@ -90,23 +88,4 @@ custom loader plugins must accept and forward the explicit `source_lib` argument
 
 ## Subscribed filesystem changes
 
-The `a.services.Filesystem` watcher is lazy and scoped to the relevant
-library/fork service. Observed external filesystem edits invalidate affected
-cached carriers before delivering notifications. Ordinary resource reads
-remain memoized and do not probe the filesystem for freshness.
-
-`File` subscriptions observe their effective logical resource. `Directory`
-subscriptions cover the entire descendant tree; deletion does not cancel a
-subscription, so recreation can be observed. The callback receives a
-`{relative_path: change}` dictionary, with changes `'created'`,
-`'modified'` or `'deleted'`, not replacement file contents. A `Directory`
-subscription synchronously delivers one initial dictionary of existing files
-as `'created'`, including inherited paths, to the new callback only (an empty
-dictionary for an empty directory). Subsequent notifications use the same
-relative paths. File subscriptions remain change-only. Initial delivery and
-OS observation are not an atomic snapshot; concurrent edits may race.
-`subscribe(callback)` returns a subscription identity; pass it to
-`unsubscribe(subscription_id)` to cancel.
-
-The source `get_lib()` identifies the supplying library, while the
-observing namespace can be a different inheriting library/fork.
+The old subscription and file-value caching contracts in the historical invariants are superseded by [Resources and data tracking](architecture.resources.md). File/Directory subscribe returns a Resource; explicit reads are current loader invocations, and observation uses physical identities rather than relative-path event names. Namespace attribute caching is distinct from explicit reads.

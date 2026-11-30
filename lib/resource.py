@@ -2,98 +2,75 @@
 # RESOURCE
 # ==============================================================================
 # PURPOSE:
-# Provide one read and change subscription contract for resources.
+# Observe a set of data identities independently of their storage.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Subscriber registrations and delivery.
-# Delegates: Reading and external change detection to concrete producers.
+# Owns: One observed ID set, one callback and the lifetime of the observation.
+# Delegates: Active-list registration, matching and physical observation to
+# DataManager; reading and writing data to their natural owners.
 # ==============================================================================
 
 import logging
-from typing import Generic, TypeVar
 
-from .module import Module
-
-
-T = TypeVar('T')
+from .data_manager import DataManager
+from .module       import Module
 
 
-class Resource(Module, Generic[T]):
-
-	_observe       = None
-	_subscriptions = None
+class Resource(Module):
 
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Allow a producer to track the lifetime of a notification-only resource.
+	# Create an observation without starting it before a subscriber exists.
 	# ----------------------------------------------------------------------
-	def __init__(self, observe=None):
-		self._observe = observe
+	def __init__(self, observed_ids=None):
+		self.observed_ids = set() if observed_ids is None else set(observed_ids)
+		self.callback     = None
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Read the resource through its concrete source.
-	# ----------------------------------------------------------------------
-	def read(
-		self,
-		position : int | None = None,
-		length   : int | None = None
-	) -> T:
-		raise NotImplementedError
-
-	# Tell an external detector whether this resource needs observation.
-	# ----------------------------------------------------------------------
-	def is_subscribed(self):
-		return bool(self._subscriptions)
-
-	# Register an independent listener and establish external observation.
+	# Start observation and deliver the initial ID set to one subscriber.
 	# ----------------------------------------------------------------------
 	def subscribe(self, callback):
 		if callable(callback):
-			subscription_id = object()
-			listeners       = self.__dict__.setdefault('_subscriptions', {})
-			listeners[subscription_id] = callback
-
-			if self._observe is not None:
-				try:
-					self._observe(self)
-				except BaseException:
-					listeners.pop(subscription_id, None)
-					raise
+			if self.callback is None:
+				self.callback = callback
+				DataManager.subscribe(self)
+			else:
+				raise RuntimeError('Resource already has a subscriber')
 		else:
-			raise TypeError('Subscription callback must be callable')
+			raise TypeError('Resource callback must be callable')
 
-		return subscription_id
-
-	# Remove one listener and release observation after the last listener.
+	# End observation and release the subscriber and its registration.
 	# ----------------------------------------------------------------------
-	def unsubscribe(self, subscription_id):
-		if self._subscriptions:
-			callback = self._subscriptions.pop(subscription_id, None)
+	def unsubscribe(self):
+		if self.callback is not None:
+			self.callback = None
+			DataManager.unsubscribe(self)
 
-			if callback is not None and self._observe is not None:
-				self._observe(self)
-
-	# Deliver a change to one live registration without consuming content.
+	# Maintain observed membership and deliver relevant changes to the subscriber.
 	# ----------------------------------------------------------------------
-	def notify_subscription(self, subscription_id, changed):
-		callback = (self._subscriptions or {}).get(subscription_id)
+	def receive_updates(
+		self,
+		changes  # dict[str | int, str]: ID -> 'added' | 'removed' | 'changed'
+	):
+		callback = self.callback
 
 		if callback is not None:
-			try:
-				callback(changed)
-			except Exception:
-				if self._observe is not None:
-					logging.exception('Subscription callback failed')
-				else:
-					raise
+			added   = {identifier for identifier, change in changes.items() if change == DataManager.ADDED}
+			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
 
-	# Notify live listeners in registration order.
-	# ----------------------------------------------------------------------
-	def update(self, changed=None):
-		for subscription_id in tuple(self._subscriptions or ()):
-			self.notify_subscription(subscription_id, changed)
+			new_observed_ids = (self.observed_ids | added) - removed
+
+			if not new_observed_ids:
+				self.unsubscribe()
+
+			self.observed_ids = new_observed_ids
+
+			try:
+				callback(changes)
+			except Exception:
+				logging.exception('Resource callback failed')

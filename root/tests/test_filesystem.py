@@ -72,6 +72,53 @@ class TestFilesystem(a.Tester):
 	# PUBLIC METHODS
 	# ======================================================================
 
+
+	# Install descriptors for warm and cold files only inside read scopes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_scoped_file_descriptors(cls):
+		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
+			library = cls._library('descriptor_files', root, a.A)
+			left    = library.mkdir('left')
+			right   = library.mkdir('right')
+			branch  = library.mkdir('branch', 'entry')
+			tracker = a.services.Tracker
+
+			left.write('entry.json', {'value': 1})
+			right.write('entry.json', None)
+			library.write('entry.json', {'root': True})
+			left.write('new_entry.json', {'cold': True})
+
+			cached = left.entry
+			assert right.entry is None
+			assert library.entry == {'root': True}
+			assert library.branch.entry is branch
+			assert 'entry' not in vars(type(left))
+
+			with tracker.track_reads() as outer:
+				assert isinstance(vars(type(left))['entry'], property)
+				assert left.entry is cached
+				assert right.entry is None
+				assert library.entry == {'root': True}
+				assert library.branch.entry is branch
+
+				with tracker.track_reads() as inner:
+					assert left.new_entry == {'cold': True}
+					assert isinstance(vars(type(left))['new_entry'], property)
+					assert left.new_entry == {'cold': True}
+					assert left.read('entry.json') == cached
+
+				assert 'entry' in vars(type(left))
+				assert left.entry is cached
+
+			assert {left.join('entry.json'), left.join('new_entry.json')} <= inner.observed_ids
+			assert {left.join('entry.json'), right.join('entry.json'), library.join('entry.json'), left.join('new_entry.json')} <= outer.observed_ids
+			assert branch.get_path() not in outer.observed_ids
+			assert 'entry' not in vars(type(left))
+			assert 'new_entry' not in vars(type(left))
+			assert 'entry' not in vars(type(library))
+			assert left.entry is cached
+
 	# Derive carrier metadata without ordinary property aliases.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -99,20 +146,20 @@ class TestFilesystem(a.Tester):
 	# Keep a legitimate null result memoized without freshness probes.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_null_memoization(cls):
+	def test_explicit_null_reads(cls):
 		load = Mock(return_value=None)
 		hash = Mock(side_effect=AssertionError('Unexpected freshness probe'))
 		file = a.File(a, __file__, 'almasi.null', load, hash)
 
 		assert file.read() is None
 		assert file.read() is None
-		load.assert_called_once_with()
+		assert load.call_count == 2
 		hash.assert_not_called()
 
-	# Invalidation during observation setup cannot erase a completed load.
+	# Explicit reads always invoke the loader, including after a load hook.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_invalidation_during_load(cls):
+	def test_explicit_load_hook(cls):
 		source = type('Source', (), {'__on_load__': Mock(side_effect=a.File.invalidate)})
 		loader = Mock(return_value=source)
 		file   = a.File(a, __file__, 'almasi.source', loader)
@@ -124,7 +171,7 @@ class TestFilesystem(a.Tester):
 
 		assert file.read() == 'next revision'
 		assert file.read() == 'next revision'
-		assert loader.call_count == 2
+		assert loader.call_count == 3
 
 	# Resolve former metadata names on both root and nested faces.
 	# ----------------------------------------------------------------------
@@ -207,7 +254,7 @@ class TestFilesystem(a.Tester):
 			with patch.object(plugin, 'load', wraps=plugin.load) as load:
 				assert directory.read('empty.json') is None
 				assert directory.read('empty.json') is None
-				load.assert_called_once()
+				assert load.call_count == 2
 
 	# Reject unsupported and missing reads without interpreting another format.
 	# ----------------------------------------------------------------------
@@ -426,6 +473,154 @@ class TestFilesystem(a.Tester):
 			directory.write('entities.json', {'version': 2})
 			assert 'entities' not in directory.__dict__
 			assert library.services.entities == {'version': 2}
+
+	# Explicit reads bypass cached namespace data without changing the binding.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_explicit_reads_bypass_namespace_cache(cls):
+		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
+			library   = cls._library('filesystem_explicit_reads', root, a.A)
+			directory = library.mkdir('data')
+
+			for face in (library, directory):
+				face.write('notes.json', {'version': 1})
+				first = face.notes
+				file  = face.__children__['notes']
+
+				with open(file.get_path(), 'w') as stream:
+					stream.write('{"version": 2}')
+
+				assert file.read() == {'version': 2}
+				assert face.read('notes.json') == {'version': 2}
+				assert face.notes is first
+				assert face.__children__['notes'] is file
+
+	# Verify carriers represent data independently of Resource observation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_filesystem_item_identity(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.item_identity')
+			directory.write('notes.json', 1)
+			file = directory.list()[0]
+
+			for item in (directory, file):
+				assert isinstance(item, a.FilesystemItem)
+				assert isinstance(item, a.Module)
+				assert not isinstance(item, a.Resource)
+
+	# Verify explicit subscriptions preserve namespace caching.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_filesystem_item_subscription(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.item_subscription')
+			nested    = directory.mkdir('nested')
+			nested.write('notes.json', 1)
+			file     = nested.list()[0]
+			callback = Mock()
+			cached   = nested.notes
+
+			with patch.object(a.DataManager, 'subscribe') as subscribe:
+				resource = file.subscribe(callback)
+				assert isinstance(resource, a.Resource)
+				assert resource.observed_ids == {file.get_path()}
+				assert resource.callback is callback
+				subscribe.assert_called_once_with(resource)
+
+			with patch.object(a.DataManager, 'subscribe') as subscribe:
+				resource = directory.subscribe(callback)
+				assert isinstance(resource, a.Resource)
+				assert resource.observed_ids == {
+					directory.get_path(), nested.get_path(), file.get_path()
+				}
+				assert resource.callback is callback
+				assert nested.__dict__['notes'] is cached
+				subscribe.assert_called_once_with(resource)
+
+	# Core activates its manager without starting a filesystem observation loop.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_file_manager_activation(cls):
+		assert any(manager.__name__ == 'FileManager' for manager in a.DataManager.__subclasses__())
+		manager = a.services.FileManager
+		a.start()
+		assert a.services.FileManager is manager
+
+		with patch.object(manager, '_loop', None), patch.object(manager, '_start_loop') as start:
+			resource = a.Resource({42})
+			resource.subscribe(Mock())
+
+			try:
+				start.assert_not_called()
+				assert manager._loop is None
+			finally:
+				resource.unsubscribe()
+
+	# Deliver initial filesystem membership only to each new subscriber.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_initial_filesystem_membership(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.initial_membership')
+			nested    = directory.mkdir('nested')
+			empty     = directory.mkdir('empty')
+			nested.write('notes.json', 1)
+			file      = nested.list()[0]
+			manager   = a.services.FileManager
+			first     = Mock()
+			second    = Mock()
+			mixed     = Mock()
+			only_o    = Mock()
+			resources = []
+
+			with patch.object(manager, '_loop', Mock()):
+				try:
+					resources.append(directory.subscribe(first))
+					resources.append(directory.subscribe(second))
+					expected = dict.fromkeys(
+						(directory.get_path(), nested.get_path(), empty.get_path(), file.get_path()),
+						a.DataManager.ADDED
+					)
+					first.assert_called_once_with(expected)
+					second.assert_called_once_with(expected)
+
+					resource = a.Resource({file.get_path(), 42})
+					resources.append(resource)
+					resource.subscribe(mixed)
+					mixed.assert_called_once_with({file.get_path(): a.DataManager.ADDED})
+					assert resource.observed_ids == {file.get_path(), 42}
+
+					resource = a.Resource({42})
+					resources.append(resource)
+					resource.subscribe(only_o)
+					only_o.assert_not_called()
+					first.assert_called_once_with(expected)
+					second.assert_called_once_with(expected)
+				finally:
+					for resource in resources:
+						resource.unsubscribe()
+
+	# Verify recursive listing applies the mask without pruning subdirectories.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_recursive_directory_list(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'almasi.recursive_list')
+			nested    = directory.mkdir('nested')
+
+			directory.write('first.json', 1)
+			nested.write('second.json', 2)
+			nested.mkdir('deep').write('third.txt', 'three')
+
+			assert {item.get_name() for item in directory.list()} == {'first.json', 'nested'}
+			assert {item.get_name() for item in directory.list(recursive=True)} == {
+				'first.json', 'nested', 'second.json', 'deep', 'third.txt'
+			}
+			assert {item.get_name() for item in directory.list('*.json', recursive=True)} == {
+				'first.json', 'second.json'
+			}
+			assert {item.get_name() for item in directory.list('*.txt', recursive=True)} == {'third.txt'}
 
 	# A parent mutation must also refresh a child's previously resolved path.
 	# ----------------------------------------------------------------------

@@ -13,6 +13,8 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from functools          import partial
+from queue              import Queue
+from time               import monotonic, sleep
 from unittest           import TestCase
 from unittest.mock      import patch
 
@@ -25,11 +27,24 @@ class TestLogResource(a.Tester):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Capture the entire indexed history from a synchronous callback.
+	# Capture the complete indexed history and EOF from each change hint.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _record(cls, resource, events, changed):
-		events.append(resource.read(since=None))
+		events.put((changed, resource.read(since=None), resource.closed))
+
+	# Await the indexed state rather than a particular number of native events.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _wait_for_state(cls, events, path, expected):
+		deadline = monotonic() + 5
+		state    = None
+
+		while state != expected:
+			changed, history, closed = events.get(timeout=max(0, deadline - monotonic()))
+			assert changed == {path: a.DataManager.CHANGED}
+			state = history, closed
+			assert monotonic() <= deadline
 
 	# Verify coherent timestamp and text snapshots during concurrent writes.
 	# ----------------------------------------------------------------------
@@ -50,10 +65,10 @@ class TestLogResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_timestamps(cls):
-		resource = a.resources.Log()
+		resource = a.Log()
 		module   = sys.modules[type(resource).__module__]
 
-		assert isinstance(resource, a.resources.Stream)
+		assert isinstance(resource, a.Stream)
 		assert resource.read(since=None) == {'log': [], 'last_timestamp': None}
 
 		with patch.object(module, 'time', side_effect=[10.0, 11.0, 11.0, 9.0]):
@@ -79,7 +94,7 @@ class TestLogResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_text(cls):
-		resource = a.resources.Log()
+		resource = a.Log()
 		data     = 'Привет'.encode('utf-8')
 
 		resource.write(data)
@@ -96,7 +111,7 @@ class TestLogResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_retention(cls):
-		resource = a.resources.Log(max_bytes=3)
+		resource = a.Log(max_bytes=3)
 		module   = sys.modules[type(resource).__module__]
 
 		with patch.object(module, 'time', side_effect=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]):
@@ -120,36 +135,39 @@ class TestLogResource(a.Tester):
 		assert resource.read(resource.start_position) == b'ghi'
 		assert os.fstat(resource._index.fileno()).st_size <= 3 * 16
 
-	# Expose the completed index before notifying listeners and on EOF.
+	# Expose the completed index through the same delivery path as Stream.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_notifications(cls):
-		resource = a.resources.Log()
-		events   = []
+		a.start()
+		resource = a.Log()
+		events   = Queue()
+		path     = next(iter(resource.observed_ids))
 
-		subscription = resource.subscribe(partial(cls._record, resource, events))
+		resource.subscribe(partial(cls._record, resource, events))
 
 		try:
+			assert events.get(timeout=2) == ({path: a.DataManager.ADDED}, {'log': [], 'last_timestamp': None}, False)
+			sleep(0.5)
 			resource.write(b'abc')
+			cls._wait_for_state(events, path, (resource.read(since=None), False))
+
 			resource.close()
+			cls._wait_for_state(events, path, (resource.read(since=None), True))
 			resource.close()
 
-			assert len(events) == 2
-			assert events[0] == events[1] == resource.read(since=None)
-			assert events[0]['log'][0]['text'] == 'abc'
+			assert resource.read(since=None)['log'][0]['text'] == 'abc'
 
 			with TestCase().assertRaises(ValueError):
 				resource.write(b'late')
-
-			assert len(events) == 2
 		finally:
-			resource.unsubscribe(subscription)
+			resource.unsubscribe()
 
 	# Reject mixed coordinates and nonfinite or invalid timestamps.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_invalid_reads(cls):
-		resource = a.resources.Log()
+		resource = a.Log()
 
 		for since in (True, '1', float('nan'), float('inf')):
 			with TestCase().assertRaises(ValueError):
@@ -165,7 +183,7 @@ class TestLogResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_concurrent_reads(cls):
-		resource = a.resources.Log()
+		resource = a.Log()
 		resource.write(b'x')
 
 		with ThreadPoolExecutor(max_workers=3) as executor:

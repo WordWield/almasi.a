@@ -14,7 +14,9 @@ import signal
 import subprocess
 import sys
 from functools import partial
+from queue     import Queue
 from threading import Event
+from time      import monotonic, sleep
 
 from almasi import a
 
@@ -29,13 +31,25 @@ class TestProcess(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _record_state(cls, process, states, changed):
-		states.append(process.state.read())
+		states.put(process.state.read())
 
 	# Wake the test as soon as real output becomes available.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _signal(cls, event, changed):
-		event.set()
+	def _signal(cls, output, event, changed):
+		if a.DataManager.CHANGED in changed.values() and output.end_position:
+			event.set()
+
+	# Await a lifecycle snapshot without assuming one hint per transition.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _wait_for_state(cls, states, expected):
+		deadline = monotonic() + 5
+		state    = None
+
+		while state != expected:
+			state = states.get(timeout=max(0, deadline - monotonic()))
+			assert monotonic() <= deadline
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -49,14 +63,21 @@ class TestProcess(a.Tester):
 		stdout  = process.stdout
 		stderr  = process.stderr
 		state   = process.state
-		states  = []
+		states  = Queue()
 
-		subscription = state.subscribe(partial(cls._record_state, process, states))
+		a.start()
+		observation = a.Resource({state.get_path()})
+		observation.subscribe(partial(cls._record_state, process, states))
 
 		try:
+			assert isinstance(state, a.File)
 			assert state.read() == {'status': 'created', 'returncode': None}
+			assert states.get(timeout=2) == state.read()
 			assert not isinstance(process, a.Module)
+			sleep(0.5)
 			process.start()
+			assert state.read() == {'status': 'running', 'returncode': None}
+			cls._wait_for_state(states, state.read())
 
 			assert process.stdin.write(b'input') == 5
 			process.stdin.close()
@@ -65,20 +86,18 @@ class TestProcess(a.Tester):
 			assert process.stdout is stdout
 			assert process.stderr is stderr
 			assert process.state is state
-			assert isinstance(stdout, a.resources.Log)
-			assert isinstance(stderr, a.resources.Log)
+			assert isinstance(stdout, a.Log)
+			assert isinstance(stderr, a.Log)
 			assert ''.join(entry['text'] for entry in stdout.read(since=None)['log']) == 'input'
 			assert ''.join(entry['text'] for entry in stderr.read(since=None)['log']) == 'error'
 			assert stdout.read() == b'input'
 			assert stderr.read() == b'error'
 			assert stdout.closed and stderr.closed
-			assert states == [
-				{'status': 'running', 'returncode': None},
-				{'status': 'exited', 'returncode': 7}
-			]
+			assert state.read() == {'status': 'exited', 'returncode': 7}
+			cls._wait_for_state(states, state.read())
 		finally:
 			process.stop()
-			state.unsubscribe(subscription)
+			observation.unsubscribe()
 
 	# Drain more than the OS pipe capacity in both directions without waiting.
 	# ----------------------------------------------------------------------
@@ -101,9 +120,11 @@ class TestProcess(a.Tester):
 		process = a.Process([sys.executable, '-u', '-c', 'import time; print("ready"); time.sleep(60)'])
 		event   = Event()
 
-		subscription = process.stdout.subscribe(partial(cls._signal, event))
+		a.start()
+		process.stdout.subscribe(partial(cls._signal, process.stdout, event))
 
 		try:
+			sleep(0.5)
 			process.start()
 			assert event.wait(10)
 			assert process.stdout.read() == b'ready\n'
@@ -123,7 +144,7 @@ class TestProcess(a.Tester):
 			assert process.state.read()['status'] == 'exited'
 		finally:
 			process.stop()
-			process.stdout.unsubscribe(subscription)
+			process.stdout.unsubscribe()
 
 	# A supervised child handles one explicit interrupt and executes cleanup.
 	# ----------------------------------------------------------------------
@@ -148,9 +169,11 @@ except KeyboardInterrupt:
 '''])
 			event = Event()
 
-			subscription = process.stdout.subscribe(partial(cls._signal, event))
+			a.start()
+			process.stdout.subscribe(partial(cls._signal, process.stdout, event))
 
 			try:
+				sleep(0.5)
 				process.start()
 				assert event.wait(10)
 				assert process.stdout.read() == b'True\n'
@@ -160,7 +183,7 @@ except KeyboardInterrupt:
 				assert process.stdout.read() == b'True\ncleaned up\nstopped\n'
 			finally:
 				process.stop()
-				process.stdout.unsubscribe(subscription)
+				process.stdout.unsubscribe()
 
 	# Reuse the same retention policy independently for both child outputs.
 	# ----------------------------------------------------------------------
@@ -217,3 +240,21 @@ except KeyboardInterrupt:
 
 		assert rejected
 		assert process.state.read()['status'] == 'created'
+
+	# Retain the completed state file until the owning Process is released.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_state_file_lifetime(cls):
+		process = a.Process([sys.executable, '-c', 'pass'])
+		state   = process.state
+		path    = state.get_path()
+
+		assert os.path.isfile(path)
+		process.start()
+		assert process.wait(timeout=10) == 0
+		assert state.read() == {'status': 'exited', 'returncode': 0}
+		assert os.path.isfile(path)
+
+		del process
+
+		assert not os.path.exists(path)

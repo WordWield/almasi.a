@@ -6,6 +6,7 @@
 
 import builtins
 import copy
+import logging
 import os, sys
 
 from types import SimpleNamespace
@@ -16,15 +17,19 @@ from .lib.imports             import Imports
 from .lib.reflection          import Reflection
 from .lib.reflection_meta     import ReflectionMeta
 from .lib.module              import Module
+from .lib.change_queue        import ChangeQueue
 from .lib.module_meta         import ModuleMeta
 from .lib.singleton           import Singleton
 from .lib.reloadable          import Reloadable, ReloadableModule, ReloadableSingleton
 from .lib.logger              import Logger
 from .lib.string              import String
+from .lib.data_manager        import DataManager
 from .lib.resource            import Resource
 from .lib.annotation          import Annotation
+from .lib.stream              import Stream
+from .lib.log                 import Log
 from .lib.process             import Process
-from .lib.filesystem_resource import FilesystemResource
+from .lib.filesystem_item     import FilesystemItem
 from .lib.file                import File
 from .lib.directory           import Directory
 from .lib.plugin              import Plugin
@@ -113,11 +118,15 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	Reflection          = Reflection
 	ModuleMeta          = ModuleMeta
 	Module              = Module
+	ChangeQueue         = ChangeQueue
 	Logger              = Logger
 	Process             = Process
+	DataManager         = DataManager
 	Resource            = Resource
 	Annotation          = Annotation
-	FilesystemResource  = FilesystemResource
+	Stream              = Stream
+	Log                 = Log
+	FilesystemItem      = FilesystemItem
 	File                = File
 	Directory           = Directory
 	Plugin              = Plugin
@@ -212,6 +221,18 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 				if value is not None: break
 		return value
 
+	# Terminate the process if an essential infrastructure operation fails.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def __succeed_or_fail__(operation, *args):
+		try:
+			operation(*args)
+		except BaseException:
+			try:
+				logging.critical('Infrastructure operation failed', exc_info=True)
+			finally:
+				os._exit(1)
+
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
@@ -277,6 +298,11 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Make Core's data source available before subscriptions and tracking.
+	# ----------------------------------------------------------------------
+	def start(self):
+		self.services.FileManager
 
 	# Extend the namespace through an explicit, canonical library name.
 	# Initialization belongs to the caller after extend() returns.
@@ -392,3 +418,6 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# ----------------------------------------------------------------------
 	def link(self, name, path):
 		Directory(self, self.__path__, self.__name__).link(name, path)
+
+
+A.__instance__.start()

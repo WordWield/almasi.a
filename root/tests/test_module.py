@@ -380,7 +380,7 @@ class TestModule(a.Tester):
 			(t.Literal[1], True, False),
 			(t.Literal['one', 'two'], 'one', True),
 			(t.Annotated[int, 'metadata'], 1, True),
-			(a.Resource[int], a.resources.Writable(1), True),
+			(a.Resource, a.Resource(), True),
 		):
 			assert a.Annotation(declaration).matches(value) is expected, declaration
 
