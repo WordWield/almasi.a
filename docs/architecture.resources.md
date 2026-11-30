@@ -32,7 +32,7 @@ Import with `from almasi import a`. Core automatically calls `a.start()` on impo
 
 Independent Resources may observe the same identity. They have independent callback lifetimes. Physical observation is released when no remaining Resource needs an ID. Active registration holds a strong reference; callers must unsubscribe when finished. There are no subscription IDs, generic Writable, generic Resource[T], or a.resources namespace in the new contract.
 
-Initial delivery is synchronous in the subscribing caller. Native filesystem callbacks run on FileManager's event loop. Source notification batches may coalesce or repeat; callbacks reread the owning data source. There is no per-write delivery guarantee or atomic read-to-subscription boundary. Do not block the observer. Current dispatch does not isolate callback exceptions or provide comprehensive cross-thread serialization of membership; these are limitations, not promised guarantees.
+Initial delivery is synchronous in the subscribing caller. Native filesystem callbacks run on FileManager's event loop. Source notification batches may coalesce or repeat; callbacks reread the owning data source. There is no per-write delivery guarantee or atomic read-to-subscription boundary. Do not block the observer. Resource logs and suppresses Exception raised by its callback, including initial delivery, without undoing membership changes or retrying the callback. Other Resource errors propagate. Comprehensive cross-thread serialization of membership is not promised.
 
 ## DataManager extension contract
 

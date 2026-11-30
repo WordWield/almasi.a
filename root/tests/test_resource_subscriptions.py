@@ -400,3 +400,37 @@ class TestResourceSubscriptions(a.Tester):
 				assert resource.callback is None
 			finally:
 				resource.unsubscribe()
+
+	# Isolate failed callbacks without interrupting other observations or membership.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_callback_failure_isolation(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.callback.failure')
+			directory.write('one.txt', 'one')
+			path   = directory.join('one.txt')
+			first  = Mock(side_effect=RuntimeError('subscriber failed'))
+			second = Mock()
+			left   = a.Resource({path})
+			right  = a.Resource({path})
+
+			try:
+				left.subscribe(first)
+				right.subscribe(second)
+
+				first.assert_called_once_with({path: a.DataManager.ADDED})
+				second.assert_called_once_with({path: a.DataManager.ADDED})
+
+				cls._publish((Change.modified, path))
+				assert first.call_count == 2
+				assert second.call_args.args == ({path: a.DataManager.CHANGED},)
+
+				os.remove(path)
+				cls._publish((Change.deleted, path))
+
+				assert second.call_args.args == ({path: a.DataManager.REMOVED},)
+				assert left.observed_ids == right.observed_ids == set()
+				assert left.callback is right.callback is None
+			finally:
+				left.unsubscribe()
+				right.unsubscribe()
