@@ -358,12 +358,17 @@ The read-to-observation race between collecting dependencies and beginning obser
 
 ### 7.2.1. Tracker review implementation
 
-The common Tracker now maintains separate read and write stacks of ID sets in
+The common Tracker maintains separate read and write stacks of ID collections in
 thread-local storage, keyed by the current asyncio task (or None for ordinary
 synchronous execution) and operation. Empty stacks are removed on scope exit.
 The supplied recording callables accept a single int/str ID or a repeatable
 collection of IDs. Sources report accesses in the caller's context. Source
 instrumentation uses the agreed four DataManager lifecycle methods.
+
+The list-accumulation experiment appends single IDs and extends batches in each
+active scope, then deduplicates once on successful exit. The public Resource
+still receives a set. This preserves submission-time batch contents and scope
+isolation; temporary storage now grows with accesses rather than unique IDs.
 
 The review implementation yields an ordinary Resource and replaces its observed
 set on successful completion. For changed dependencies it saves the callback,

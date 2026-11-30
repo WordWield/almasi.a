@@ -64,10 +64,10 @@ class Tracker(a.Singleton):
 			if collections:
 				if type(ids) is int or type(ids) is str:
 					for collection in collections:
-						collection.add(ids)
+						collection.append(ids)
 				else:
 					for collection in collections:
-						collection.update(ids)
+						collection.extend(ids)
 
 	# Collect IDs read in the current execution context.
 	# ----------------------------------------------------------------------
@@ -85,7 +85,7 @@ class Tracker(a.Singleton):
 	def _track(self, resource, operation, start, end, record):
 		resource    = a.Resource() if resource is None else resource
 		collections = self._get_active_id_collections(operation, create=True)
-		ids         = set()
+		ids         = []
 
 		try:
 			start(record)
@@ -99,6 +99,8 @@ class Tracker(a.Singleton):
 		finally:
 			if not collections:
 				del self._thread.scopes[(self._get_current_task(), operation)]
+
+		ids = set(ids)
 
 		if resource.observed_ids != ids:
 			callback = resource.callback

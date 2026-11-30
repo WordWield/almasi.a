@@ -21,6 +21,11 @@ jobs:
         with:
           ref: 823eab354cfcc45b0d89fe27838a0d5608ac63a5
           path: before
+      - name: Checkout previous set-based Tracker
+        uses: actions/checkout@v4
+        with:
+          ref: c1533070c31be3708f611d37ac53027b4bdc2c82
+          path: previous
       - name: Checkout identical O for both measurements
         uses: actions/checkout@v4
         with:
@@ -53,7 +58,7 @@ jobs:
           with open(path, 'w') as stream:
               stream.write(source.replace('item.load()', 'item.read()'))
           PY
-          for revision in before after; do
+          for revision in before previous after; do
             mkdir -p "$CI_ROOT/$revision/almasi.a"
             cp -a "$revision/a.py" "$revision/lib" "$revision/root" "$revision/plugins" "$revision/requirements.txt" "$CI_ROOT/$revision/almasi.a/"
             ln -s "$GITHUB_WORKSPACE/o" "$CI_ROOT/$revision/almasi.o"
@@ -120,7 +125,8 @@ jobs:
                       assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                   paths.clear()
               try:
-                  scope = tracker.track_reads() if mode == 'tracker' else nullcontext()
+                  scope = tracker.track_reads() if mode in ('tracker_set', 'tracker') else nullcontext()
+                  started = timeit.default_timer()
                   with scope as resource:
                       assert o.V is root
                       assert o.services.Memory is memory
@@ -128,7 +134,11 @@ jobs:
                       results = benchmark.test_performance(1000, 'expanded', quiet=True)
                       results['service_lookup'] = timeit.timeit('o.services.Memory', globals=globals(), number=100000) * 10
                       results['file_lookup'] = timeit.timeit('fixture.descriptor_probe', globals=globals(), number=100000) * 10
-                  if mode == 'tracker':
+                      body_end = timeit.default_timer()
+                  finished = timeit.default_timer()
+                  if mode in ('tracker_set', 'tracker'):
+                      results['workload_scope_total'] = (finished - started) * 1e6
+                      results['workload_scope_exit'] = (finished - body_end) * 1e6
                       file_ids = {identifier for identifier in resource.observed_ids if isinstance(identifier, str)}
                       object_ids = {identifier for identifier in resource.observed_ids if type(identifier) is int}
                       assert len(file_ids) + len(object_ids) == len(resource.observed_ids)
@@ -172,7 +182,7 @@ jobs:
                       assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                   memory.env.close()
           '''
-          revisions = {'native': 'before', 'inactive': 'after', 'tracking': 'after', 'tracker': 'after', 'restored': 'after'}
+          revisions = {'native': 'before', 'inactive': 'after', 'tracking': 'after', 'tracker_set': 'previous', 'tracker': 'after', 'restored': 'after'}
           samples = {mode: {} for mode in revisions}
           for round_index in range(3):
               order = tuple(revisions) if round_index % 2 == 0 else tuple(reversed(revisions))
@@ -185,13 +195,15 @@ jobs:
                   print(round_index, mode, result.stdout, flush=True)
                   for name, value in values.items():
                       samples[mode].setdefault(name, []).append(value)
-          rows = ['| Operation | Native (us) | Inactive (us) | Append (us) | Tracker (us) | Restored (us) | Tracker vs native |', '|---|---:|---:|---:|---:|---:|---:|']
+          rows = ['| Operation | Native (us) | Inactive (us) | Append (us) | Tracker set (us) | Tracker list (us) | Restored (us) | List vs set |', '|---|---:|---:|---:|---:|---:|---:|---:|']
           for name in samples['native']:
-              native, inactive, tracking, tracker, restored = (statistics.median(samples[mode][name]) for mode in revisions)
-              rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {tracker:.6f} | {restored:.6f} | {(tracker / native - 1) * 100:+.2f}% |')
+              native, inactive, tracking, tracker_set, tracker, restored = (statistics.median(samples[mode][name]) for mode in revisions)
+              rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {tracker_set:.6f} | {tracker:.6f} | {restored:.6f} | {(tracker / tracker_set - 1) * 100:+.2f}% |')
           for name in ('scope_start', 'scope_end'):
               rows.append(f'{name}: {statistics.median(samples["restored"][name]):.3f} us')
-          rows.append(f'tracker_scope: {statistics.median(samples["tracker"]["tracker_scope"]):.3f} us')
+          for name in ('tracker_scope', 'workload_scope_total', 'workload_scope_exit'):
+              before, after = (statistics.median(samples[mode][name]) for mode in ('tracker_set', 'tracker'))
+              rows.append(f'{name}: set={before:.3f} us, list={after:.3f} us, delta={(after / before - 1) * 100:+.2f}%')
           report = '\n'.join(rows)
           print(report)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
@@ -200,7 +212,7 @@ jobs:
       - name: Run native file Tracker integration tests
         if: always()
         run: |
-          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestFileReadTracking.run() == 6'
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestFileReadTracking.run() == 7'
       - name: Clean isolated environment
         if: always()
         run: |

@@ -215,3 +215,26 @@ class TestFileReadTracking(a.Tester):
 
 			assert 'left' not in vars(type(directory))
 			assert 'right' not in vars(type(directory))
+
+	# Preserve batch contents at submission and deduplicate mixed IDs on exit.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_recording_batches(cls):
+		tracker = a.services.Tracker
+		batch   = [1, 'file', 1]
+
+		with tracker.track_reads() as reads:
+			tracker._record_reads(batch)
+			batch[:] = [2]
+			tracker._record_reads(None)
+			tracker._record_reads('file')
+
+			with tracker.track_writes() as writes:
+				tracker._record_writes({3, 4})
+				tracker._record_writes(3)
+				tracker._record_writes(None)
+				tracker._record_reads(5)
+
+			assert writes.observed_ids == {3, 4}
+
+		assert reads.observed_ids == {1, 'file', 5}
