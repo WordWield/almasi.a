@@ -32,6 +32,57 @@ jobs:
             mkdir -p "$ci_root/$revision"
             ln -s "$GITHUB_WORKSPACE/$revision" "$ci_root/$revision/almasi.a"
           done
+      - name: Diagnose native file change events
+        run: |
+          python - <<'PY'
+          import os
+          import tempfile
+          import threading
+          import time
+          from queue import Queue, Empty
+          from watchfiles import watch
+
+          for polling in (False, True):
+              with tempfile.TemporaryDirectory() as directory:
+                  path = os.path.realpath(os.path.join(directory, 'stream'))
+                  events = Queue()
+                  stop = threading.Event()
+                  def collect():
+                      for changes in watch(directory, watch_filter=None,
+                                           debounce=100, step=50, stop_event=stop,
+                                           force_polling=polling, poll_delay_ms=50):
+                          events.put(changes)
+                  with open(path, 'w+b') as stream:
+                      worker = threading.Thread(target=collect)
+                      worker.start()
+                      try:
+                          time.sleep(.6)
+                          for kind in ('flush', 'flush', 'touch', 'flush-touch', 'close-write', 'close-write', 'touch', 'replace'):
+                              start = time.monotonic()
+                              if kind.startswith('flush'):
+                                  stream.seek(0, 2)
+                                  stream.write(b'x')
+                                  stream.flush()
+                              if kind in ('touch', 'flush-touch'):
+                                  os.utime(path, None)
+                              if kind == 'close-write':
+                                  with open(path, 'ab') as writer:
+                                      writer.write(b'x')
+                              if kind == 'replace':
+                                  pending = path + '.new'
+                                  with open(pending, 'wb') as writer:
+                                      writer.write(b'new')
+                                  os.replace(pending, path)
+                              try:
+                                  result = events.get(timeout=1.5)
+                              except Empty:
+                                  result = None
+                              print('RAW', polling, kind, round(time.monotonic()-start,3), result,
+                                    os.stat(path).st_mtime_ns, flush=True)
+                      finally:
+                          stop.set()
+                          worker.join(5)
+          PY
       - name: Run native Stream tests
         run: |
           ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestStreamResource.run() == 8'

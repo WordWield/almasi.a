@@ -13,7 +13,6 @@
 
 import asyncio
 import os
-import sys
 import threading
 
 from watchfiles import Change, awatch
@@ -52,9 +51,7 @@ class FileManager(a.DataManager):
 				root,
 				watch_filter = None,
 				debounce     = 100,
-				step         = 50,
-				force_polling = True if sys.platform == 'darwin' else None,
-				poll_delay_ms = 50
+				step         = 50
 			):
 				self.receive_updates(changes)
 				deleted = {event for event in changes if event[0] == Change.deleted}
@@ -134,7 +131,7 @@ class FileManager(a.DataManager):
 					)
 
 					if should_add and matched.get(path) != self.REMOVED:
-						matched[path] = self.ADDED
+						matched[path] = self.CHANGED if path in paths else self.ADDED
 				elif change == Change.modified and path in paths:
 					matched.setdefault(path, self.CHANGED)
 
