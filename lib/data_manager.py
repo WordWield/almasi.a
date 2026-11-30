@@ -10,9 +10,6 @@
 # membership and delivery to Resource; scoped ID collection to Tracker.
 # ==============================================================================
 
-import logging
-from threading import RLock
-
 from .singleton import Singleton
 
 
@@ -22,8 +19,7 @@ class DataManager(Singleton):
 	REMOVED = 'removed'
 	CHANGED = 'changed'
 
-	_resources     = []
-	_resource_lock = RLock()
+	_resources = []
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -72,16 +68,14 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def subscribe(cls, resource):
+		DataManager._resources.append(resource)
 		initial = {}
 
-		with DataManager._resource_lock:
-			DataManager._resources.append(resource)
+		for manager in DataManager.__subclasses__():
+			changes = manager()._subscribe(resource.observed_ids)
 
-			for manager in DataManager.__subclasses__():
-				changes = manager()._subscribe(resource.observed_ids)
-
-				if changes:
-					initial.update(changes)
+			if changes:
+				initial.update(changes)
 
 		if initial:
 			resource.receive_updates(initial)
@@ -90,16 +84,15 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def unsubscribe(cls, resource):
-		with DataManager._resource_lock:
-			DataManager._resources.remove(resource)
-			unused_ids = resource.observed_ids.copy()
+		DataManager._resources.remove(resource)
+		unused_ids = resource.observed_ids.copy()
 
-			for other in DataManager._resources:
-				unused_ids.difference_update(other.observed_ids)
+		for other in DataManager._resources:
+			unused_ids.difference_update(other.observed_ids)
 
-			if unused_ids:
-				for manager in DataManager.__subclasses__():
-					manager()._unsubscribe(unused_ids)
+		if unused_ids:
+			for manager in DataManager.__subclasses__():
+				manager()._unsubscribe(unused_ids)
 
 	# Deliver native source changes to every interested Resource.
 	# ----------------------------------------------------------------------
@@ -107,17 +100,11 @@ class DataManager(Singleton):
 		self,
 		changes  # Native source event batch; _match() returns the Resource changes dict.
 	):
-		with DataManager._resource_lock:
-			resources = tuple(DataManager._resources)
-
-		for resource in resources:
+		for resource in tuple(DataManager._resources):
 			matched = self._match(resource.observed_ids, changes)
 
 			if matched:
-				try:
-					resource.receive_updates(matched)
-				except Exception:
-					logging.exception('Resource notification failed')
+				resource.receive_updates(matched)
 
 	# Notify every loaded source when a read tracking scope starts.
 	# ----------------------------------------------------------------------
