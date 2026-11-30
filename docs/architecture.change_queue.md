@@ -13,11 +13,14 @@ knowledge. DataManager and Resource retain ownership of observation.
   nonnegative int or float in milliseconds; booleans are rejected. The default
   is 100 milliseconds, not the previous O window of 100 microseconds. An O
   integration can select `interval_ms=0.1` to retain its previous window.
-- `submit(changes, group=None) -> None`: enqueue a dictionary mapping opaque
+- `submit(changes, group=None, accumulate=True) -> None`: enqueue a dictionary mapping opaque
   IDs to change-kind strings, a list/set/frozenset of IDs, or None for full
   invalidation. Empty batches do nothing; other input types raise TypeError.
   `group` is an opaque, equality-comparable value.
   Adjacent groups compare by equality; the queue does not interpret them.
+  Callers supply a boolean accumulate flag. True starts the configured wait
+  if this submission begins a burst; False skips that wait. No additional
+  flag validation, copying or wake operation occurs on the producer path.
 
 ```python
 from almasi import a
@@ -26,13 +29,17 @@ queue = a.ChangeQueue(on_change=print, interval_ms=100)
 
 queue.submit({42: 'changed'}, group='source-one')
 queue.submit({42: 'changed', 57: 'changed'}, group='source-one')
+queue.submit({80: 'changed'}, group='source-two', accumulate=False)
 ```
 
 ## Coalescing and ordering
 
 The worker blocks on SimpleQueue.get() while idle. After the first event it
-waits the configured window once, captures the queue size and drains that
-finite burst. Continuous producers do not extend this window or the captured
+waits the configured window once only if the first submission has
+accumulate=True, captures the queue size and drains that finite burst.
+A False submission does not interrupt an existing wait or bypass earlier
+submissions. All captured events use the same coalescing and delivery path;
+later accumulate=True events in a ready-first burst may be delivered early. Continuous producers do not extend this window or the captured
 drain indefinitely. Actual latency also includes scheduling and receiver work.
 
 Within a burst, dictionaries from adjacent equal groups are combined when
@@ -66,4 +73,4 @@ The worker lives for the process lifetime. There is no close, shutdown sentinel,
 `flush() -> None` inserts an ordered barrier, wakes the accumulation wait and blocks until the worker has completed callbacks for all preceding submissions. Calling flush from the queue's own worker raises RuntimeError. It is not a durability guarantee and does not wait for downstream asynchronous watchers. Concurrent submissions after the barrier may be delivered later. A logged callback failure is not retried or re-raised by flush.
 ## Source integrations
 
-O's review candidate ObjectChangeQueue uses an independent worker with interval_ms=0.1 and an explicit local/remote group. Its integration remains subject to O's own verification. FileManager consumes native watchfiles batches directly; there is no FileChangeQueue service. On macOS Stream uses one private shared ChangeQueue with the default window to coalesce backing-file metadata updates. These updates trigger native filesystem observation; the queue never dispatches Resource callbacks. Tracker collects IDs synchronously, not through ChangeQueue. See [Resources](architecture.resources.md).
+O's ObjectChangeQueue uses one independent worker with the inherited 100 ms window and an explicit local/remote group. The O integration may skip a new accumulation wait for already coalesced incoming changes; the Core queue does not interpret their origin. FileManager consumes native watchfiles batches directly; there is no FileChangeQueue service. On macOS Stream uses one private shared ChangeQueue with the default window to coalesce backing-file metadata updates. These updates trigger native filesystem observation; the queue never dispatches Resource callbacks. Tracker collects IDs synchronously, not through ChangeQueue. See [Resources](architecture.resources.md).
