@@ -27,7 +27,11 @@ class ChangeQueue(Module):
 
 	# Start an independent delivery worker with an explicit accumulation window.
 	# ----------------------------------------------------------------------
-	def __init__(self, on_change, interval_ms=100):
+	def __init__(
+		self,
+		on_change,         # Receiver of each ordered coalesced batch.
+		interval_ms = 100  # Accumulation window in milliseconds.
+	):
 		if callable(on_change):
 			if type(interval_ms) in (int, float):
 				if isfinite(interval_ms) and interval_ms >= 0:
@@ -94,11 +98,11 @@ class ChangeQueue(Module):
 	# Preserve group and conflicting-change boundaries while combining repeats.
 	# ----------------------------------------------------------------------
 	def _dispatch(self, first, count):
-		changes, group = first
-		changed        = self._copy_changes(changes)
+		changes, group, _ = first
+		changed           = self._copy_changes(changes)
 
 		for _ in range(count):
-			changes, origin = self._queue.get_nowait()
+			changes, origin, _ = self._queue.get_nowait()
 
 			if origin != group or self._has_conflict(changed, changes):
 				self._notify(changed, group)
@@ -116,7 +120,10 @@ class ChangeQueue(Module):
 	def _run_worker_loop(self):
 		while True:
 			first = self._queue.get()
-			self._wake.wait(self._interval)
+
+			if first[2]:
+				self._wake.wait(self._interval)
+
 			self._wake.clear()
 			self._dispatch(first, self._queue.qsize())
 
@@ -126,10 +133,15 @@ class ChangeQueue(Module):
 
 	# Queue a change batch or full invalidation without visiting its IDs.
 	# ----------------------------------------------------------------------
-	def submit(self, changes, group=None):
+	def submit(
+		self,
+		changes,            # Native ID batch or full invalidation.
+		group      = None,  # Equality-comparable coalescing group.
+		accumulate = True   # Whether this batch starts an accumulation wait.
+	):
 		if changes is None or isinstance(changes, (dict, list, set, frozenset)):
 			if changes is None or changes:
-				self._queue.put((changes, group))
+				self._queue.put((changes, group, accumulate))
 		else:
 			raise TypeError('changes must be a dict, list, set, frozenset or None')
 
@@ -139,7 +151,7 @@ class ChangeQueue(Module):
 		if current_thread() is not self._worker:
 			completed = Event()
 
-			self._queue.put((None, (self._flush_marker, completed)))
+			self._queue.put((None, (self._flush_marker, completed), False))
 			self._wake.set()
 			completed.wait()
 		else:

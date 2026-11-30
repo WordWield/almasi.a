@@ -407,3 +407,49 @@ class TestChangeQueue(a.Tester):
 		queue.flush()
 
 		assert received.empty()
+
+	# Deliver a ready batch without opening another accumulation window.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_without_accumulation(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(partial(cls._capture, received), interval_ms=2000)
+
+		queue.submit([1], accumulate=False)
+
+		assert received.get(timeout=1) == (frozenset({1}), None)
+
+	# Preserve merging and group order when the first batch skips the wait.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_mixed_accumulation(cls):
+		queue, received, release = cls._start()
+
+		try:
+			queue.submit([1], group='ready', accumulate=False)
+			queue.submit([2], group='ready')
+			queue.submit([3], group='new')
+			queue.submit([4], group='ready', accumulate=False)
+		finally:
+			release.set()
+
+		assert [received.get(timeout=5)[:2] for _ in range(3)] == [
+			(frozenset({1, 2}), 'ready'),
+			(frozenset({3}), 'new'),
+			(frozenset({4}), 'ready')
+		]
+
+	# Preserve the accumulation window when a ready batch follows a new batch.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_accumulation_first(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(partial(cls._capture, received))
+		started  = monotonic()
+
+		queue.submit([1], group='new')
+		queue.submit([2], group='ready', accumulate=False)
+
+		assert received.get(timeout=5) == (frozenset({1}), 'new')
+		assert monotonic() - started >= 0.09
+		assert received.get(timeout=5) == (frozenset({2}), 'ready')
