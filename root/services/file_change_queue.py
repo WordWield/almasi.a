@@ -2,11 +2,12 @@
 # FILE CHANGE QUEUE
 # ==============================================================================
 # PURPOSE:
-# Coalesce native filesystem changes independently of object changes.
+# Coalesce file read identities before updating their originating read scopes.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Filesystem event batching and delivery to FileManager.
-# Delegates: Ordered coalescing to ChangeQueue and observation to FileManager.
+# Owns: Delivery of file ID batches to the supplied scope receivers.
+# Delegates: Queueing, coalescing and completion to ChangeQueue; scope identity
+# and Resource publication to Tracker.
 # ==============================================================================
 
 from almasi import a
@@ -18,31 +19,25 @@ class FileChangeQueue(a.Singleton):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Restore native event pairs for FileManager without losing change kinds.
+	# Deliver the merged identities to the scopes selected by the producer.
 	# ----------------------------------------------------------------------
-	def _on_change(self, changes, group):
-		self._receive_updates({
-			(change, path)
-			for path, kinds in changes.items()
-			for change in kinds
-		})
+	@staticmethod
+	def _on_change(changes, group):
+		for update in group:
+			update(changes)
+
+	_queue = a.ChangeQueue(_on_change.__func__)
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Start the filesystem worker when native observation becomes necessary.
+	# Submit file IDs and the immutable tuple of originating set receivers.
 	# ----------------------------------------------------------------------
-	def initialize(self):
-		self._receive_updates = a.services.FileManager.receive_updates
-		self._queue           = a.ChangeQueue(on_change=self._on_change)
+	def submit(self, changes, group):
+		self._queue.submit(changes, group)
 
-	# Preserve conflicting kinds for the same path across native batches.
+	# Complete preceding file submissions before a scope publishes its IDs.
 	# ----------------------------------------------------------------------
-	def submit(self, changes):
-		paths = {}
-
-		for change, path in changes:
-			paths.setdefault(path, set()).add(change)
-
-		self._queue.submit(paths)
+	def flush(self):
+		self._queue.flush()

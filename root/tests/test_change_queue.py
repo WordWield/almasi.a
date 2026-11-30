@@ -351,3 +351,59 @@ class TestChangeQueue(a.Tester):
 			frozenset({2}),
 			{3: 'added'}
 		]
+
+	# Interrupt a long accumulation window and deliver all earlier groups.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_flush(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(partial(cls._capture, received), interval_ms=2000)
+		started  = monotonic()
+
+		queue.submit([1, 1], group='one')
+		queue.submit([2], group='two')
+		queue.flush()
+
+		assert monotonic() - started < 1.5
+		assert received.get_nowait() == (frozenset({1}), 'one')
+		assert received.get_nowait() == (frozenset({2}), 'two')
+		assert received.empty()
+
+		queue.submit([3])
+		queue.flush()
+
+		assert received.get_nowait() == (frozenset({3}), None)
+
+	# Complete concurrent barriers without dropping any earlier submissions.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_concurrent_flush(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(partial(cls._capture, received))
+
+		with ThreadPoolExecutor(max_workers=4) as executor:
+			list(executor.map(partial(cls._submit_range, queue), range(4)))
+			futures = [executor.submit(queue.flush) for _ in range(4)]
+
+			for future in futures:
+				future.result(timeout=5)
+
+		identifiers = set()
+
+		while not received.empty():
+			changes, group = received.get_nowait()
+			identifiers.update(changes)
+
+		assert identifiers == set(range(400))
+
+	# Complete an empty barrier without delivering a synthetic change.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_empty_flush(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(partial(cls._capture, received), interval_ms=1000)
+
+		queue.flush()
+		queue.flush()
+
+		assert received.empty()

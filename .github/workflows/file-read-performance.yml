@@ -195,7 +195,7 @@ jobs:
                   print(round_index, mode, result.stdout, flush=True)
                   for name, value in values.items():
                       samples[mode].setdefault(name, []).append(value)
-          rows = ['| Operation | Native (us) | Inactive (us) | Append (us) | Tracker set (us) | Tracker list (us) | Restored (us) | List vs set |', '|---|---:|---:|---:|---:|---:|---:|---:|']
+          rows = ['| Operation | Native (us) | Inactive (us) | Append (us) | Tracker set (us) | Tracker CQ (us) | Restored (us) | CQ vs set |', '|---|---:|---:|---:|---:|---:|---:|---:|']
           for name in samples['native']:
               native, inactive, tracking, tracker_set, tracker, restored = (statistics.median(samples[mode][name]) for mode in revisions)
               rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {tracker_set:.6f} | {tracker:.6f} | {restored:.6f} | {(tracker / tracker_set - 1) * 100:+.2f}% |')
@@ -203,7 +203,7 @@ jobs:
               rows.append(f'{name}: {statistics.median(samples["restored"][name]):.3f} us')
           for name in ('tracker_scope', 'workload_scope_total', 'workload_scope_exit'):
               before, after = (statistics.median(samples[mode][name]) for mode in ('tracker_set', 'tracker'))
-              rows.append(f'{name}: set={before:.3f} us, list={after:.3f} us, delta={(after / before - 1) * 100:+.2f}%')
+              rows.append(f'{name}: set={before:.3f} us, cq={after:.3f} us, delta={(after / before - 1) * 100:+.2f}%')
           report = '\n'.join(rows)
           print(report)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
@@ -213,6 +213,10 @@ jobs:
         if: always()
         run: |
           ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestFileReadTracking.run() == 7'
+      - name: Run native ChangeQueue tests
+        if: always()
+        run: |
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestChangeQueue.run() == 17'
       - name: Clean isolated environment
         if: always()
         run: |
