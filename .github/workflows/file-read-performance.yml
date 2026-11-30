@@ -129,14 +129,18 @@ jobs:
                       results['service_lookup'] = timeit.timeit('o.services.Memory', globals=globals(), number=100000) * 10
                       results['file_lookup'] = timeit.timeit('fixture.descriptor_probe', globals=globals(), number=100000) * 10
                   if mode == 'tracker':
-                      assert any(path.endswith('/memory.py') for path in resource.observed_ids)
-                      assert fixture.join('descriptor_probe.json') in resource.observed_ids
-                      assert nested.get_path() not in resource.observed_ids
-                      assert all(isinstance(path, str) for path in resource.observed_ids)
+                      file_ids = {identifier for identifier in resource.observed_ids if isinstance(identifier, str)}
+                      object_ids = {identifier for identifier in resource.observed_ids if type(identifier) is int}
+                      assert len(file_ids) + len(object_ids) == len(resource.observed_ids)
+                      assert any(path.endswith('/memory.py') for path in file_ids)
+                      assert fixture.join('descriptor_probe.json') in file_ids
+                      assert nested.get_path() not in file_ids
+                      assert object_ids
                       assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                       assert 'descriptor_probe' not in vars(type(fixture))
-                      print('Tracker unique paths:', len(resource.observed_ids), flush=True)
-                      print('Tracker observed IDs:', sorted(resource.observed_ids), flush=True)
+                      print('Tracker unique paths:', len(file_ids), flush=True)
+                      print('Tracker unique O IDs:', len(object_ids), flush=True)
+                      print('Tracker file IDs:', sorted(file_ids), flush=True)
                       timings = []
                       for _ in range(30):
                           start = timeit.default_timer()
