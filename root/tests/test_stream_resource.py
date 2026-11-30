@@ -10,6 +10,7 @@
 # ==============================================================================
 
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from functools          import partial
 from unittest           import TestCase
@@ -276,15 +277,23 @@ class TestStreamResource(a.Tester):
 					first.result(timeout=2)
 					cls._wait_for_state(events, path, (b'abc', False))
 
-					second = executor.submit(resource.write, b'def')
-					second.result(timeout=2)
-					assert resource.read() == b'abcdef'
+					with patch.object(os, 'utime', wraps=os.utime) as touch:
+						for _ in range(200):
+							second = executor.submit(resource.write, b'def')
+							second.result(timeout=2)
+
+						if sys.platform == 'darwin':
+							a.Stream._metadata_queue.flush()
+							assert 0 < touch.call_count < 200
+
+					assert resource.read() == b'abc' + b'def' * 200
 				finally:
 					release.set()
 
-			cls._wait_for_state(events, path, (b'abcdef', False))
+			expected = b'abc' + b'def' * 200
+			cls._wait_for_state(events, path, (expected, False))
 			resource.close()
-			cls._wait_for_state(events, path, (b'abcdef', True))
+			cls._wait_for_state(events, path, (expected, True))
 		finally:
 			release.set()
 			resource.unsubscribe()
@@ -303,6 +312,10 @@ class TestStreamResource(a.Tester):
 		del resource
 
 		assert not os.path.exists(path)
+
+		if sys.platform == 'darwin':
+			a.Stream._metadata_queue.flush()
+			assert not os.path.exists(path)
 
 
 if __name__ == '__main__':

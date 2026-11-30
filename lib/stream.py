@@ -12,12 +12,17 @@
 import os
 import sys
 import tempfile
-from threading import Lock
+from contextlib import suppress
+from threading  import Lock
 
-from .resource import Resource
+from .change_queue import ChangeQueue
+from .resource     import Resource
 
 
 class Stream(Resource):
+
+	_metadata_queue = None
+	_metadata_lock  = Lock()
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -36,12 +41,26 @@ class Stream(Resource):
 			self._closed       = False
 
 			super().__init__({os.path.realpath(self._file.name)})
+
+			if sys.platform == 'darwin':
+				with Stream._metadata_lock:
+					if Stream._metadata_queue is None:
+						Stream._metadata_queue = ChangeQueue(Stream._touch_files)
 		else:
 			raise ValueError('max_bytes must be a positive integer or None')
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Make open-file writes visible through one native metadata update per path.
+	# Released Streams need no further notification; queued paths retain no file.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _touch_files(paths, group):
+		for path in paths:
+			with suppress(FileNotFoundError):
+				os.utime(path, None)
 
 	# Map an absolute range to its first contiguous file segment.
 	# ----------------------------------------------------------------------
@@ -151,7 +170,7 @@ class Stream(Resource):
 		# Make changes to an open writing descriptor visible to macOS FSEvents.
 		# ----------------------------------------------------------------------
 		if data and sys.platform == 'darwin':
-			os.utime(self._file.fileno(), None)
+			Stream._metadata_queue.submit([self._file.name])
 
 	# Finish input once, retaining the file for remaining readers.
 	# ----------------------------------------------------------------------
