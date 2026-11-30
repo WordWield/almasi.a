@@ -5,7 +5,7 @@
 # Observe physical filesystem identities through native watchfiles events.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Native watcher tasks and the paths requiring each task.
+# Owns: Native watcher tasks, path registrations and scoped file read interception.
 # Delegates: Resource registration and delivery to DataManager; effective
 # namespace membership and file listing to Directory.
 # ==============================================================================
@@ -13,6 +13,7 @@
 import asyncio
 import os
 import threading
+from functools import partial
 
 from watchfiles import Change, awatch
 
@@ -23,6 +24,10 @@ class FileManager(a.DataManager):
 
 	_loop = None
 	_lock = threading.Lock()
+
+	_tracking_lock       = threading.RLock()
+	_read_tracking_count = 0
+	_record              = None
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -133,3 +138,133 @@ class FileManager(a.DataManager):
 					matched.setdefault(path, self.CHANGED)
 
 		return matched
+
+	# Find the supplying file of an existing realized namespace binding.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _get_cached_file(namespace, name):
+		state = namespace.__dict__
+		child = None
+
+		if name in state.get('__cached_names__', ()):
+			child = state['__children__'].get(name)
+
+			if child is None and not isinstance(namespace, a.Directory):
+				for layer in namespace.__instances__():
+					child = layer.__children__.get(name)
+					if child is not None: break
+
+		return child if isinstance(child, a.File) else None
+
+	# Return the cached value and report only file-backed bindings.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _read_cached(name, namespace):
+		state = namespace.__dict__
+
+		if name in state:
+			result = state[name]
+			record = FileManager._record
+
+			if record is not None:
+				file = FileManager._get_cached_file(namespace, name)
+
+				if file is not None:
+					record(file.get_path())
+		else:
+			raise AttributeError(name)
+
+		return result
+
+	# Preserve ordinary assignments when a descriptor shadows another face.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _set_cached(name, namespace, value):
+		namespace.__dict__[name] = value
+
+	# Preserve ordinary deletion of the underlying instance binding.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _delete_cached(name, namespace):
+		if name in namespace.__dict__:
+			del namespace.__dict__[name]
+		else:
+			raise AttributeError(name)
+
+	# Intercept only class/name pairs backed by a discovered file.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _install_descriptor(cls, namespace, name):
+		owner = type(namespace)
+
+		with cls._tracking_lock:
+			if cls._record is not None and not any(name in vars(base) for base in owner.__mro__):
+				if cls._get_cached_file(namespace, name) is not None:
+					setattr(owner, name, property(
+						partial(cls._read_cached, name),
+						partial(cls._set_cached, name),
+						partial(cls._delete_cached, name)
+					))
+					cls._descriptors.add((owner, name))
+
+	# Discover newly realized file bindings without touching native cache hits.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _read_missing(namespace, name):
+		read = FileManager._directory_getattr if isinstance(namespace, a.Directory) else FileManager._library_getattr
+
+		result = read(namespace, name)
+		FileManager._install_descriptor(namespace, name)
+
+		return result
+
+	# Track explicit reads and the initial load of a namespace file.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _read_file(file):
+		result = FileManager._file_read(file)
+		record = FileManager._record
+
+		if record is not None:
+			record(file.get_path())
+
+		return result
+
+	# Install file descriptors only while at least one read scope is active.
+	# ----------------------------------------------------------------------
+	def _start_read_tracking(self, record):
+		with FileManager._tracking_lock:
+			if FileManager._read_tracking_count == 0:
+				FileManager._record            = record
+				FileManager._descriptors       = set()
+				FileManager._library_getattr   = type(a).__getattr__
+				FileManager._directory_getattr = a.Directory.__getattr__
+				FileManager._file_read         = a.File.read
+
+				type(a).__getattr__     = FileManager._read_missing
+				a.Directory.__getattr__ = FileManager._read_missing
+				a.File.read             = FileManager._read_file
+
+				for namespace in tuple(a.Directory.__namespace_faces__):
+					for name in tuple(namespace.__cached_names__):
+						FileManager._install_descriptor(namespace, name)
+
+			FileManager._read_tracking_count += 1
+
+	# Restore native lookup after the final active read scope.
+	# ----------------------------------------------------------------------
+	def _end_read_tracking(self):
+		with FileManager._tracking_lock:
+			FileManager._read_tracking_count -= 1
+
+			if FileManager._read_tracking_count == 0:
+				FileManager._record = None
+
+				type(a).__getattr__     = FileManager._library_getattr
+				a.Directory.__getattr__ = FileManager._directory_getattr
+				a.File.read             = FileManager._file_read
+
+				for owner, name in FileManager._descriptors:
+					delattr(owner, name)
+
+				FileManager._descriptors.clear()

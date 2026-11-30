@@ -1,4 +1,4 @@
-name: File descriptor O performance
+name: Scoped file descriptor O performance
 
 on:
   push:
@@ -73,6 +73,7 @@ jobs:
           probe = '''
           import json
           import runpy
+          import statistics
           import sys
           import tempfile
           import timeit
@@ -88,19 +89,38 @@ jobs:
               o.start(tree_mode=False)
               memory = o.services.Memory
               root = o.V
-              paths = []
-              if mode == 'tracking':
-                  type(vars(type(o.services))['Memory'])._record = paths.append
+              fm = a.services.FileManager
+              original = (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
               fixture = a.Directory(a, directory, 'benchmark.fixture')
               fixture.write('descriptor_probe.json', {'value': 1})
+              fixture.write('descriptor_cold.json', None)
+              nested = fixture.mkdir('nested', 'descriptor_probe')
               cached = fixture.descriptor_probe
+              paths = []
+              if mode in ('tracking', 'restored'):
+                  fm._start_read_tracking(paths.append)
+                  assert isinstance(vars(type(fixture))['descriptor_probe'], property)
+                  assert fixture.descriptor_probe is cached
+                  assert fixture.nested.descriptor_probe is nested
+                  assert nested.get_path() not in paths
+                  assert fixture.descriptor_cold is None
+                  assert isinstance(vars(type(fixture))['descriptor_cold'], property)
+                  assert fixture.read('descriptor_probe.json') == cached
+                  assert fixture.join('descriptor_probe.json') in paths
+                  assert fixture.join('descriptor_cold.json') in paths
+                  fm._start_read_tracking(paths.append)
+                  fm._end_read_tracking()
+                  assert isinstance(vars(type(fixture))['descriptor_probe'], property)
+                  if mode == 'restored':
+                      fm._end_read_tracking()
+                      assert 'descriptor_probe' not in vars(type(fixture))
+                      assert 'descriptor_cold' not in vars(type(fixture))
+                      assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+                  paths.clear()
               try:
                   assert o.V is root
                   assert o.services.Memory is memory
                   assert fixture.descriptor_probe is cached
-                  if mode == 'tracking':
-                      assert fixture.join('descriptor_probe.json') in paths
-                      paths.clear()
                   results = benchmark.test_performance(1000, 'expanded', quiet=True)
                   results['service_lookup'] = timeit.timeit('o.services.Memory', globals=globals(), number=100000) * 10
                   results['file_lookup'] = timeit.timeit('fixture.descriptor_probe', globals=globals(), number=100000) * 10
@@ -108,11 +128,27 @@ jobs:
                       assert any(path.endswith('/memory.py') for path in paths)
                       assert fixture.join('descriptor_probe.json') in paths
                       print('Recorded paths:', len(paths), flush=True)
+                  if mode == 'restored':
+                      assert not paths
+                      starts, ends = [], []
+                      for _ in range(30):
+                          start = timeit.default_timer()
+                          fm._start_read_tracking(paths.append)
+                          middle = timeit.default_timer()
+                          fm._end_read_tracking()
+                          end = timeit.default_timer()
+                          starts.append((middle - start) * 1e6)
+                          ends.append((end - middle) * 1e6)
+                      results['scope_start'] = statistics.median(starts)
+                      results['scope_end'] = statistics.median(ends)
                   print(json.dumps(results), flush=True)
               finally:
+                  if mode == 'tracking':
+                      fm._end_read_tracking()
+                      assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                   memory.env.close()
           '''
-          revisions = {'normal': 'before', 'descriptor': 'after', 'tracking': 'after'}
+          revisions = {'native': 'before', 'inactive': 'after', 'tracking': 'after', 'restored': 'after'}
           samples = {mode: {} for mode in revisions}
           for round_index in range(3):
               order = tuple(revisions) if round_index % 2 == 0 else tuple(reversed(revisions))
@@ -125,12 +161,12 @@ jobs:
                   print(round_index, mode, result.stdout, flush=True)
                   for name, value in values.items():
                       samples[mode].setdefault(name, []).append(value)
-          rows = ['| Operation | Native (us) | Descriptor (us) | Descriptor + submit (us) | Descriptor vs native | Submit vs descriptor |', '|---|---:|---:|---:|---:|---:|']
-          for name in samples['normal']:
-              normal = statistics.median(samples['normal'][name])
-              off = statistics.median(samples['descriptor'][name])
-              tracking = statistics.median(samples['tracking'][name])
-              rows.append(f'| {name} | {normal:.6f} | {off:.6f} | {tracking:.6f} | {(off / normal - 1) * 100:+.2f}% | {(tracking / off - 1) * 100:+.2f}% |')
+          rows = ['| Operation | Native (us) | Inactive (us) | Tracking (us) | Restored (us) | Tracking vs native |', '|---|---:|---:|---:|---:|---:|']
+          for name in samples['native']:
+              native, inactive, tracking, restored = (statistics.median(samples[mode][name]) for mode in revisions)
+              rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {restored:.6f} | {(tracking / native - 1) * 100:+.2f}% |')
+          for name in ('scope_start', 'scope_end'):
+              rows.append(f'{name}: {statistics.median(samples["restored"][name]):.3f} us')
           report = '\n'.join(rows)
           print(report)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:

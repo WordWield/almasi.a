@@ -1,9 +1,9 @@
-# File descriptor experiment
+# Scoped file descriptor experiment
 
-Review-only stacked PR on #41. No production tracking contract is changed or approved here.
+Review-only replacement of the previous permanent descriptor experiment on #42.
+Based on #41 without any source change in A, Directory or File.
+FileManager installs built-in properties for existing file bindings on first read-scope entry; temporary __getattr__ wrappers install properties for newly realized files and temporary File.read interception records initial and explicit reads. Last scope exit restores the original methods and removes every installed property. Existing cache values and carrier identities remain unchanged.
 
-- Keep existing native namespace values, carriers and invalidation. Install a data descriptor on the actual namespace class when a file is first realized. Directory attributes with names that never occur as file attributes retain native lookup.
-- The shared class descriptor uses the receiving instance's existing cache and carrier, including inherited root resolution. Same-named directories are not recorded but will pay descriptor dispatch once that name is installed on the shared class.
-- The private recording callable is set directly by the benchmark to list.append. This is not Tracker integration, does not collect explicit File.read calls, and does not implement execution-context isolation. No new consumer API is proposed.
-- Test initial and warm reads, cached null/identity, matching names across instances, root bindings and invalidation. Benchmark native #41 versus descriptor and descriptor + append, three alternating rounds with identical pinned O on the self-hosted runner. The same isolated O checkout receives the previous File.load to File.read adaptation. No O repository changes.
-- Class-wide descriptor installation affects class lookup and cache specialization. This is an experimental limitation, not a proposed permanent design.
+The benchmark uses a private FM hook with list.append to isolate filesystem interception from O tracking and Tracker collection overhead. It compares unchanged #41, candidate inactive, candidate active, and candidate after restoration, including scope entry and exit. It retains the previously verified isolated O File.load to File.read migration for identical pinned O.
+
+Class-level same-name collisions still incur dispatch while tracking. The existing namespace private cache metadata is used deliberately by this experimental same-library instrumentation; no new public API or persistent cache is introduced. Transition races with concurrent cold reads, subclass/class attribute collisions, and full Tracker concurrency need production review; the experiment does not establish them as solved. Native Core suite currently has an unrelated baseline failure in test_annotation_matches (Resource[int]). 

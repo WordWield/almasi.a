@@ -27,7 +27,6 @@ from .lib.resource            import Resource
 from .lib.process             import Process
 from .lib.filesystem_item     import FilesystemItem
 from .lib.file                import File
-from .lib._file_attribute     import _FileAttribute
 from .lib.directory           import Directory
 from .lib.plugin              import Plugin
 from .lib.undefined           import Undefined
@@ -166,9 +165,6 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 			result = value.read()
 			self.__dict__[name] = result
 			self.__cached_names__.add(name)
-
-			if isinstance(value, File):
-				_FileAttribute._install(self, name, value)
 		elif self.__fallback__ is not None and not name.startswith('_'):
 			result = getattr(self.__fallback__, name)
 		else:
