@@ -376,6 +376,34 @@ is unaffected. Native write producer verification, filesystem access
 recording, concurrent delivery and partial-start recovery remain unfinished.
 This is not a completed tracking implementation.
 
+### 7.2.2. Installers
+
+Source managers delegate reversible instrumentation to concrete subclasses of
+`a.base.Installer` (`root/base/installer.py`). Implementations live in
+`root/installers/`, inherited through the native library namespace. O adds its
+own installer there, without a separate discovery or registration system.
+
+| Public method | Contract |
+| --- | --- |
+| `install(record)` | Activate the source-specific instrumentation for one read tracking scope. The callable accepts source IDs as described in section 7. First entry installs interception; overlapping entries keep it installed. Returns None. |
+| `uninstall()` | Release one matching installation scope. The final exit restores the original mechanism. Returns None. |
+
+These are class methods because the interception changes process-wide class
+attributes, not per-instance behavior. Pair each successful installation with
+one removal. The recording callable is the same context-aware Tracker callback
+across overlapping scopes; the installer does not own the collected IDs.
+`a.installers.FileReadTracking` is the file-side implementation. FileManager
+delegates its existing read tracking hooks to it. A, Directory and File retain
+their original implementations and native caches. No instrumentation remains
+installed outside tracking.
+
+FileReadTracking temporarily installs properties for realized file bindings,
+wraps namespace misses to discover newly realized bindings, and wraps File.read
+to record initial and explicit reads. It removes its properties and restores
+the original methods on final exit. Full concurrency and failure recovery remain
+to be verified; this contract does not establish their correctness.
+
+
 ### 7.3. Verified existing producers and remaining gaps
 
 The following entry points were checked against the existing source code. They demonstrate which observations are already available without adding a new interception mechanism; they do not establish that all new contracts are implemented.
@@ -438,7 +466,7 @@ Changes observes writes; it cannot discover which cached attributes were read. O
 
 Keep the O-specific read interception on the O side, and use the common Core Tracker for the collected identities and Resource lifecycle. Do not reproduce the read interception in generic Core, and do not change the O data classes just to introduce a shared abstraction.
 
-O-specific read interception moves from `root/services/tracker.py` into ObjectManager, through the agreed DataManager tracking hooks in section 5.2.1. The generic scope/Resource machinery belongs in Core Tracker. The old O Tracker has been removed from the review branch; its remaining consumers and tests still need migration. The source recording callable contract is agreed; None is ignored by Tracker, and the successful-commit connection is implemented through Memory.submit_changes as described in section 8.1.
+O-specific read interception moves from `root/services/tracker.py` into its own installer in `root/installers/`, invoked by ObjectManager through the agreed DataManager tracking hooks in section 5.2.1. The generic scope/Resource machinery belongs in Core Tracker. The old O Tracker has been removed from the review branch; its remaining consumers and tests still need migration. The source recording callable contract is agreed; None is ignored by Tracker, and the successful-commit connection is implemented through Memory.submit_changes as described in section 8.1.
 
 Preserve existing read transparency and performance. The current O implementation also handles prospective identities and class membership observations; verify those use cases against the agreed new lifetime rule rather than assuming that they are equivalent to ordinary reads of existing objects.
 
