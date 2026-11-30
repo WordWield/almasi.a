@@ -10,8 +10,11 @@
 # ==============================================================================
 
 import os
+import sys
 import tempfile
 from threading import Lock
+
+from watchfiles import Change
 
 from .resource import Resource
 
@@ -146,6 +149,14 @@ class Stream(Resource):
 					raise TypeError('Stream data must be bytes')
 			else:
 				raise ValueError('Stream is closed')
+
+		# macOS FSEvents may miss writes until the writing descriptor closes.
+		# Publish after Log has finished updating its index and released the lock.
+		# ----------------------------------------------------------------------
+		if data and sys.platform == 'darwin':
+			sys.modules['almasi.a'].services.FileManager.receive_updates({
+				(Change.modified, self._file.name)
+			})
 
 	# Finish input once, retaining the file for remaining readers.
 	# ----------------------------------------------------------------------
