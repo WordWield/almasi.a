@@ -41,11 +41,9 @@ class FileManager(a.DataManager):
 
 				threading.Thread(target=self._loop.run_forever, daemon=True).start()
 
-	# Deliver native filesystem changes and release deleted registrations.
+	# Report a disappearing root even if native observation has not begun.
 	# ----------------------------------------------------------------------
-	async def _watch(self, root):
-		task, registered = self._watchers[root]
-
+	async def _watch_changes(self, root):
 		try:
 			async for changes in awatch(
 				root,
@@ -53,6 +51,20 @@ class FileManager(a.DataManager):
 				debounce     = 100,
 				step         = 50
 			):
+				yield changes
+		except FileNotFoundError:
+			if not os.path.exists(root):
+				yield {(Change.deleted, root)}
+			else:
+				raise
+
+	# Deliver native filesystem changes and release deleted registrations.
+	# ----------------------------------------------------------------------
+	async def _watch(self, root):
+		task, registered = self._watchers[root]
+
+		try:
+			async for changes in self._watch_changes(root):
 				self.receive_updates(changes)
 				deleted = {event for event in changes if event[0] == Change.deleted}
 

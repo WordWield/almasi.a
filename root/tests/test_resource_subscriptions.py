@@ -14,6 +14,7 @@ import shutil
 import tempfile
 
 from queue         import Queue
+from threading     import Event
 from time          import sleep
 from unittest      import TestCase
 from unittest.mock import Mock
@@ -367,3 +368,35 @@ class TestResourceSubscriptions(a.Tester):
 			finally:
 				left.unsubscribe()
 				right.unsubscribe()
+
+	# Deliver a removal when the root disappears before its watcher starts.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_removed_before_watcher_start(cls):
+		with tempfile.TemporaryDirectory() as root:
+			path = os.path.realpath(os.path.join(root, 'one.txt'))
+
+			with open(path, 'w') as file:
+				file.write('one')
+
+			resource = a.Resource({path})
+			events   = Queue()
+			release  = Event()
+			manager  = a.services.FileManager
+
+			manager._start_loop()
+			manager._loop.call_soon_threadsafe(release.wait, 5)
+
+			try:
+				try:
+					resource.subscribe(events.put)
+					assert events.get(timeout=2) == {path: a.DataManager.ADDED}
+					shutil.rmtree(root)
+				finally:
+					release.set()
+
+				assert events.get(timeout=5) == {path: a.DataManager.REMOVED}
+				assert resource.observed_ids == set()
+				assert resource.callback is None
+			finally:
+				resource.unsubscribe()
