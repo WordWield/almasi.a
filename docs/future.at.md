@@ -1,6 +1,6 @@
-# Architecture design: independent MCP resource reads
+# Future: independent MCP resource reads
 
-**Status: deferred cross-library design, not an implemented protocol contract.** Supersedes the former future.at.md proposal. The old official Python MCP SDK adaptation is obsolete; it is not a requirement for the current Almasi MCP implementation.
+**Status: deferred cross-library design, not an implemented protocol contract.** Updates the earlier at proposal to the implemented Core API. The old official Python MCP SDK adaptation is obsolete; it is not a requirement for the current Almasi MCP implementation.
 
 The necessary distinction is resource identity versus reading coordinates. A Stream has one observed identity and independent byte positions; a Log also offers timestamp-based reads. Resource itself has no read method. The data owner defines the read arguments. A read coordinate must not become a separate observed identity simply to move a reader's cursor.
 
