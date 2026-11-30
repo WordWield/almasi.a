@@ -14,6 +14,7 @@ import tempfile
 import threading
 
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock      import patch
 
 from almasi import a
 
@@ -238,3 +239,32 @@ class TestFileReadTracking(a.Tester):
 			assert writes.observed_ids == {3, 4}
 
 		assert reads.observed_ids == {1, 'file', 5}
+
+	# Restore partially installed native interception and permit a new read scope.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_failed_installation_restores_native_reads(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'tracking.install_failure')
+			installer = a.installers.FileReadTracking
+			original  = (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+
+			directory.write('rollback_probe.json', 1)
+			assert directory.rollback_probe == 1
+
+			with patch.object(installer, '_install_descriptor', side_effect=RuntimeError('failed installation')):
+				try:
+					with a.services.Tracker.track_reads():
+						assert False, 'Tracking must not enter after failed installation'
+				except RuntimeError as error:
+					assert str(error) == 'failed installation'
+
+			assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+
+			with a.services.Tracker.track_reads() as resource:
+				assert directory.rollback_probe == 1
+				assert isinstance(vars(type(directory))['rollback_probe'], property)
+
+			assert resource.observed_ids == {directory.join('rollback_probe.json')}
+			assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+			assert 'rollback_probe' not in vars(type(directory))

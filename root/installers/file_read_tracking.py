@@ -117,6 +117,21 @@ class FileReadTracking(a.base.Installer):
 
 		return result
 
+	# Restore native access after tracking or a failed installation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _uninstall(cls):
+		cls._record = None
+
+		type(a).__getattr__      = cls._library_getattr
+		a.Directory.__getattr__ = cls._directory_getattr
+		a.File.read             = cls._file_read
+
+		for owner, name in cls._descriptors:
+			delattr(owner, name)
+
+		cls._descriptors.clear()
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -133,13 +148,17 @@ class FileReadTracking(a.base.Installer):
 				cls._directory_getattr = a.Directory.__getattr__
 				cls._file_read         = a.File.read
 
-				type(a).__getattr__     = cls._read_missing
-				a.Directory.__getattr__ = cls._read_missing
-				a.File.read             = cls._read_file
+				try:
+					type(a).__getattr__      = cls._read_missing
+					a.Directory.__getattr__ = cls._read_missing
+					a.File.read             = cls._read_file
 
-				for namespace in tuple(a.Directory.__namespace_faces__):
-					for name in tuple(namespace.__cached_names__):
-						cls._install_descriptor(namespace, name)
+					for namespace in tuple(a.Directory.__namespace_faces__):
+						for name in tuple(namespace.__cached_names__):
+							cls._install_descriptor(namespace, name)
+				except BaseException:
+					cls._uninstall()
+					raise
 
 			cls._read_tracking_count += 1
 
@@ -151,13 +170,4 @@ class FileReadTracking(a.base.Installer):
 			cls._read_tracking_count -= 1
 
 			if cls._read_tracking_count == 0:
-				cls._record = None
-
-				type(a).__getattr__     = cls._library_getattr
-				a.Directory.__getattr__ = cls._directory_getattr
-				a.File.read             = cls._file_read
-
-				for owner, name in cls._descriptors:
-					delattr(owner, name)
-
-				cls._descriptors.clear()
+				cls._uninstall()
