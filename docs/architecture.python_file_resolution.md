@@ -1,4 +1,4 @@
-# Future: Python file resolution by naming convention
+# Architecture design: Python file resolution by naming convention
 
 ## Intent
 

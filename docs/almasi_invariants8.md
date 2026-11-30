@@ -88,23 +88,4 @@ custom loader plugins must accept and forward the explicit `source_lib` argument
 
 ## Subscribed filesystem changes
 
-The `a.services.Filesystem` watcher is lazy and scoped to the relevant
-library/fork service. Observed external filesystem edits invalidate affected
-cached carriers before delivering notifications. Ordinary resource reads
-remain memoized and do not probe the filesystem for freshness.
-
-`File` subscriptions observe their effective logical resource. `Directory`
-subscriptions cover the entire descendant tree; deletion does not cancel a
-subscription, so recreation can be observed. The callback receives a
-`{relative_path: change}` dictionary, with changes `'created'`,
-`'modified'` or `'deleted'`, not replacement file contents. A `Directory`
-subscription synchronously delivers one initial dictionary of existing files
-as `'created'`, including inherited paths, to the new callback only (an empty
-dictionary for an empty directory). Subsequent notifications use the same
-relative paths. File subscriptions remain change-only. Initial delivery and
-OS observation are not an atomic snapshot; concurrent edits may race.
-`subscribe(callback)` returns a subscription identity; pass it to
-`unsubscribe(subscription_id)` to cancel.
-
-The source `get_lib()` identifies the supplying library, while the
-observing namespace can be a different inheriting library/fork.
+The old subscription and file-value caching contracts in the historical invariants are superseded by [Resources and data tracking](architecture.resources.md). File/Directory subscribe returns a Resource; explicit reads are current loader invocations, and observation uses physical identities rather than relative-path event names. Namespace attribute caching is distinct from explicit reads.

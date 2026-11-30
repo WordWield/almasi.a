@@ -1,4 +1,6 @@
-# Scoped file descriptor experiment
+# Scoped file descriptor experiment (historical)
+
+This records rejected and accepted experiments, not the current API. See [Resources](architecture.resources.md) and [ChangeQueue](architecture.change_queue.md) for the current implementation. Full Core tests now pass at the reviewed runtime revision; the historical baseline failures below are not current status.
 
 Review-only replacement of the previous permanent descriptor experiment on #42.
 Based on #41 without any source change in A, Directory or File.

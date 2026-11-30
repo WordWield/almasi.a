@@ -1,6 +1,6 @@
 # Architecture: Process
 
-`almasi.Process` is an ordinary instance, not a Module, Singleton or Resource.
+`a.Process` is an ordinary instance, not a Module, Singleton or Resource.
 Each instance owns one local OS child. Hub owns the collection and restart
 policy, not pipe capture or the child's lifecycle.
 
@@ -8,7 +8,6 @@ policy, not pipe capture or the child's lifecycle.
 from almasi import a
 import sys
 
-a.start()
 process = a.Process([sys.executable, '-c', 'print("hello")'])
 process.stdout.subscribe(print)
 process.start()
@@ -39,7 +38,7 @@ process.stdout.unsubscribe()
   have drained and the final state file has been published. Timeout raises
   subprocess.TimeoutExpired. A capture or state-publication error is
   raised as RuntimeError with its original cause. Call after start returns,
-  outside callbacks. A descendant retaining an inherited output pipe may
+  outside the process reader/monitor threads; avoid blocking observation callbacks. A descendant retaining an inherited output pipe may
   postpone EOF even after the direct child exits.
 - `stdin`: the native unbuffered binary subprocess pipe, available after
   launch. `write(data)` returns the number of bytes accepted; callers must
@@ -48,14 +47,13 @@ process.stdout.unsubscribe()
   subscribe before or after launch. Only the process producer writes or
   closes them. History remains readable after completion. Use ordinary byte
   reads or `read(since=timestamp)` for timestamped UTF-8 text chunks; explicit
-  `since=None` selects all retained entries. See architecture.resource.md.
+  `since=None` selects all retained entries. See [Resources](architecture.resources.md).
 - `state`: stable `a.File` backed by a temporary JSON file containing a mapping with
   `status` ('created', 'running', 'exited', or 'failed') and `returncode`
   (None before exit, integer afterward). A nonzero child exit is still
   'exited'; 'failed' indicates output capture or cleanup failure.
   Only Process writes state; consumers treat the returned value as read-only.
-  `state.read()` reads the current complete snapshot. To observe it, start
-  Core with `a.start()` and subscribe an ordinary `a.Resource({state.get_path()})`
+  `state.read()` reads the current complete snapshot. To observe it, subscribe an ordinary `a.Resource({state.get_path()})`
   or use `state.subscribe(callback)` which returns that Resource. Unsubscribe
   through the returned Resource. The file remains until Process is released.
 

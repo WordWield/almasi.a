@@ -61,18 +61,9 @@ A callback may submit more work; that work enters a later burst. A callback
 Exception is logged and subsequent batches are still delivered; failed
 batches are not retried. Slow callbacks delay delivery, not producer enqueueing.
 
-The worker lives for the process lifetime. There is no close, flush, shutdown
-sentinel, persistence or replay API. Queued work may be lost at process exit.
-## Source services
+The worker lives for the process lifetime. There is no close, shutdown sentinel, persistence or replay API. Queued work may be lost at process exit.
 
-`o.services.ObjectChangeQueue` uses its own `a.ChangeQueue` worker with a
-0.1 ms window and explicit local/remote origin. FileManager continues to
-consume native watchfiles batches directly, without a second queue.
+`flush() -> None` inserts an ordered barrier, wakes the accumulation wait and blocks until the worker has completed callbacks for all preceding submissions. Calling flush from the queue's own worker raises RuntimeError. It is not a durability guarantee and does not wait for downstream asynchronous watchers. Concurrent submissions after the barrier may be delivered later. A logged callback failure is not retried or re-raised by flush.
+## Source integrations
 
-`a.services.FileChangeQueue` is retained but is not connected to watchfiles
-or initialized by FileManager. Its future integration is undecided.
-Explicit `initialize()` binds FileManager.receive_updates and starts its
-worker with the default 100 ms window. `submit(changes)` accepts native
-`(Change, absolute_path)` pairs, groups kinds by path and returns without
-waiting for Resource delivery. The worker restores the native event pairs.
-Read and write dependency collection is not part of this queue.
+O's review candidate ObjectChangeQueue uses an independent worker with interval_ms=0.1 and an explicit local/remote group. Its integration remains subject to O's own verification. FileManager consumes native watchfiles batches directly; there is no FileChangeQueue service. On macOS Stream uses one private shared ChangeQueue with the default window to coalesce backing-file metadata updates. These updates trigger native filesystem observation; the queue never dispatches Resource callbacks. Tracker collects IDs synchronously, not through ChangeQueue. See [Resources](architecture.resources.md).

@@ -1,4 +1,4 @@
-# Future: Almasi Hub — one entry point for a living application
+# Architecture design: Almasi Hub — one entry point for a living application
 
 ## Intent
 

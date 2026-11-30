@@ -27,12 +27,10 @@ Read the current architecture guides directly from `apodgorny/Knowledge` before 
 
 Do not maintain local copies of these guides. Repository-specific architecture remains documented in `docs/`.
 
-## Descriptive CI job names
+## Canonical agent instructions
 
-In every Almasi repository, give each GitHub Actions job an explicit descriptive `name` in the form `<repository name>: <purpose>`, for example `almasi.a: Core tests (Python 3.13)` or `almasi.o: Standard performance benchmark`. Include the matrix dimension when it distinguishes jobs. Use the full repository basename, including the `almasi.` prefix, so shared runner queues identify both the project and the actual work. Keep machine-facing job IDs stable; generic display names such as `tests`, `compare` or `verify` are insufficient.
+Before starting work, read and follow the current [Knowledge/AGENTS.md](https://github.com/apodgorny/Knowledge/blob/master/AGENTS.md) in full. It defines shared instructions for all Almasi projects, including CI job naming and shared runner economy. This local file adds repository-specific requirements.
 
-## Shared CI runner economy
-
-Self-hosted runners are shared with other projects. Do not enqueue redundant work. Run ordinary CI once per PR revision and on pushes to the default branch, not on both push and pull_request for the same working branch. Cancel superseded runs of the same workflow and ref using GitHub Actions concurrency. Keep experimental performance workflows opt-in; do not run expensive experiments automatically for every commit. Preserve required correctness checks and mandatory fresh performance records (especially in O). Do not cancel unrelated jobs or runs from other projects.
+## Core experimental benchmarks
 
 For Core's current review branches, request an experimental benchmark by applying the PR label `benchmark-stream` or `benchmark-tracker` (remove and reapply to repeat). The label trigger works before the workflow is merged into the default branch; `workflow_dispatch` is also available once the workflow exists there.
