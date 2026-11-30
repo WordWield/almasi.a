@@ -77,6 +77,7 @@ jobs:
           import sys
           import tempfile
           import timeit
+          from contextlib import nullcontext
           from types import SimpleNamespace
 
           from almasi import a, o
@@ -90,6 +91,7 @@ jobs:
               memory = o.services.Memory
               root = o.V
               fm = a.services.FileManager
+              tracker = a.services.Tracker
               original = (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
               fixture = a.Directory(a, directory, 'benchmark.fixture')
               fixture.write('descriptor_probe.json', {'value': 1})
@@ -118,12 +120,30 @@ jobs:
                       assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                   paths.clear()
               try:
-                  assert o.V is root
-                  assert o.services.Memory is memory
-                  assert fixture.descriptor_probe is cached
-                  results = benchmark.test_performance(1000, 'expanded', quiet=True)
-                  results['service_lookup'] = timeit.timeit('o.services.Memory', globals=globals(), number=100000) * 10
-                  results['file_lookup'] = timeit.timeit('fixture.descriptor_probe', globals=globals(), number=100000) * 10
+                  scope = tracker.track_reads() if mode == 'tracker' else nullcontext()
+                  with scope as resource:
+                      assert o.V is root
+                      assert o.services.Memory is memory
+                      assert fixture.descriptor_probe is cached
+                      results = benchmark.test_performance(1000, 'expanded', quiet=True)
+                      results['service_lookup'] = timeit.timeit('o.services.Memory', globals=globals(), number=100000) * 10
+                      results['file_lookup'] = timeit.timeit('fixture.descriptor_probe', globals=globals(), number=100000) * 10
+                  if mode == 'tracker':
+                      assert any(path.endswith('/memory.py') for path in resource.observed_ids)
+                      assert fixture.join('descriptor_probe.json') in resource.observed_ids
+                      assert nested.get_path() not in resource.observed_ids
+                      assert all(isinstance(path, str) for path in resource.observed_ids)
+                      assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+                      assert 'descriptor_probe' not in vars(type(fixture))
+                      print('Tracker unique paths:', len(resource.observed_ids), flush=True)
+                      print('Tracker observed IDs:', sorted(resource.observed_ids), flush=True)
+                      timings = []
+                      for _ in range(30):
+                          start = timeit.default_timer()
+                          with tracker.track_reads() as empty:
+                              assert not empty.observed_ids
+                          timings.append((timeit.default_timer() - start) * 1e6)
+                      results['tracker_scope'] = statistics.median(timings)
                   if mode == 'tracking':
                       assert any(path.endswith('/memory.py') for path in paths)
                       assert fixture.join('descriptor_probe.json') in paths
@@ -148,7 +168,7 @@ jobs:
                       assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
                   memory.env.close()
           '''
-          revisions = {'native': 'before', 'inactive': 'after', 'tracking': 'after', 'restored': 'after'}
+          revisions = {'native': 'before', 'inactive': 'after', 'tracking': 'after', 'tracker': 'after', 'restored': 'after'}
           samples = {mode: {} for mode in revisions}
           for round_index in range(3):
               order = tuple(revisions) if round_index % 2 == 0 else tuple(reversed(revisions))
@@ -161,17 +181,22 @@ jobs:
                   print(round_index, mode, result.stdout, flush=True)
                   for name, value in values.items():
                       samples[mode].setdefault(name, []).append(value)
-          rows = ['| Operation | Native (us) | Inactive (us) | Tracking (us) | Restored (us) | Tracking vs native |', '|---|---:|---:|---:|---:|---:|']
+          rows = ['| Operation | Native (us) | Inactive (us) | Append (us) | Tracker (us) | Restored (us) | Tracker vs native |', '|---|---:|---:|---:|---:|---:|---:|']
           for name in samples['native']:
-              native, inactive, tracking, restored = (statistics.median(samples[mode][name]) for mode in revisions)
-              rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {restored:.6f} | {(tracking / native - 1) * 100:+.2f}% |')
+              native, inactive, tracking, tracker, restored = (statistics.median(samples[mode][name]) for mode in revisions)
+              rows.append(f'| {name} | {native:.6f} | {inactive:.6f} | {tracking:.6f} | {tracker:.6f} | {restored:.6f} | {(tracker / native - 1) * 100:+.2f}% |')
           for name in ('scope_start', 'scope_end'):
               rows.append(f'{name}: {statistics.median(samples["restored"][name]):.3f} us')
+          rows.append(f'tracker_scope: {statistics.median(samples["tracker"]["tracker_scope"]):.3f} us')
           report = '\n'.join(rows)
           print(report)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
               stream.write(report + '\n')
           PY
+      - name: Run native file Tracker integration tests
+        if: always()
+        run: |
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestFileReadTracking.run() == 6'
       - name: Clean isolated environment
         if: always()
         run: |
