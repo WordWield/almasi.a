@@ -13,6 +13,7 @@ from fnmatch import fnmatchcase
 
 from .filesystem_item import FilesystemItem
 from .file     import File
+from ._file_attribute import _FileAttribute
 from .imports import Imports
 
 
@@ -44,6 +45,9 @@ class Directory(FilesystemItem):
 		result = value.read()
 		self.__dict__[name] = result
 		self.__cached_names__.add(name)
+
+		if isinstance(value, File):
+			_FileAttribute._install(self, name, value)
 
 		return result
 

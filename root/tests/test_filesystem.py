@@ -72,6 +72,42 @@ class TestFilesystem(a.Tester):
 	# PUBLIC METHODS
 	# ======================================================================
 
+
+	# Track warm file bindings without reporting same-named directories.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_file_attribute_descriptor(cls):
+		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
+			library = cls._library('descriptor_files', root, a.A)
+			left    = library.mkdir('left')
+			right   = library.mkdir('right')
+			branch  = library.mkdir('branch', 'entry')
+
+			left.write('entry.json', {'value': 1})
+			right.write('entry.json', None)
+			library.write('entry.json', {'root': True})
+
+			cached = left.entry
+			assert right.entry is None
+			assert library.entry == {'root': True}
+			assert library.branch.entry is branch
+
+			descriptor = vars(type(left))['entry']
+			paths      = []
+
+			with patch.object(type(descriptor), '_record', paths.append):
+				assert left.entry is cached
+				assert right.entry is None
+				assert library.entry == {'root': True}
+				assert library.branch.entry is branch
+
+				assert paths == [left.join('entry.json'), right.join('entry.json'), library.join('entry.json')]
+
+				left.write('entry.json', {'value': 2})
+				assert left.entry == {'value': 2}
+				assert left.entry == {'value': 2}
+				assert paths[-2:] == [left.join('entry.json')] * 2
+
 	# Derive carrier metadata without ordinary property aliases.
 	# ----------------------------------------------------------------------
 	@classmethod
