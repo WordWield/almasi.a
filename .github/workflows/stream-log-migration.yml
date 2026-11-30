@@ -1,4 +1,4 @@
-name: Stream and Log migration
+name: Stream, Log and Process migration
 on:
   push:
     branches: [experiment/file-read-descriptors]
@@ -34,7 +34,11 @@ jobs:
           done
       - name: Run native Stream and Log tests
         run: |
-          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestStreamResource.run() == 7; assert a.tests.TestLogResource.run() == 6'
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestStreamResource.run() == 8; assert a.tests.TestLogResource.run() == 6'
+      - name: Run native Process tests
+        if: always()
+        run: |
+          ALMASI_PATH="$CI_ROOT/after" python -c 'from almasi import a; assert a.tests.TestProcess.run() == 8'
       - name: Compare storage performance
         if: always()
         run: |

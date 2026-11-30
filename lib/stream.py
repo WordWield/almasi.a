@@ -26,7 +26,8 @@ class Stream(Resource):
 	# ----------------------------------------------------------------------
 	def __init__(self, max_bytes: int | None = None):
 		if max_bytes is None or (type(max_bytes) is int and max_bytes > 0):
-			self._file      = tempfile.NamedTemporaryFile(mode='w+b')
+			self._directory = tempfile.TemporaryDirectory()
+			self._file      = open(os.path.join(self._directory.name, 'stream'), 'w+b')
 			self._lock      = Lock()
 			self._max_bytes = max_bytes
 

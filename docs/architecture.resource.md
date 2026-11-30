@@ -3,7 +3,7 @@
 > The previous subscription and Writable contracts below are historical during the
 > [Resources migration](future.resources.md). Stream and Log now use `a.Stream`
 > and `a.Log`, and inherit the ordinary single-callback Resource contract.
-> Start Core with `a.start()` before observing. The named byte file is the only
+> Start Core with `a.start()` before observing. The byte file in a private temporary directory is the only
 > observed identity; native filesystem events are asynchronous and may coalesce.
 > Closing touches file metadata without removing retained bytes. The timestamp
 > index remains private. Use `unsubscribe()` with no arguments. See the migration

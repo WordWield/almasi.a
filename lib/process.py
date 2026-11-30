@@ -13,11 +13,13 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 from functools import partial
 from threading import Lock, Thread, current_thread
 from typing    import BinaryIO
 
-from .log import Log
+from .directory import Directory
+from .log       import Log
 
 
 class Process:
@@ -43,7 +45,11 @@ class Process:
 
 		self._stdout = Log(max_bytes=max_bytes)
 		self._stderr = Log(max_bytes=max_bytes)
-		self._state  = sys.modules['almasi.a'].resources.Writable({'status': 'created', 'returncode': None})
+
+		self._state_directory = tempfile.TemporaryDirectory()
+		self._directory       = Directory(sys.modules['almasi.a'], self._state_directory.name, 'almasi.process')
+		self._directory.write('state.json', {'status': 'created', 'returncode': None})
+		self._state = next(iter(self._directory))
 
 		self._process    = None
 		self._monitor    = None
@@ -54,6 +60,12 @@ class Process:
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Replace the state snapshot without exposing partially serialized JSON.
+	# ----------------------------------------------------------------------
+	def _write_state(self, status, returncode):
+		self._directory.write('pending.json', {'status': status, 'returncode': returncode})
+		os.replace(self._directory.join('pending.json'), self._state.get_path())
 
 	# Drain each pipe independently so neither can block the other.
 	# ----------------------------------------------------------------------
@@ -87,7 +99,7 @@ class Process:
 		status = 'failed' if self._errors else 'exited'
 
 		try:
-			self._state.write({'status': status, 'returncode': returncode})
+			self._write_state(status, returncode)
 		except Exception as error:
 			self._errors.append(error)
 
@@ -118,7 +130,7 @@ class Process:
 	def stderr(self):
 		return self._stderr
 
-	# Expose lifecycle changes through the ordinary writable resource.
+	# Expose the stable file containing the latest child lifecycle state.
 	# ----------------------------------------------------------------------
 	@property
 	def state(self):
@@ -149,7 +161,7 @@ class Process:
 				raise RuntimeError('Process has already started')
 
 		try:
-			self._state.write({'status': 'running', 'returncode': None})
+			self._write_state('running', None)
 		finally:
 			for reader in self._readers:
 				reader.start()
@@ -162,7 +174,7 @@ class Process:
 		if self._process is not None:
 			self._process.send_signal(sig)
 
-	# Wait for exit, drained output and final state notification.
+	# Wait for exit, drained output and publication of the final state.
 	# ----------------------------------------------------------------------
 	def wait(self, timeout: float | None = None) -> int:
 		has_monitor = self._monitor is not None and self._monitor.ident is not None

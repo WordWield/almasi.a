@@ -492,7 +492,7 @@ A temporary file was considered, including a RAM-backed filesystem, but rejected
 
 Commands should use O. O already provides identity, writes, observation and interprocess synchronization. Web owns the command data and its lifecycle. The exact O representation of commands (for example a value or queue) is a Web design decision, not an additional Core resource type.
 
-Delete `root/resources/writable.py` after migrating its consumers. Web commands use O. An additional Core consumer, `a.Process.state`, must remain independent of O; its replacement data-access contract requires owner review. Writable remains temporarily on the review branch until that decision. No replacement writable abstraction is approved.
+`root/resources/writable.py` is removed. Web commands use O in the later consumer migration. Core `a.Process.state` is an ordinary `a.File` backed by a private temporary JSON file. Process owns publication and file lifetime; the common Resource and FileManager observe its path. No dependency on O, replacement writable class or additional manager is introduced.
 
 ### 9.2. Stream uses the singleton-set case
 
@@ -516,7 +516,7 @@ observed_ids = {stream_file_path}
 
 Stream keeps its necessary specialized data access and storage semantics. The exact class composition/inheritance and read API are not yet decided, but must satisfy the requirement that Stream be a Resource for MCP. Do not demote it to a data-only object at that boundary or infer that its range-read API can be deleted.
 
-`a.Stream` is exported from `lib/stream.py` and inherits Resource. Its named temporary byte file supplies a canonical physical path. The native FileManager watcher observes flushed writes and an `os.utime()` metadata change on logical close. The file remains readable until the Stream is released; logical close never deletes it. Observation requires `a.start()` and uses the same single-callback contract as ordinary Resource. Notifications are asynchronous, coalesced change hints, not individual writes or a guaranteed atomic subscribe/read boundary. Native watcher startup remains a common FileManager limitation. No stream-specific observation machinery is added.
+`a.Stream` is exported from `lib/stream.py` and inherits Resource. Its byte file in a private temporary directory supplies a canonical physical path. The native FileManager watcher observes flushed writes and an `os.utime()` metadata change on logical close. The file remains readable until the Stream is released; logical close never deletes it. Observation requires `a.start()` and uses the same single-callback contract as ordinary Resource. Notifications are asynchronous, coalesced change hints, not individual writes or a guaranteed atomic subscribe/read boundary. Native watcher startup remains a common FileManager limitation. No stream-specific observation machinery is added.
 
 ### 9.3. Log
 
