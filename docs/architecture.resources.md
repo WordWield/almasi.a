@@ -32,7 +32,7 @@ Import with `from almasi import a`. Core automatically calls `a.start()` on impo
 
 Independent Resources may observe the same identity. They have independent callback lifetimes. Physical observation is released when no remaining Resource needs an ID. Active registration holds a strong reference; callers must unsubscribe when finished. There are no subscription IDs, generic Writable, generic Resource[T], or a.resources namespace in the new contract.
 
-Initial delivery is synchronous in the subscribing caller. Native filesystem callbacks run on FileManager's event loop. Source notification batches may coalesce or repeat; callbacks reread the owning data source. There is no per-write delivery guarantee or atomic read-to-subscription boundary. Do not block the observer. Current dispatch does not isolate callback exceptions or provide comprehensive cross-thread serialization of membership; these are limitations, not promised guarantees.
+Initial delivery is synchronous in the subscribing caller. Native filesystem callbacks run on FileManager's event loop. Source notification batches may coalesce or repeat; callbacks reread the owning data source. There is no per-write delivery guarantee or atomic read-to-subscription boundary. Do not block the observer. Source dispatch logs a failing subscriber and continues delivering to independent subscribers. Registration and physical-release decisions are serialized; callbacks are not executed under the registration lock. Comprehensive cross-thread serialization of membership is not promised.
 
 ## DataManager extension contract
 
@@ -87,7 +87,7 @@ finally:
 	resource.unsubscribe()
 ```
 
-If successful collection changes dependencies, Tracker unsubscribes, replaces the set and resubscribes the same callback when the new set is nonempty. This may produce a new initial ADDED mapping. An unchanged set preserves the registration. An exception leaves previous dependencies unchanged, and instrumentation is restored on exit.
+If successful collection changes dependencies, Tracker unsubscribes, replaces the set and resubscribes the same callback when the new set is nonempty. This may produce a new initial ADDED mapping. An unchanged set preserves the registration. An exception leaves previous dependencies unchanged, and instrumentation is restored on exit. A source that fails during installation must restore its own partial instrumentation; DataManager rolls back previously started sources and runs every cleanup hook even if another cleanup fails.
 
 FileReadTracking installs temporary properties for cached file-backed namespace attributes and intercepts cold namespace and explicit File.read() access. Last scope exit restores the native methods and removes installed properties. Inactive reads avoid persistent tracking descriptors. FileManager implements read tracking; filesystem write tracking is not implemented. O write tracking must collect successful local commits in the originating execution context, not remote invalidations or aborted writes; its full verification belongs to O. Handling writes committed before a subsequently failed scope remains unresolved. Computed value caching and MCP read integration are not responsibilities of Tracker.
 

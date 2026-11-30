@@ -14,6 +14,7 @@ import tempfile
 import threading
 
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock      import Mock, patch
 
 from almasi import a
 
@@ -238,3 +239,43 @@ class TestFileReadTracking(a.Tester):
 			assert writes.observed_ids == {3, 4}
 
 		assert reads.observed_ids == {1, 'file', 5}
+
+	# Undo successful source installation when a later source rejects tracking.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_failed_tracking_start(cls):
+		manager  = a.services.FileManager
+		failure  = Mock()
+		original = (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+
+		failure._start_read_tracking.side_effect = RuntimeError('failed start')
+
+		with patch.object(a.DataManager, '__subclasses__', return_value=[type(manager), Mock(return_value=failure)]):
+			try:
+				with a.services.Tracker.track_reads():
+					assert False, 'Tracking must not enter after failed startup'
+			except RuntimeError as error:
+				assert str(error) == 'failed start'
+
+		assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+		failure._end_read_tracking.assert_not_called()
+
+	# Release the real file installer even if another source's cleanup fails.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_failed_tracking_end(cls):
+		manager  = a.services.FileManager
+		failure  = Mock()
+		original = (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+
+		failure._end_read_tracking.side_effect = RuntimeError('failed end')
+
+		with patch.object(a.DataManager, '__subclasses__', return_value=[type(manager), Mock(return_value=failure)]):
+			try:
+				with a.services.Tracker.track_reads():
+					assert a.File.read is not original[2]
+			except RuntimeError as error:
+				assert str(error) == 'failed end'
+
+		assert original == (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
+		failure._end_read_tracking.assert_called_once_with()

@@ -133,15 +133,21 @@ class FileReadTracking(a.base.Installer):
 				cls._directory_getattr = a.Directory.__getattr__
 				cls._file_read         = a.File.read
 
-				type(a).__getattr__     = cls._read_missing
-				a.Directory.__getattr__ = cls._read_missing
-				a.File.read             = cls._read_file
+				cls._read_tracking_count += 1
 
-				for namespace in tuple(a.Directory.__namespace_faces__):
-					for name in tuple(namespace.__cached_names__):
-						cls._install_descriptor(namespace, name)
+				try:
+					type(a).__getattr__     = cls._read_missing
+					a.Directory.__getattr__ = cls._read_missing
+					a.File.read             = cls._read_file
 
-			cls._read_tracking_count += 1
+					for namespace in tuple(a.Directory.__namespace_faces__):
+						for name in tuple(namespace.__cached_names__):
+							cls._install_descriptor(namespace, name)
+				except BaseException:
+					cls.uninstall()
+					raise
+			else:
+				cls._read_tracking_count += 1
 
 	# Restore native lookup after the final active read scope.
 	# ----------------------------------------------------------------------

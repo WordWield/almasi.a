@@ -10,6 +10,10 @@
 # membership and delivery to Resource; scoped ID collection to Tracker.
 # ==============================================================================
 
+import logging
+from contextlib import ExitStack
+from threading  import RLock
+
 from .singleton import Singleton
 
 
@@ -19,7 +23,8 @@ class DataManager(Singleton):
 	REMOVED = 'removed'
 	CHANGED = 'changed'
 
-	_resources = []
+	_resources     = []
+	_resource_lock = RLock()
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -60,6 +65,29 @@ class DataManager(Singleton):
 	def _end_write_tracking(self):
 		return None
 
+	# Roll back completed source hooks if a later source cannot start tracking.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _start_tracking(cls, operation, record):
+		with ExitStack() as rollback:
+			for manager in DataManager.__subclasses__():
+				source = manager()
+				start  = getattr(source, '_start_' + operation + '_tracking')
+				end    = getattr(source, '_end_' + operation + '_tracking')
+
+				start(record)
+				rollback.callback(end)
+
+			rollback.pop_all()
+
+	# Release every source even when another source's cleanup fails.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _end_tracking(cls, operation):
+		with ExitStack() as cleanup:
+			for manager in DataManager.__subclasses__():
+				cleanup.callback(getattr(manager(), '_end_' + operation + '_tracking'))
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -68,14 +96,16 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def subscribe(cls, resource):
-		DataManager._resources.append(resource)
 		initial = {}
 
-		for manager in DataManager.__subclasses__():
-			changes = manager()._subscribe(resource.observed_ids)
+		with DataManager._resource_lock:
+			DataManager._resources.append(resource)
 
-			if changes:
-				initial.update(changes)
+			for manager in DataManager.__subclasses__():
+				changes = manager()._subscribe(resource.observed_ids)
+
+				if changes:
+					initial.update(changes)
 
 		if initial:
 			resource.receive_updates(initial)
@@ -84,15 +114,16 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def unsubscribe(cls, resource):
-		DataManager._resources.remove(resource)
-		unused_ids = resource.observed_ids.copy()
+		with DataManager._resource_lock:
+			DataManager._resources.remove(resource)
+			unused_ids = resource.observed_ids.copy()
 
-		for other in DataManager._resources:
-			unused_ids.difference_update(other.observed_ids)
+			for other in DataManager._resources:
+				unused_ids.difference_update(other.observed_ids)
 
-		if unused_ids:
-			for manager in DataManager.__subclasses__():
-				manager()._unsubscribe(unused_ids)
+			if unused_ids:
+				for manager in DataManager.__subclasses__():
+					manager()._unsubscribe(unused_ids)
 
 	# Deliver native source changes to every interested Resource.
 	# ----------------------------------------------------------------------
@@ -100,36 +131,38 @@ class DataManager(Singleton):
 		self,
 		changes  # Native source event batch; _match() returns the Resource changes dict.
 	):
-		for resource in tuple(DataManager._resources):
+		with DataManager._resource_lock:
+			resources = tuple(DataManager._resources)
+
+		for resource in resources:
 			matched = self._match(resource.observed_ids, changes)
 
 			if matched:
-				resource.receive_updates(matched)
+				try:
+					resource.receive_updates(matched)
+				except Exception:
+					logging.exception('Resource notification failed')
 
 	# Notify every loaded source when a read tracking scope starts.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def start_read_tracking(cls, record):
-		for manager in DataManager.__subclasses__():
-			manager()._start_read_tracking(record)
+		cls._start_tracking('read', record)
 
 	# Notify every loaded source when a read tracking scope ends.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def end_read_tracking(cls):
-		for manager in DataManager.__subclasses__():
-			manager()._end_read_tracking()
+		cls._end_tracking('read')
 
 	# Notify every loaded source when a write tracking scope starts.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def start_write_tracking(cls, record):
-		for manager in DataManager.__subclasses__():
-			manager()._start_write_tracking(record)
+		cls._start_tracking('write', record)
 
 	# Notify every loaded source when a write tracking scope ends.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def end_write_tracking(cls):
-		for manager in DataManager.__subclasses__():
-			manager()._end_write_tracking()
+		cls._end_tracking('write')

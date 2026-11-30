@@ -400,3 +400,30 @@ class TestResourceSubscriptions(a.Tester):
 				assert resource.callback is None
 			finally:
 				resource.unsubscribe()
+
+	# Keep independent subscriptions active when a subscriber fails during delivery.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_callback_failure_isolation(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.callback.failure')
+			directory.write('one.txt', 'one')
+			path   = directory.join('one.txt')
+			first  = Mock()
+			second = Mock()
+			left   = a.Resource({path})
+			right  = a.Resource({path})
+
+			left.subscribe(first)
+			right.subscribe(second)
+
+			try:
+				first.side_effect = RuntimeError('subscriber failed')
+				cls._publish((Change.modified, path))
+				cls._publish((Change.modified, path))
+
+				assert second.call_count == 3
+				assert second.call_args.args == ({path: a.DataManager.CHANGED},)
+			finally:
+				left.unsubscribe()
+				right.unsubscribe()
