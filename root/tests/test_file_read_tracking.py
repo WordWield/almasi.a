@@ -101,6 +101,32 @@ class TestFileReadTracking(a.Tester):
 			assert 'warm' not in vars(type(nested))
 			assert 'cold' not in vars(type(nested))
 
+	# Observe data without treating loaded Python components as dependencies.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_executable_components_are_not_dependencies(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'tracking.components')
+
+			for name in ('warm_component', 'cold_component'):
+				class_name = a.String.snake_to_camel(name)
+
+				with open(directory.join(name + '.py'), 'w', encoding='utf-8') as file:
+					file.write(f'from almasi import a\n\nclass {class_name}(a.Module):\n\tvalue = 1\n')
+
+			directory.write('settings.json', 7)
+			warm = directory.WarmComponent
+
+			with a.services.Tracker.track_reads() as resource:
+				assert directory.WarmComponent is warm
+				assert 'WarmComponent' not in vars(type(directory))
+				assert directory.ColdComponent.value == 1
+				assert 'ColdComponent' not in vars(type(directory))
+				assert directory.read('cold_component.py') is directory.ColdComponent
+				assert directory.settings == 7
+
+			assert resource.observed_ids == {directory.join('settings.json')}
+
 	# Replace dependencies after recomputation without losing the Resource identity.
 	# ----------------------------------------------------------------------
 	@classmethod

@@ -26,6 +26,12 @@ class FileReadTracking(a.base.Installer):
 	# PRIVATE METHODS
 	# ======================================================================
 
+	# Distinguish data files from executable Python components.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _is_data_file(file):
+		return isinstance(file, a.File) and not file.get_name().endswith('.py')
+
 	# Find the supplying file of an existing realized namespace binding.
 	# ----------------------------------------------------------------------
 	@staticmethod
@@ -41,7 +47,7 @@ class FileReadTracking(a.base.Installer):
 					child = layer.__children__.get(name)
 					if child is not None: break
 
-		return child if isinstance(child, a.File) else None
+		return child if FileReadTracking._is_data_file(child) else None
 
 	# Return the cached value and report only file-backed bindings.
 	# ----------------------------------------------------------------------
@@ -112,7 +118,7 @@ class FileReadTracking(a.base.Installer):
 		result = FileReadTracking._file_read(file)
 		record = FileReadTracking._record
 
-		if record is not None:
+		if record is not None and FileReadTracking._is_data_file(file):
 			record(file.get_path())
 
 		return result
