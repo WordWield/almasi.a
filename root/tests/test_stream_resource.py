@@ -57,9 +57,10 @@ class TestStreamResource(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _hold_notification(cls, resource, events, entered, release, changed):
-		cls._record(resource, events, changed)
+		data = resource.read()
+		events.put((changed, data, resource.closed))
 
-		if resource.end_position and not release.is_set():
+		if data and not release.is_set():
 			entered.set()
 			assert release.wait(10)
 
