@@ -13,6 +13,7 @@
 
 import asyncio
 import os
+import sys
 import threading
 
 from watchfiles import Change, awatch
@@ -51,7 +52,9 @@ class FileManager(a.DataManager):
 				root,
 				watch_filter = None,
 				debounce     = 100,
-				step         = 50
+				step         = 50,
+				force_polling = True if sys.platform == 'darwin' else None,
+				poll_delay_ms = 50
 			):
 				self.receive_updates(changes)
 				deleted = {event for event in changes if event[0] == Change.deleted}

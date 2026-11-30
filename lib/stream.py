@@ -142,7 +142,6 @@ class Stream(Resource):
 				if isinstance(data, bytes):
 					if data:
 						self._append(data)
-						os.utime(self._file.name, None)
 				else:
 					raise TypeError('Stream data must be bytes')
 			else:
