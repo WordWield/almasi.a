@@ -6,6 +6,7 @@ on:
 
 jobs:
   tests:
+    name: 'almasi.a: Core tests (Python ${{ matrix.python-version }})'
     runs-on: self-hosted
     strategy:
       fail-fast: false

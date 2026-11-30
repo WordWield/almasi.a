@@ -9,6 +9,7 @@ on:
 
 jobs:
   compare:
+    name: 'almasi.a: Scoped file and O tracking performance'
     runs-on: self-hosted
     steps:
       - name: Checkout candidate Core

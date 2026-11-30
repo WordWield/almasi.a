@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   verify:
+    name: 'almasi.a: Stream, Log and Process tests and performance'
     runs-on: self-hosted
     timeout-minutes: 15
     steps:

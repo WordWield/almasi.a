@@ -26,3 +26,7 @@ Read the current architecture guides directly from `apodgorny/Knowledge` before 
 - https://github.com/apodgorny/Knowledge/blob/master/arch_style.md
 
 Do not maintain local copies of these guides. Repository-specific architecture remains documented in `docs/`.
+
+## Descriptive CI job names
+
+In every Almasi repository, give each GitHub Actions job an explicit descriptive `name` in the form `<repository name>: <purpose>`, for example `almasi.a: Core tests (Python 3.13)` or `almasi.o: Standard performance benchmark`. Include the matrix dimension when it distinguishes jobs. Use the full repository basename, including the `almasi.` prefix, so shared runner queues identify both the project and the actual work. Keep machine-facing job IDs stable; generic display names such as `tests`, `compare` or `verify` are insufficient.
