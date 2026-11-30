@@ -46,6 +46,8 @@ class Directory(FilesystemItem):
 		if self.get_lib().__cache_enabled__:
 			self.__dict__[name] = result
 			self.__cached_names__.add(name)
+		else:
+			self.get_lib().__submit_read__(value.get_path())
 
 		return result
 
