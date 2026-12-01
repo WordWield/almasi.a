@@ -622,6 +622,62 @@ class TestFilesystem(a.Tester):
 			}
 			assert {item.get_name() for item in directory.list('*.txt', recursive=True)} == {'third.txt'}
 
+	# Enumerate inherited files once, with native precedence at every depth.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_effective_directory_list(cls):
+		with tempfile.TemporaryDirectory() as parent_root, tempfile.TemporaryDirectory() as child_root, patch.dict(sys.modules):
+			parent = cls._library('listing_parent', parent_root, a.A)
+			child  = cls._library('listing_child', child_root, type(parent))
+
+			base      = parent.mkdir('components')
+			effective = child.mkdir('components')
+
+			base.write('inherited.json', 1)
+			base.write('override.json', 2)
+			base.mkdir('nested').write('base.txt', 'base')
+			base.mkdir('parent_only').write('deep.txt', 'deep')
+
+			effective.write('override.json', 3)
+			effective.write('local.json', 4)
+			effective.mkdir('nested').write('local.txt', 'local')
+			effective.write('.hidden.txt', 'hidden')
+
+			files = {item.get_name(): item for item in effective.list('*.json')}
+
+			assert set(files) == {'inherited.json', 'override.json', 'local.json'}
+			assert files['inherited.json'].get_lib() is parent
+			assert files['inherited.json'].get_path() == base.join('inherited.json')
+			assert files['override.json'].get_lib() is child
+			assert files['override.json'].get_path() == effective.join('override.json')
+			assert {name: item.read() for name, item in files.items()} == {
+				'inherited.json': 1, 'override.json': 3, 'local.json': 4
+			}
+			assert effective.inherited == 1
+			assert effective.override == 3
+
+			text_files = {item.get_name(): item.get_path() for item in effective.list('*.txt', recursive=True)}
+
+			assert text_files == {
+				'base.txt': base.join('nested', 'base.txt'),
+				'local.txt': effective.join('nested', 'local.txt'),
+				'deep.txt': base.join('parent_only', 'deep.txt')
+			}
+			assert {item.get_name() for item in base.list('*.json')} == {'inherited.json', 'override.json'}
+
+			# Initial subscription discovery uses the same effective file set.
+			# --------------------------------------------------------------
+			events   = []
+			resource = effective.subscribe(events.append)
+
+			try:
+				expected = {effective.get_path()} | {item.get_path() for item in effective.list(recursive=True)}
+				assert resource.observed_ids == expected
+				assert events[0] == dict.fromkeys(expected, a.DataManager.ADDED)
+				assert base.join('override.json') not in expected
+			finally:
+				resource.unsubscribe()
+
 	# A parent mutation must also refresh a child's previously resolved path.
 	# ----------------------------------------------------------------------
 	@classmethod
