@@ -124,8 +124,8 @@ class Tester(Module):
 			tests_dir = instance.tests
 
 		if tests_dir is not None:
-			for test in tests_dir:
-				if test.get_lib() is instance and test.get_name().startswith('test'):
+			for test in tests_dir._iter_members((tests_dir.get_path(),)):
+				if test.get_name().startswith('test'):
 					t_cls = test.read()
 
 					if isinstance(t_cls, type) and issubclass(t_cls, cls) and t_cls is not cls:

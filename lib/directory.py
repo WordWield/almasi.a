@@ -50,16 +50,7 @@ class Directory(FilesystemItem):
 	# Discover effective namespace members without loading their content.
 	# ----------------------------------------------------------------------
 	def __iter__(self):
-		names = set()
-
-		for instance, path, is_root in self._iter_layers():
-			names.update(os.listdir(path))
-
-		for name in sorted(names):
-			if not name.startswith('.'):
-				value = self.__resolve__(name)
-				if value is not None:
-					yield value
+		yield from self._iter_members(path for _, path, _ in self._iter_layers())
 
 	# Resolve local children before matching inherited namespace layers.
 	# ----------------------------------------------------------------------
@@ -87,6 +78,21 @@ class Directory(FilesystemItem):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Discover members of the requested layers using native name resolution.
+	# ----------------------------------------------------------------------
+	def _iter_members(self, paths):
+		names = set()
+
+		for path in paths:
+			names.update(os.listdir(path))
+
+		for name in sorted(names):
+			if not name.startswith('.'):
+				value = self.__resolve__(name)
+
+				if value is not None:
+					yield value
 
 	# Share physical layer discovery between name resolution and enumeration.
 	# ----------------------------------------------------------------------
