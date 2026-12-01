@@ -9,14 +9,15 @@
 # Delegates: OS execution to subprocess; history and notifications to resources.
 # ==============================================================================
 
+import codecs
 import os
 import signal
 import subprocess
 import sys
-import codecs
 from functools import partial
 from threading import Lock, Thread, current_thread
 from typing    import BinaryIO
+
 
 class Process:
 
