@@ -188,10 +188,10 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	def __repr__(self):
 		return f'<Library `{self.__name__}`>'
 
-	# Iterate lineage layers
+	# Discover only the components supplied by this library's own root.
 	# ----------------------------------------------------------------------
 	def __iter__(self):
-		return Directory(self, self.__path__, self.__name__).__iter__()
+		return Directory(self, self.__path__, self.__name__)._iter_members((self.__path__,))
 
 	# Iterate from this library through its inherited layers.
 	# ----------------------------------------------------------------------

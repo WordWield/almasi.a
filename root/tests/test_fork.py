@@ -141,6 +141,24 @@ class Counter(almasi_fork_fixture.ReloadableSingleton):
 			assert error is not None
 			assert sys.modules[library.__name__] is library
 
+	# Enumerate the shared source without sharing fork-owned Python carriers.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_fork_directory_list(cls):
+		with cls._runtime() as (library, root):
+			fork = library.fork('listing')
+
+			original = next(item for item in library.services.list('*.py') if item.get_name() == 'counter.py')
+			isolated = next(item for item in fork.services.list('*.py') if item.get_name() == 'counter.py')
+
+			assert original.get_path() == isolated.get_path()
+			assert original.get_lib() is library
+			assert isolated.get_lib() is fork
+			assert original is not isolated
+			assert original.read() is library.services.Counter
+			assert isolated.read() is fork.services.Counter
+			assert original.read() is not isolated.read()
+
 	# Bind ordinary imports and eval() to the current fork's module globals.
 	# ----------------------------------------------------------------------
 	@classmethod

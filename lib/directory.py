@@ -47,14 +47,10 @@ class Directory(FilesystemItem):
 
 		return result
 
-	# Discover visible carriers without loading their content.
+	# Discover effective namespace members without loading their content.
 	# ----------------------------------------------------------------------
 	def __iter__(self):
-		for entry in os.listdir(self.get_path()):
-			if not entry.startswith('.'):
-				value = self.__resolve__(entry)
-				if value is not None:
-					yield value
+		yield from self._iter_members(path for _, path, _ in self._iter_layers())
 
 	# Resolve local children before matching inherited namespace layers.
 	# ----------------------------------------------------------------------
@@ -62,36 +58,17 @@ class Directory(FilesystemItem):
 		value = self.__children__.get(name)
 
 		if value is None:
-			path  = self.get_path()
-			route = None
+			lib     = self.get_lib()
+			is_fork = lib.__dict__.get('__fork_source__') is not None
 
-			for instance in self.get_lib().__instances__():
-				root       = os.path.realpath(instance.__path__)
-				is_in_root = os.path.commonpath([path, root]) == root
-
-				if route is None and is_in_root:
-					route = os.path.relpath(path, root)
-
-				if route is not None:
-					parent_path = os.path.realpath(os.path.join(root, route))
-					is_dir      = os.path.isdir(parent_path)
-
-					if is_dir:
-						# Keep plugin priority separate from the layer supplying this file.
-						is_fork    = self.get_lib().__dict__.get('__fork_source__') is not None
-						library    = self.get_lib() if is_fork or route != '.' else instance
-						source_lib = self.get_lib() if is_fork else instance
-						value      = library.__resolve__(name, parent_path, self.get_route(), source_lib=source_lib)
-
-						if value is not None:
-							self.__children__[name] = value
-							break
-
-			if route is None:
-				value = self.get_lib().__resolve__(name, path, self.get_route(), source_lib=self.get_lib())
+			for instance, path, is_root in self._iter_layers():
+				library    = lib if is_fork or not is_root else instance
+				source_lib = lib if is_fork else instance
+				value      = library.__resolve__(name, path, self.get_route(), source_lib=source_lib)
 
 				if value is not None:
 					self.__children__[name] = value
+					break
 
 		if value is not None:
 			value._namespace_lib = self._namespace_lib
@@ -101,6 +78,48 @@ class Directory(FilesystemItem):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Discover exact members of each layer, allowing upper layers to shadow names.
+	# ----------------------------------------------------------------------
+	def _iter_members(self, paths):
+		visible = set()
+
+		for path in paths:
+			names = set()
+
+			for name in sorted(os.listdir(path)):
+				if not name.startswith('.'):
+					value = self.__resolve__(name)
+
+					if value is not None and value.get_path() == os.path.realpath(os.path.join(path, name)):
+						stem = name if value.is_directory() else os.path.splitext(name)[0]
+
+						if stem not in visible:
+							names.add(stem)
+							yield value
+
+			visible.update(names)
+
+	# Share physical layer discovery between name resolution and enumeration.
+	# ----------------------------------------------------------------------
+	def _iter_layers(self):
+		path     = self.get_path()
+		relative = None
+
+		for instance in self.get_lib().__instances__():
+			root = os.path.realpath(instance.__path__)
+
+			if relative is None and os.path.commonpath((path, root)) == root:
+				relative = os.path.relpath(path, root)
+
+			if relative is not None:
+				layer = os.path.realpath(os.path.join(root, relative))
+
+				if os.path.isdir(layer):
+					yield instance, layer, relative == '.'
+
+		if relative is None:
+			yield self.get_lib(), path, False
 
 	# Accept one visible basename and refuse symbolic-link destinations.
 	# ----------------------------------------------------------------------

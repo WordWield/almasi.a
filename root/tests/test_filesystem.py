@@ -622,6 +622,135 @@ class TestFilesystem(a.Tester):
 			}
 			assert {item.get_name() for item in directory.list('*.txt', recursive=True)} == {'third.txt'}
 
+	# Enumerate inherited files once, with native precedence at every depth.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_effective_directory_list(cls):
+		with tempfile.TemporaryDirectory() as parent_root, tempfile.TemporaryDirectory() as child_root:
+			try:
+				parent = cls._library('listing_parent', parent_root, a.A)
+				child  = cls._library('listing_child', child_root, type(parent))
+
+				base      = parent.mkdir('components')
+				effective = child.mkdir('components')
+
+				base.write('inherited.json', 1)
+				base.write('override.json', 2)
+				base.mkdir('nested').write('base.txt', 'base')
+				base.mkdir('parent_only').write('deep.txt', 'deep')
+
+				effective.write('override.json', 3)
+				effective.write('local.json', 4)
+				effective.mkdir('nested').write('local.txt', 'local')
+				effective.write('.hidden.txt', 'hidden')
+
+				files = {item.get_name(): item for item in effective.list('*.json')}
+
+				assert set(files) == {'inherited.json', 'override.json', 'local.json'}
+				assert files['inherited.json'].get_lib() is parent
+				assert files['inherited.json'].get_path() == base.join('inherited.json')
+				assert files['override.json'].get_lib() is child
+				assert files['override.json'].get_path() == effective.join('override.json')
+				assert {name: item.read() for name, item in files.items()} == {
+					'inherited.json': 1, 'override.json': 3, 'local.json': 4
+				}
+				assert effective.inherited == 1
+				assert effective.override == 3
+
+				text_files = {item.get_name(): item.get_path() for item in effective.list('*.txt', recursive=True)}
+
+				assert text_files == {
+					'base.txt': base.join('nested', 'base.txt'),
+					'local.txt': effective.join('nested', 'local.txt'),
+					'deep.txt': base.join('parent_only', 'deep.txt')
+				}
+				assert {item.get_name() for item in base.list('*.json')} == {'inherited.json', 'override.json'}
+
+				# Initial subscription discovery uses the same effective file set.
+				# --------------------------------------------------------------
+				events   = []
+				resource = effective.subscribe(events.append)
+
+				try:
+					expected = {effective.get_path()} | {item.get_path() for item in effective.list(recursive=True)}
+					assert resource.observed_ids == expected
+					assert events[0] == dict.fromkeys(expected, a.DataManager.ADDED)
+					assert base.join('override.json') not in expected
+				finally:
+					resource.unsubscribe()
+			finally:
+				sys.modules.pop('listing_child', None)
+				sys.modules.pop('listing_parent', None)
+
+	# Let a local member hide an inherited member regardless of its carrier type.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_effective_directory_type_overrides(cls):
+		with tempfile.TemporaryDirectory() as parent_root, tempfile.TemporaryDirectory() as child_root:
+			try:
+				parent = cls._library('override_parent', parent_root, a.A)
+				child  = cls._library('override_child', child_root, type(parent))
+
+				base      = parent.mkdir('components')
+				effective = child.mkdir('components')
+
+				base.mkdir('settings').write('hidden.txt', 'parent')
+				base.write('options.json', 1)
+				base.write('format.txt', 'parent')
+				base.write('inherited.txt', 'visible')
+
+				effective.write('settings.json', 2)
+				effective.mkdir('options').write('visible.txt', 'child')
+				effective.write('format.json', 3)
+				effective.write('format.md', 'same layer')
+
+				assert effective.settings == 2
+				assert effective.options.is_directory()
+
+				assert sorted(item.get_name() for item in effective) == [
+					'format.json', 'format.md', 'inherited.txt', 'options', 'settings.json'
+				]
+				assert [item.get_path() for item in effective.list('settings.json')] == [
+					effective.join('settings.json')
+				]
+				assert {item.get_path() for item in effective.list('*.txt', recursive=True)} == {
+					base.join('inherited.txt'), effective.join('options', 'visible.txt')
+				}
+				assert {item.get_name() for item in base.list()} == {
+					'settings', 'options.json', 'format.txt', 'inherited.txt'
+				}
+			finally:
+				sys.modules.pop('override_child', None)
+				sys.modules.pop('override_parent', None)
+
+	# Keep the layer-specific test runner independent of inherited discovery.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_effective_listing_preserves_test_layers(cls):
+		with tempfile.TemporaryDirectory() as parent_root, tempfile.TemporaryDirectory() as child_root, patch.dict(sys.modules):
+			parent = cls._library('test_layer_parent', parent_root, a.A)
+			child  = cls._library('test_layer_child', child_root, type(parent))
+
+			for library, name in ((parent, 'parent'), (child, 'child')):
+				directory = library.mkdir('tests')
+				filename  = f'test_{name}.py'
+				class_name = a.String.snake_to_camel(filename.removesuffix('.py'))
+
+				with open(directory.join(filename), 'w', encoding='utf-8') as source:
+					source.write(f'''
+from almasi import a
+
+
+class {class_name}(a.Tester):
+
+	@classmethod
+	def test_one(cls):
+		assert True
+''')
+
+			assert a.Tester.run_layer(parent) == (1, 1)
+			assert a.Tester.run_layer(child) == (1, 1)
+
 	# A parent mutation must also refresh a child's previously resolved path.
 	# ----------------------------------------------------------------------
 	@classmethod
