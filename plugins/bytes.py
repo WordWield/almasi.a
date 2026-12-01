@@ -1,3 +1,14 @@
+# ==============================================================================
+# BYTES PLUGIN
+# ==============================================================================
+# PURPOSE:
+# Read and write binary file formats without conversion.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Format-specific path resolution and content conversion.
+# Delegates: Carrier identity to File and namespace caching to the library.
+# ==============================================================================
+
 import os
 
 from functools import partial
@@ -26,7 +37,7 @@ class Bytes(a.Plugin):
 				if os.path.splitext(candidate)[1].lstrip('.') in self.EXTENSIONS and os.path.isfile(path):
 					file = self.lib.File(
 						source_lib, path, f'{parent_route}.{name}',
-						partial(self.load, path),
+						partial(self.read, path),
 						partial(os.path.getmtime, path),
 					)
 					break
@@ -36,7 +47,10 @@ class Bytes(a.Plugin):
 
 	# Return the original bytes without decoding or conversion.
 	# ----------------------------------------------------------------------
-	def load(self, path):
+	def read(
+		self,
+		path  # Physical path of the binary file.
+	):
 		with open(path, 'rb') as file:
 			value = file.read()
 		return value

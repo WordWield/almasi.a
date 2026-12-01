@@ -1,3 +1,14 @@
+# ==============================================================================
+# TEXT PLUGIN
+# ==============================================================================
+# PURPOSE:
+# Read and write UTF-8 text in the filesystem namespace.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Format-specific path resolution and content conversion.
+# Delegates: Carrier identity to File and namespace caching to the library.
+# ==============================================================================
+
 import os
 
 from functools import partial
@@ -46,15 +57,18 @@ class Text(a.Plugin):
 		if file_path is not None:
 			file = self.lib.File(
 				source_lib, file_path, route,
-				partial(self.load, file_path),
+				partial(self.read, file_path),
 				partial(os.path.getmtime, file_path)
 			)
 
 		return file
 
-	# Load text file
+	# Read UTF-8 text from the file.
 	# ----------------------------------------------------------------------
-	def load(self, file_path):
+	def read(
+		self,
+		file_path  # Physical path of the UTF-8 text file.
+	):
 		value = None
 
 		if file_path is not None:

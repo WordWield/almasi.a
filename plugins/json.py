@@ -1,3 +1,14 @@
+# ==============================================================================
+# JSON PLUGIN
+# ==============================================================================
+# PURPOSE:
+# Read and write JSON data in the filesystem namespace.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Format-specific path resolution and content conversion.
+# Delegates: Carrier identity to File and namespace caching to the library.
+# ==============================================================================
+
 import os
 import json
 
@@ -47,15 +58,19 @@ class Json(a.Plugin):
 		if file_path is not None:
 			file = self.lib.File(
 				source_lib, file_path, route,
-				partial(self.load, file_path, ext),
+				partial(self.read, file_path, ext),
 				partial(os.path.getmtime, file_path)
 			)
 
 		return file
 
-	# Load data file
+	# Read and decode the JSON file.
 	# ----------------------------------------------------------------------
-	def load(self, file_path, ext):
+	def read(
+		self,
+		file_path,  # Physical path of the JSON file.
+		ext         # Resolved file extension.
+	):
 		value = None
 
 		if file_path is not None:
