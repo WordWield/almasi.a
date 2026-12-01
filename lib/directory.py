@@ -79,20 +79,26 @@ class Directory(FilesystemItem):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Discover members of the requested layers using native name resolution.
+	# Discover exact members of each layer, allowing upper layers to shadow names.
 	# ----------------------------------------------------------------------
 	def _iter_members(self, paths):
-		names = set()
+		visible = set()
 
 		for path in paths:
-			names.update(os.listdir(path))
+			names = set()
 
-		for name in sorted(names):
-			if not name.startswith('.'):
-				value = self.__resolve__(name)
+			for name in sorted(os.listdir(path)):
+				if not name.startswith('.'):
+					value = self.__resolve__(name)
 
-				if value is not None:
-					yield value
+					if value is not None and value.get_path() == os.path.realpath(os.path.join(path, name)):
+						stem = name if value.is_directory() else os.path.splitext(name)[0]
+
+						if stem not in visible:
+							names.add(stem)
+							yield value
+
+			visible.update(names)
 
 	# Share physical layer discovery between name resolution and enumeration.
 	# ----------------------------------------------------------------------

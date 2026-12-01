@@ -682,6 +682,47 @@ class TestFilesystem(a.Tester):
 				sys.modules.pop('listing_child', None)
 				sys.modules.pop('listing_parent', None)
 
+	# Let a local member hide an inherited member regardless of its carrier type.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_effective_directory_type_overrides(cls):
+		with tempfile.TemporaryDirectory() as parent_root, tempfile.TemporaryDirectory() as child_root:
+			try:
+				parent = cls._library('override_parent', parent_root, a.A)
+				child  = cls._library('override_child', child_root, type(parent))
+
+				base      = parent.mkdir('components')
+				effective = child.mkdir('components')
+
+				base.mkdir('settings').write('hidden.txt', 'parent')
+				base.write('options.json', 1)
+				base.write('format.txt', 'parent')
+				base.write('inherited.txt', 'visible')
+
+				effective.write('settings.json', 2)
+				effective.mkdir('options').write('visible.txt', 'child')
+				effective.write('format.json', 3)
+				effective.write('format.md', 'same layer')
+
+				assert effective.settings == 2
+				assert effective.options.is_directory()
+
+				assert sorted(item.get_name() for item in effective) == [
+					'format.json', 'format.md', 'inherited.txt', 'options', 'settings.json'
+				]
+				assert [item.get_path() for item in effective.list('settings.json')] == [
+					effective.join('settings.json')
+				]
+				assert {item.get_path() for item in effective.list('*.txt', recursive=True)} == {
+					base.join('inherited.txt'), effective.join('options', 'visible.txt')
+				}
+				assert {item.get_name() for item in base.list()} == {
+					'settings', 'options.json', 'format.txt', 'inherited.txt'
+				}
+			finally:
+				sys.modules.pop('override_child', None)
+				sys.modules.pop('override_parent', None)
+
 	# Keep the layer-specific test runner independent of inherited discovery.
 	# ----------------------------------------------------------------------
 	@classmethod
