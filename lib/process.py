@@ -13,14 +13,10 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
+import codecs
 from functools import partial
 from threading import Lock, Thread, current_thread
 from typing    import BinaryIO
-
-from .directory import Directory
-from .log       import Log
-
 
 class Process:
 
@@ -30,26 +26,28 @@ class Process:
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Allocate stable resources before launching the child.
+	# Keep the launch configuration until an OS process has an identity.
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		command   : str | list[str] | tuple[str, ...],
-		cwd       : str | None            = None,
-		env       : dict[str, str] | None = None,
-		max_bytes : int | None            = None
+		name    : str,                               # Logical process name.
+		command : str | list[str] | tuple[str, ...],  # Executable and arguments.
+		cwd     : str | None            = None,      # Child working directory.
+		env     : dict[str, str] | None = None       # Child environment.
 	):
+		if isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name:
+			self._name = name
+		else:
+			raise ValueError('Process name must be a single directory name')
+
 		self._command = command
 		self._cwd     = cwd
 		self._env     = env
 
-		self._stdout = Log(max_bytes=max_bytes)
-		self._stderr = Log(max_bytes=max_bytes)
-
-		self._state_directory = tempfile.TemporaryDirectory()
-		self._directory       = Directory(sys.modules['almasi.a'], self._state_directory.name, 'almasi.process')
-		self._directory.write('state.json', {'status': 'created', 'returncode': None})
-		self._state = next(iter(self._directory))
+		self._directory = None
+		self._stdout    = None
+		self._stderr    = None
+		self._state     = None
 
 		self._process    = None
 		self._monitor    = None
@@ -70,18 +68,21 @@ class Process:
 	# Drain each pipe independently so neither can block the other.
 	# ----------------------------------------------------------------------
 	def _capture(self, pipe, stream):
+		decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+
 		try:
 			with pipe:
 				for data in iter(partial(pipe.read, self._CHUNK_SIZE), b''):
-					stream.write(data)
+					text = decoder.decode(data)
+					if text:
+						stream.write(text)
+
+				text = decoder.decode(b'', final=True)
+				if text:
+					stream.write(text)
 		except Exception as error:
 			self._errors.append(error)
 			self._process.kill()
-		finally:
-			try:
-				stream.close()
-			except Exception as error:
-				self._errors.append(error)
 
 	# Publish completion only after both output streams have reached EOF.
 	# ----------------------------------------------------------------------
@@ -122,25 +123,44 @@ class Process:
 	# ----------------------------------------------------------------------
 	@property
 	def stdout(self):
-		return self._stdout
+		if self._stdout is not None:
+			result = self._stdout
+		else:
+			raise RuntimeError('Process has not started')
+
+		return result
 
 	# Keep diagnostic output independent of ordinary output.
 	# ----------------------------------------------------------------------
 	@property
 	def stderr(self):
-		return self._stderr
+		if self._stderr is not None:
+			result = self._stderr
+		else:
+			raise RuntimeError('Process has not started')
+
+		return result
 
 	# Expose the stable file containing the latest child lifecycle state.
 	# ----------------------------------------------------------------------
 	@property
 	def state(self):
-		return self._state
+		if self._state is not None:
+			result = self._state
+		else:
+			raise RuntimeError('Process has not started')
+
+		return result
 
 	# Start one child, without shell interpretation or restart policy.
 	# ----------------------------------------------------------------------
 	def start(self) -> None:
 		with self._start_lock:
 			if self._process is None:
+				app = sys.modules['almasi.a'].__app__
+				if app is None:
+					raise RuntimeError('Process requires an active Almasi application')
+
 				self._process = subprocess.Popen(
 					self._command,
 					cwd               = self._cwd,
@@ -151,6 +171,18 @@ class Process:
 					bufsize           = 0,
 					start_new_session = os.name == 'posix'
 				)
+
+				try:
+					self._directory = app.mkdir('processes', self._name, str(self._process.pid))
+					self._stdout    = self._directory.touch('stdout.log')
+					self._stderr    = self._directory.touch('stderr.log')
+					self._state     = self._directory.touch('state.json')
+				except BaseException:
+					self._process.kill()
+					self._process.wait()
+					for pipe in (self._process.stdin, self._process.stdout, self._process.stderr):
+						pipe.close()
+					raise
 
 				self._readers = (
 					Thread(target=self._capture, args=(self._process.stdout, self._stdout)),

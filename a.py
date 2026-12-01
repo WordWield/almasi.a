@@ -8,6 +8,7 @@ import builtins
 import copy
 import logging
 import os, sys
+import shutil
 
 from types import SimpleNamespace
 
@@ -112,7 +113,7 @@ class AMeta(type):
 		return cls
 
 
-class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
+class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	ReflectionMeta      = ReflectionMeta
 	Reflection          = Reflection
 	ModuleMeta          = ModuleMeta
@@ -167,7 +168,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 				break
 
 		if value is not None:
-			result = value.read()
+			result = Directory._namespace_value(value)
 			self.__dict__[name] = result
 			self.__cached_names__.add(name)
 		elif self.__fallback__ is not None and not name.startswith('_'):
@@ -336,7 +337,13 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 		)
 
 		if is_main:
-			A.__app__ = library_class.__instance__
+			app  = library_class.__instance__
+			path = app.join('processes')
+
+			if os.path.exists(path):
+				shutil.rmtree(path)
+
+			A.__app__ = app
 
 		return library_class.__instance__
 
@@ -401,6 +408,14 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes']):
 	# ----------------------------------------------------------------------
 	def read(self, name):
 		return Directory(self, self.__path__, self.__name__).read(name)
+
+	# Create or resolve a named file in the library root.
+	# ----------------------------------------------------------------------
+	def touch(
+		self,
+		name : str  # Filename including its registered extension.
+	) -> File:
+		return Directory(self, self.__path__, self.__name__).touch(name)
 
 	# Write a file into the library root.
 	# ----------------------------------------------------------------------

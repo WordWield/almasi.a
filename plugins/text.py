@@ -18,7 +18,7 @@ from almasi import a
 
 class Text(a.Plugin):
 
-	EXTENSIONS = ('txt', 'log', 'md', 'js', 'css', 'html')
+	EXTENSIONS = ('txt', 'md', 'js', 'css', 'html')
 
 	# Resolve text file
 	# ----------------------------------------------------------------------
