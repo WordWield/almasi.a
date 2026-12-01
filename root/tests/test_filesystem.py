@@ -678,6 +678,34 @@ class TestFilesystem(a.Tester):
 			finally:
 				resource.unsubscribe()
 
+	# Keep the layer-specific test runner independent of inherited discovery.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_effective_listing_preserves_test_layers(cls):
+		with tempfile.TemporaryDirectory() as parent_root, tempfile.TemporaryDirectory() as child_root, patch.dict(sys.modules):
+			parent = cls._library('test_layer_parent', parent_root, a.A)
+			child  = cls._library('test_layer_child', child_root, type(parent))
+
+			for library, name in ((parent, 'parent'), (child, 'child')):
+				directory = library.mkdir('tests')
+				filename  = f'test_{name}.py'
+				class_name = a.String.snake_to_camel(filename.removesuffix('.py'))
+
+				with open(directory.join(filename), 'w', encoding='utf-8') as source:
+					source.write(f'''
+from almasi import a
+
+
+class {class_name}(a.Tester):
+
+	@classmethod
+	def test_one(cls):
+		assert True
+''')
+
+			assert a.Tester.run_layer(parent) == (1, 1)
+			assert a.Tester.run_layer(child) == (1, 1)
+
 	# A parent mutation must also refresh a child's previously resolved path.
 	# ----------------------------------------------------------------------
 	@classmethod
