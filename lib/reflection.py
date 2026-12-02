@@ -25,33 +25,36 @@ class Reflection(metaclass=ReflectionMeta):
 
 	# Recognize method declarations without binding or executing descriptors.
 	# ----------------------------------------------------------------------
-	@staticmethod
+	@classmethod
 	def __is_method__(
-		declaration  # Raw class attribute to classify.
-	):
-		function = declaration.__func__ if isinstance(declaration, (classmethod, staticmethod)) else declaration
+		cls,
+		name: str  # Name of the attribute to classify.
+	) -> bool:
+		result = name in cls.__signatures__
 
-		return inspect.isfunction(function)
+		if not result:
+			declaration = inspect.getattr_static(cls, name, None)
+			result      = cls._is_method_declaration(declaration)
+
+		return result
 
 	# Identify a method exposed under a public name.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def __is_public_method__(
 		cls,
-		name,        # Declared attribute name.
-		declaration  # Raw class attribute to classify.
-	):
-		return not name.startswith('_') and cls.__is_method__(declaration)
+		name: str  # Name of the attribute to classify.
+	) -> bool:
+		return not name.startswith('_') and cls.__is_method__(name)
 
 	# Identify a method reserved for internal or framework use.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def __is_private_method__(
 		cls,
-		name,        # Declared attribute name.
-		declaration  # Raw class attribute to classify.
-	):
-		return name.startswith('_') and cls.__is_method__(declaration)
+		name: str  # Name of the attribute to classify.
+	) -> bool:
+		return name.startswith('_') and cls.__is_method__(name)
 
 	# Resolve public declarations without evaluating arbitrary descriptors.
 	# ----------------------------------------------------------------------
@@ -65,7 +68,8 @@ class Reflection(metaclass=ReflectionMeta):
 			function = declaration
 
 		if (
-			self.__is_public_method__(name, declaration)
+			not name.startswith('_')
+			and self._is_method_declaration(declaration)
 			and all(getattr(function, key, None) == value for key, value in attributes.items())
 		):
 			method = declaration.__get__(self, type(self))
@@ -100,6 +104,14 @@ class Reflection(metaclass=ReflectionMeta):
 	# PRIVATE METHODS
 	# ======================================================================
 
+	# Recognize function-backed declarations without invoking descriptors.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _is_method_declaration(declaration):
+		function = declaration.__func__ if isinstance(declaration, (classmethod, staticmethod)) else declaration
+
+		return inspect.isfunction(function)
+
 	# Resolve an uncached signature in the method's defining namespace.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -110,7 +122,7 @@ class Reflection(metaclass=ReflectionMeta):
 			declaration = vars(owner)[name]
 			method      = declaration.__func__ if isinstance(declaration, (classmethod, staticmethod)) else declaration
 
-			if cls.__is_method__(declaration):
+			if cls._is_method_declaration(declaration):
 				result = getattr(method, '__signature__', None)
 
 				if not isinstance(result, dict):

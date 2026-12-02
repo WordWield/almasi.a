@@ -13,3 +13,17 @@ Failed replacement does not clear them. Strict's prepared method metadata
 remains attached to the wrapped method so it can be recovered after a cache
 clear without discarding its type contract. Arbitrary monkey-patching outside
 the reload lifecycle is not a supported cache invalidation operation.
+
+## Method classification
+
+`__is_method__(name)`, `__is_public_method__(name)` and
+`__is_private_method__(name)` accept a string attribute name on a Reflection
+class or instance and return bool. A method is an ordinary function or a
+function-backed classmethod or staticmethod. A leading underscore denotes
+private (including framework methods); other method names are public.
+Missing names and non-method attributes return False. Classification never
+binds or invokes descriptors and does not require evaluable annotations.
+An existing signature cache entry proves method membership without further
+reflection. On a cache miss, static attribute lookup is used; classification
+alone does not compute a signature. Raw declarations are not stored in the
+signature contract.

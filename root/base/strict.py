@@ -27,7 +27,7 @@ class Strict(a.Module):
 		super().__init_subclass__(**kwargs)
 
 		for name, declaration in tuple(vars(cls).items()):
-			if cls.__is_public_method__(name, declaration):
+			if cls.__is_public_method__(name):
 				is_descriptor = isinstance(declaration, (classmethod, staticmethod))
 				method        = declaration.__func__ if is_descriptor else declaration
 				signature     = cls.__get_method_signature__(name)
@@ -40,6 +40,7 @@ class Strict(a.Module):
 				if is_typed:
 					signature = cls._prepare_signature(signature)
 					wrapped   = cls._decorate_method(method, signature)
+					cls.__signatures__[name] = signature
 					setattr(cls, name, type(declaration)(wrapped) if is_descriptor else wrapped)
 				else:
 					raise TypeError(f'Incomplete annotations: {cls.__name__}.{name}')

@@ -347,6 +347,16 @@ class TestModule(a.Tester):
 
 		child = Child()
 
+		assert Child.__is_method__('first')
+		assert child.__is_public_method__('third')
+		assert Child.__is_public_method__('fourth')
+		assert Child.__is_private_method__('__get_method__')
+		assert not Child.__is_method__('dangerous')
+		assert not Child.__is_method__('missing')
+		assert not Child.__is_private_method__('first')
+		assert not Child.__is_public_method__('__get_method__')
+		assert not Child.__is_public_method__('missing')
+
 		assert child.__get_method__('first')(1) == 2
 		assert child.__get_method__('first', exposed=True) is None
 		assert child.__get_method__('second', exposed=True) == child.second
