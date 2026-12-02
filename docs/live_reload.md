@@ -85,9 +85,11 @@ class Counter(a.ReloadableSingleton):
 		return self.value
 ```
 
-The loaded source class retains its exact `a.File` and the Resource returned by file.subscribe(callback).
-A successful reload transfers these to its replacement class, without a global registry
-of observed source paths. On every notification, Reloadable compares the file's
+Each source class owns a Resource observing its own path, or None when not observed.
+A successful reload transfers the Resource to its replacement class and clears
+the previous class's reference, without a global registry of observed source paths.
+Removal ends observation and clears the class's Resource reference. Reading a
+recreated source starts observation again. On every notification, Reloadable compares the file's
 modification time with the loaded class's existing `__mtime__`. Equal times
 skip automatic reload, regardless of the event type. Explicit `__reload__()`
 remains unconditional, including when source timestamps have been preserved.
