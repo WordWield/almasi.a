@@ -54,7 +54,7 @@ class TestProcess(a.Tester):
 				assert ''.join(text for _, text in stderr.read()) == 'error'
 				assert state.read() == {'status': 'exited', 'returncode': 7}
 				assert os.path.dirname(stdout.get_path()) == os.path.dirname(state.get_path())
-				assert os.path.relpath(state.get_path(), root).split(os.sep)[:2] == ['processes', 'echo']
+				assert os.path.relpath(state.get_path(), os.path.realpath(root)).split(os.sep)[:2] == ['processes', 'echo']
 			finally:
 				process.stop()
 
