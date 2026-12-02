@@ -185,6 +185,7 @@ class TestModule(a.Tester):
 		assert example.total(1, 2, last=3) == 6
 		assert Child.call is Example.call
 		assert Example.call.__signature__ == {
+			'declaration': vars(Example)['call'],
 			'inputs': {
 				'value' : {'type': int},
 				'offset': {'type': int, 'default': 1},
@@ -270,16 +271,19 @@ class TestModule(a.Tester):
 				return self
 
 		assert Child.__get_method_signature__('echo') == {
+			'declaration': vars(Parent)['echo'],
 			'inputs': {'value': {'type': int}},
 			'output': {'type': Parent},
 		}
 		assert Child.__get_method_signature__('echo') is Child.__signatures__['echo']
 		assert Child.__signatures__ is not Parent.__signatures__
 		assert Child().__get_method_signature__('read') == {
+			'declaration': vars(Parent)['read'],
 			'inputs': {'value': {'type': int}},
 			'output': {'type': int},
 		}
 		assert Child.__get_method_signature__('static') == {
+			'declaration': vars(Parent)['static'],
 			'inputs': {'self': {'type': int}},
 			'output': {'type': int},
 		}
@@ -365,7 +369,7 @@ class TestModule(a.Tester):
 		assert child.__get_method__('third')() is Child
 		assert child.__get_method__('fourth')(3) == 3
 		assert list(child.__list_methods__(exposed=True)) == [child.second]
-		assert child.__get_method_signature__('first') == {'inputs': {'value': {}}, 'output': {}}
+		assert child.__get_method_signature__('first') == {'declaration': vars(Child)['first'], 'inputs': {'value': {}}, 'output': {}}
 
 
 	# Matching must preserve actual types instead of coercing values.

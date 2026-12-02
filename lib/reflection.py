@@ -59,7 +59,9 @@ class Reflection(metaclass=ReflectionMeta):
 	# Resolve public declarations without evaluating arbitrary descriptors.
 	# ----------------------------------------------------------------------
 	def __get_method__(self, name, **attributes):
-		declaration = inspect.getattr_static(type(self), name, None)
+		cls         = type(self)
+		signature   = cls.__signatures__.get(name)
+		declaration = signature['declaration'] if signature is not None else inspect.getattr_static(cls, name, None)
 		method      = None
 
 		if isinstance(declaration, (classmethod, staticmethod)):
@@ -154,7 +156,9 @@ class Reflection(metaclass=ReflectionMeta):
 					if annotation is not inspect.Signature.empty:
 						output['type'] = annotation
 
-					result = {'inputs': inputs, 'output': output}
+					result = {'declaration': declaration, 'inputs': inputs, 'output': output}
+				elif result.get('declaration') is not declaration:
+					result = {**result, 'declaration': declaration}
 			else:
 				raise TypeError(f'Not a method: {cls.__name__}.{name}')
 		else:

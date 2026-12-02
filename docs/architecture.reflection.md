@@ -25,5 +25,8 @@ Missing names and non-method attributes return False. Classification never
 binds or invokes descriptors and does not require evaluable annotations.
 An existing signature cache entry proves method membership without further
 reflection. On a cache miss, static attribute lookup is used; classification
-alone does not compute a signature. Raw declarations are not stored in the
-signature contract.
+alone does not compute a signature. Every signature contains the mandatory `declaration` key, holding the raw
+class attribute (function, classmethod or staticmethod) alongside `inputs`
+and `output`. Strict replaces the declaration with the installed wrapper or
+descriptor, preserving the same prepared signature. Method lookup reuses the
+cached declaration when present, otherwise performs static attribute lookup.

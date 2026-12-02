@@ -40,8 +40,11 @@ class Strict(a.Module):
 				if is_typed:
 					signature = cls._prepare_signature(signature)
 					wrapped   = cls._decorate_method(method, signature)
+					declaration = type(declaration)(wrapped) if is_descriptor else wrapped
+
+					signature['declaration'] = declaration
 					cls.__signatures__[name] = signature
-					setattr(cls, name, type(declaration)(wrapped) if is_descriptor else wrapped)
+					setattr(cls, name, declaration)
 				else:
 					raise TypeError(f'Incomplete annotations: {cls.__name__}.{name}')
 
