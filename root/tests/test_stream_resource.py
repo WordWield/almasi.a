@@ -124,3 +124,42 @@ class TestStreamResource(a.Tester):
 					assert future.result() == data[1:1025]
 
 			assert stream.read(len(data)) == data
+
+	# Observe writes from separate carriers without stale buffered reads.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_independent_carriers(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'stream_test')
+			stream    = directory.touch('data.stream')
+			other     = a.Directory(a, root, 'reopened').data
+			stream.write(b'abc')
+			assert other.read(0, 3) == b'abc'
+			other.write(b'def')
+			assert stream.read() == b'abcdef'
+			assert other.read(0, 6) == b'abcdef'
+
+			with open(stream.get_path(), 'r+b') as file:
+				file.write(b'xyz')
+
+			assert other.read(0, 3) == b'xyz'
+			assert stream.read() == b'xyzdef'
+
+	# Reopen a retained carrier after native invalidation of its file identity.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_invalidation(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'stream_test')
+			stream    = directory.touch('data.stream')
+			stream.write(b'old')
+			assert stream.read() == b'old'
+
+			with open(directory.join('replacement'), 'wb') as file:
+				file.write(b'new')
+
+			os.replace(directory.join('replacement'), stream.get_path())
+			directory.invalidate('data.stream')
+			assert stream.read() == b'new'
+			stream.write(b'!')
+			assert directory.data.read() == b'new!'

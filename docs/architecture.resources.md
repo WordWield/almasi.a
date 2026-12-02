@@ -130,8 +130,14 @@ finally:
 FileReadTracking instruments existing File read implementations including Stream
 and Log while tracking is active. Namespace access to a live object alone does
 not record a content read. Explicit reads record its physical path. File observation
-uses the normal FileManager; writes open and close the destination per operation.
-Performance on the runner must be verified separately.
+uses the normal FileManager. Stream lazily retains separate read and append
+handles, both owned by the carrier and released with it or on native invalidation.
+Reads are unbuffered, writes are flushed before returning; independent carriers
+see changes to the same file. External replacement or removal of a live file
+requires explicit native invalidation of affected namespace faces before reuse.
+On macOS the existing shared ChangeQueue batches metadata updates by path to
+make writes to open handles visible to native observers; the public subscription
+contract is unchanged. Performance on the runner must be verified separately.
 
 Process exposes stdout/stderr as Logs and state as an ordinary JSON File. See [Process](architecture.process.md).
 
