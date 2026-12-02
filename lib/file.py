@@ -10,7 +10,6 @@
 # ==============================================================================
 
 import os
-import sys
 
 from .filesystem_item import FilesystemItem
 
@@ -63,11 +62,9 @@ class File(FilesystemItem):
 			owner  = result if isinstance(result, type) else type(result)
 
 			if hasattr(owner, '__on_load__'):
-				module = sys.modules.get(owner.__module__)
-				owner.__on_load__(self)
-
-				if isinstance(result, type) and sys.modules.get(owner.__module__) is not module:
-					result = self._load_method()
+				loaded = owner.__on_load__(self)
+				if loaded is not None:
+					result = loaded
 		else:
 			result = None
 

@@ -74,6 +74,18 @@ A syntax or class-contract failure leaves the published module and namespace
 unchanged. When class reassignment fails, changed instances and direct
 subclass bases are rolled back before the error propagates.
 
+## File load hook contract
+
+`File.read()` calls the format loader once. If the loaded value's owner class
+(the value itself for a class, otherwise its type) defines `__on_load__(file)`,
+File invokes that hook with the carrier. Returning `None` preserves the original
+loaded value; any other return value replaces it, including false or empty
+values. The hook owns the choice of replacement. File does not inspect Python
+module state or perform a second load.
+
+Reloadable uses this contract to return the current class or singleton after
+synchronous initial source observation.
+
 ## Opt-in source observation
 
 A source-backed class may derive from `a.ReloadableModule` or

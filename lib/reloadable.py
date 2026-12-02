@@ -127,7 +127,7 @@ class Reloadable:
 
 		return result
 
-	# Observe the source whenever its class is realized by a file carrier.
+	# Observe the source and return the current loaded value after initial delivery.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def __on_load__(
@@ -135,6 +135,12 @@ class Reloadable:
 		file  # Python source carrier.
 	):
 		cls._observe_reload(file)
+
+		key     = cls.__dict__.get('__original_module__', cls.__module__)
+		current = sys.modules[key].__dict__[cls.__name__]
+		result  = current() if issubclass(current, Singleton) else current
+
+		return result
 
 	# Own the observation before its synchronous initial notification.
 	# ----------------------------------------------------------------------

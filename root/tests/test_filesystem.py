@@ -173,6 +173,18 @@ class TestFilesystem(a.Tester):
 		assert file.read() == 'next revision'
 		assert loader.call_count == 3
 
+	# Let a loaded value supply its replacement without another loader call.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_load_hook_replacement(cls):
+		source = type('Source', (), {'__on_load__': Mock(return_value=False)})
+		loader = Mock(return_value=source)
+		file   = a.File(a, __file__, 'almasi.source', loader)
+
+		assert file.read() is False
+		loader.assert_called_once_with()
+		source.__on_load__.assert_called_once_with(file)
+
 	# Resolve former metadata names on both root and nested faces.
 	# ----------------------------------------------------------------------
 	@classmethod
