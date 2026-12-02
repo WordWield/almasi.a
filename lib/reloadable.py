@@ -136,9 +136,10 @@ class Reloadable:
 	):
 		cls._observe_reload(file)
 
-		key     = cls.__dict__.get('__original_module__', cls.__module__)
-		current = sys.modules[key].__dict__[cls.__name__]
-		result  = current() if issubclass(current, Singleton) else current
+		class_module_key = cls.__dict__.get('__original_module__', cls.__module__)
+		cls              = sys.modules[class_module_key].__dict__[cls.__name__]
+
+		result = cls() if issubclass(cls, Singleton) else cls
 
 		return result
 
