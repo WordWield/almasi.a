@@ -11,7 +11,7 @@
 # ==============================================================================
 
 import threading
-from functools import partial
+from functools import partial, partialmethod
 
 from almasi import a
 
@@ -47,7 +47,7 @@ class FileReadTracking(a.base.Installer):
 					child = layer.__children__.get(name)
 					if child is not None: break
 
-		return child if FileReadTracking._is_data_file(child) else None
+		return child if FileReadTracking._is_data_file(child) and not isinstance(child, a.Stream) else None
 
 	# Return the cached value and report only file-backed bindings.
 	# ----------------------------------------------------------------------
@@ -114,14 +114,22 @@ class FileReadTracking(a.base.Installer):
 	# Track explicit reads and the initial load of a namespace file.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def _read_file(file):
-		result = FileReadTracking._file_read(file)
+	def _read_file(file, read, *args, **kwargs):
+		result = read(file, *args, **kwargs)
 		record = FileReadTracking._record
 
 		if record is not None and FileReadTracking._is_data_file(file):
 			record(file.get_path())
 
 		return result
+
+	# Discover native file read implementations without changing their owners.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _file_types(cls, owner):
+		yield owner
+		for child in owner.__subclasses__():
+			yield from cls._file_types(child)
 
 	# Install file descriptors only while at least one read scope is active.
 	# ----------------------------------------------------------------------
@@ -133,11 +141,13 @@ class FileReadTracking(a.base.Installer):
 				cls._descriptors       = set()
 				cls._library_getattr   = type(a).__getattr__
 				cls._directory_getattr = a.Directory.__getattr__
-				cls._file_read         = a.File.read
+				cls._file_reads        = {owner: vars(owner)['read'] for owner in cls._file_types(a.File) if 'read' in vars(owner)}
 
 				type(a).__getattr__      = cls._read_missing
 				a.Directory.__getattr__ = cls._read_missing
-				a.File.read             = cls._read_file
+
+				for owner, read in cls._file_reads.items():
+					owner.read = partialmethod(cls._read_file, read)
 
 				for namespace in tuple(a.Directory.__namespace_faces__):
 					for name in tuple(namespace.__cached_names__):
@@ -157,7 +167,11 @@ class FileReadTracking(a.base.Installer):
 
 				type(a).__getattr__      = cls._library_getattr
 				a.Directory.__getattr__ = cls._directory_getattr
-				a.File.read             = cls._file_read
+
+				for owner, read in cls._file_reads.items():
+					owner.read = read
+
+				cls._file_reads.clear()
 
 				for owner, name in cls._descriptors:
 					delattr(owner, name)

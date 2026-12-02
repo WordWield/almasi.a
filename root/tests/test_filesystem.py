@@ -251,10 +251,10 @@ class TestFilesystem(a.Tester):
 
 			plugin = a.__PLUGINS__['Json']
 			directory.write('empty.json', None)
-			with patch.object(plugin, 'load', wraps=plugin.load) as load:
+			with patch.object(plugin, 'read', wraps=plugin.read) as read:
 				assert directory.read('empty.json') is None
 				assert directory.read('empty.json') is None
-				assert load.call_count == 2
+				assert read.call_count == 2
 
 	# Reject unsupported and missing reads without interpreting another format.
 	# ----------------------------------------------------------------------
@@ -846,3 +846,22 @@ class {class_name}(a.Tester):
 				directory.read('invalid.json')
 			directory.write('invalid.json', None)
 			assert directory.read('invalid.json') is None
+
+	# Create ordinary and live files through the same native directory contract.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_touch(cls):
+		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
+			library   = cls._library('touch_files', root, a.A)
+			directory = library.mkdir('nested')
+			library.touch('settings.json').write({'ready': True})
+			assert library.settings == {'ready': True}
+
+			directory.touch('notes.txt').write('first')
+			assert directory.notes == 'first'
+			assert directory.touch('notes.txt').read() == 'first'
+
+			library.touch('data.stream').write(b'abc')
+			assert library.data.read() == b'abc'
+			directory.touch('output.log').write('ready')
+			assert directory.output.read()[0][1] == 'ready'

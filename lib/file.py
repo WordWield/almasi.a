@@ -9,6 +9,8 @@
 # Delegates: Namespace value caching to A and Directory.
 # ==============================================================================
 
+import os
+
 from .filesystem_item import FilesystemItem
 
 
@@ -41,6 +43,16 @@ class File(FilesystemItem):
 	# ----------------------------------------------------------------------
 	def is_directory(self):
 		return False
+
+	# Replace ordinary file content through its native format owner.
+	# ----------------------------------------------------------------------
+	def write(
+		self,
+		data  # Value accepted by the file's format plugin.
+	) -> None:
+		lib       = self.get_lib()
+		directory = lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
+		directory.write(self.get_name(), data)
 
 	# Invoke the format loader for every explicit read.
 	# ----------------------------------------------------------------------

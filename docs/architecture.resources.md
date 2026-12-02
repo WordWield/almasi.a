@@ -14,7 +14,7 @@ Observation is independent of data access. A Resource is a set of observed data 
 | a.services.Tracker | Scoped read/write identity collection |
 | a.installers.FileReadTracking | Temporary file-read instrumentation |
 | a.File / a.Directory | Data access and namespace identity |
-| a.Stream / a.Log | Temporary byte storage / timestamped reads |
+| a.Stream / a.Log | Named byte storage / timestamped text records |
 | a.ChangeQueue | Independent batching; see [contract](architecture.change_queue.md) |
 
 O supplies its own ObjectManager and ObjectChangeQueue; Core does not import O. Loaded direct DataManager subclasses participate through the same base contract. No additional source registry is required.
@@ -91,47 +91,53 @@ If successful collection changes dependencies, Tracker unsubscribes, replaces th
 
 FileReadTracking installs temporary properties for cached data-file namespace attributes and intercepts cold namespace and explicit File.read() access. Executable Python components (.py) are excluded from automatic read tracking, for both cached and cold access. Explicit File.subscribe(callback) and path-based Resource observation remain available for Python files. Last scope exit restores the native methods and removes installed properties. Inactive reads avoid persistent tracking descriptors. FileManager implements read tracking; filesystem write tracking is not implemented. O write tracking must collect successful local commits in the originating execution context, not remote invalidations or aborted writes; its full verification belongs to O. Handling writes committed before a subsequently failed scope remains unresolved. Computed value caching and MCP read integration are not responsibilities of Tracker.
 
-## Stream
+## Stream and Log
 
-`a.Stream(max_bytes=None)` inherits Resource. Its private temporary directory contains one real byte file, whose canonical path is its only observed identity. By default it retains the whole history. A positive integer max_bytes bounds retained bytes through circular file locations (booleans and nonpositive values rejected).
+Stream inherits File; Log inherits Stream. Neither is a Resource. Their physical
+paths are their only observed IDs. Use `directory.touch('output.stream')` or
+`lib.touch('output.log')` to create or reopen a file in its owning namespace.
+Touch does not truncate existing content. Namespace access returns the live file
+object for these two formats; ordinary files still return their values.
 
-- `write(data: bytes) -> None`: append nonempty bytes; other types raise TypeError. Writes after close raise ValueError. Empty writes do not change the stream.
-- `read(position=None, length=None) -> bytes`: read a finite available range without consuming it or waiting for future data. Position defaults to zero; length defaults to available bytes. Nonnegative integers or None, excluding bool. Reads at/beyond end return empty bytes. Expired positions raise ValueError, including default zero after it expires.
-- `start_position`, `end_position`: earliest retained inclusive and latest exclusive absolute byte positions, never wrapping. Separate property observations are not a joint atomic snapshot.
-- `close() -> None`: mark input finished, touch metadata, retain all remaining bytes and identity. Repeated close is harmless. `closed` distinguishes EOF from temporarily absent data.
+`Stream.write(data: bytes)` appends bytes. `Stream.read(position=None, length=None)`
+reads from an absolute byte offset (None means zero) to EOF or a maximum length.
+There is no retention limit, EOF state, cursor or temporary file. Empty writes
+do not change the file.
 
-Readers own independent coordinates. Read/write operations share a storage lock. On macOS, writes to a permanently open descriptor can fail to produce native change notifications. Stream compensates privately: one lazily created shared ChangeQueue batches paths with the existing 100 ms window and calls os.utime once per distinct path per batch, after byte and Log index updates. A released path is ignored; the queue retains neither Stream nor descriptor. Close touches metadata directly. Other platforms do not enqueue write-time metadata updates. All notifications use ordinary FileManager observation; no publish API or direct callback path exists. Additional latency includes the batching and native watcher windows. No exactly-once or per-write callback contract is implied.
+`Log.write(data: str)` appends one UTF-8 physical line containing a Unix timestamp,
+a tab and a JSON-escaped string terminated by LF. Embedded newlines and backslashes
+round-trip. `Log.read(position=None)` returns a list of (float timestamp, str text)
+tuples in file order; the lower bound is inclusive. Equal timestamps may repeat.
+Timestamps use the wall clock; a backward clock adjustment can produce an older
+timestamp. A trailing incomplete line is not returned. There is no secondary index.
 
 ```python
-from almasi import a
+stream = directory.touch('output.stream')
+stream.write(b'hello')
+assert stream.read(1, 2) == b'el'
 
-stream = a.Stream(max_bytes=1024 * 1024)
-stream.subscribe(print)
+log = directory.touch('output.log')
+log.write('first\nsecond')
+assert log.read()[0][1] == 'first\nsecond'
+
+subscription = log.subscribe(print)
 try:
-	stream.write(b'hello')
-	assert stream.read(0, 5) == b'hello'
-	stream.close()
-	assert stream.closed
+	log.write('next')
 finally:
-	stream.unsubscribe()
+	subscription.unsubscribe()
 ```
 
-Temporary storage is not durable or crash-transactional. Files are released with their owner, not on logical close.
-
-## Log
-
-`a.Log(max_bytes=None)` specializes Stream and inherits its write, close, byte coordinates and subscription contract. Each nonempty write adds one 16-byte index entry (Unix capture timestamp and exclusive byte end) to a second temporary file. Bounded retention also bounds the index to at most max_bytes entries. Timestamps are nondecreasing within the Log, even if the clock moves backward.
-
-`read(position=None, length=None)` returns bytes. Explicit `read(since=None)` returns all retained timestamped chunks; `read(since=timestamp)` selects chunks at or after a finite Unix timestamp (inclusive). Boolean timestamps are rejected. Byte and timestamp coordinates cannot be combined. The result is `{'log': [{'timestamp': float, 'text': str}, ...], 'last_timestamp': float | None}`. With no matches, last_timestamp is the supplied since. Equal timestamps can repeat on incremental reads; callers must account for that. Each write is one chunk, not necessarily a line or complete UTF-8 character. Text decoding uses replacement; bytes remain unchanged. A partially retained first chunk returns only surviving bytes. Timestamp selection uses binary search and reads selected bytes once under the Stream lock.
-
-```python
-from almasi import a
-
-log = a.Log()
-log.write(b'hello\n')
-result = log.read(since=None)
-assert result['log'][0]['text'] == 'hello\n'
-```
+FileReadTracking instruments existing File read implementations including Stream
+and Log while tracking is active. Namespace access to a live object alone does
+not record a content read. Explicit reads record its physical path. File observation
+uses the normal FileManager. Stream lazily retains separate read and append
+handles, both owned by the carrier and released with it or on native invalidation.
+Reads are unbuffered, writes are flushed before returning; independent carriers
+see changes to the same file. External replacement or removal of a live file
+requires explicit native invalidation of affected namespace faces before reuse.
+On macOS the existing shared ChangeQueue batches metadata updates by path to
+make writes to open handles visible to native observers; the public subscription
+contract is unchanged. Performance on the runner must be verified separately.
 
 Process exposes stdout/stderr as Logs and state as an ordinary JSON File. See [Process](architecture.process.md).
 

@@ -13,6 +13,7 @@ from fnmatch import fnmatchcase
 
 from .filesystem_item import FilesystemItem
 from .file     import File
+from .stream   import Stream
 from .imports import Imports
 
 
@@ -41,7 +42,7 @@ class Directory(FilesystemItem):
 		if value is None:
 			raise AttributeError(f'Module `{self.get_route()}.{name}` does not exist or no loading method is provided')
 
-		result = value.read()
+		result = self._namespace_value(value)
 		self.__dict__[name] = result
 		self.__cached_names__.add(name)
 
@@ -78,6 +79,12 @@ class Directory(FilesystemItem):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Return live file objects or the realized content of ordinary carriers.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _namespace_value(file):
+		return file if isinstance(file, Stream) else file.read()
 
 	# Discover exact members of each layer, allowing upper layers to shadow names.
 	# ----------------------------------------------------------------------
@@ -323,16 +330,47 @@ class Directory(FilesystemItem):
 
 		return result
 
+	# Create a local file without truncating it and return its native carrier.
+	# ----------------------------------------------------------------------
+	def touch(
+		self,
+		name : str  # Filename including its registered extension.
+	) -> File:
+		path = self._destination(name)
+		self._plugin(name)
+
+		if not os.path.isfile(path):
+			with open(path, 'ab'):
+				os.utime(path, None)
+
+			self._invalidate_children(path)
+
+		file = self.__resolve__(name)
+
+		if file is not None and file.get_path() != path:
+			self._invalidate_children(path)
+			file = self.__resolve__(name)
+
+		if isinstance(file, File) and file.get_path() == path:
+			result = file
+		else:
+			raise ValueError(f'Not a local file: {path}')
+
+		return result
+
 	# Serialize directly through the format owner.
 	# ----------------------------------------------------------------------
 	def write(self, name, value=''):
 		path   = self._destination(name)
 		plugin = self._plugin(name)
 
-		try:
-			plugin.write(path, value=value)
-		finally:
-			self._invalidate_children(path)
+		if os.path.splitext(name)[1] in ('.stream', '.log'):
+			self.touch(name).write(value)
+		else:
+			try:
+				plugin.write(path, value=value)
+			finally:
+				self._invalidate_children(path)
 
 	# Copy a regular file directly, without invoking a format plugin.
 	# ----------------------------------------------------------------------
