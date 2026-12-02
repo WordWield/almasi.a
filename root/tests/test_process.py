@@ -85,10 +85,10 @@ class TestProcess(a.Tester):
 
 			try:
 				deadline = monotonic() + 10
-				while not process.stdout.read():
+				while ''.join(text for _, text in process.stdout.read()) != 'ready\n':
 					events.get(timeout=max(0, deadline - monotonic()))
 
-				assert process.stdout.read()[0][1] == 'ready\n'
+				assert ''.join(text for _, text in process.stdout.read()) == 'ready\n'
 				with TestCase().assertRaises(subprocess.TimeoutExpired):
 					process.wait(timeout=0)
 
@@ -109,9 +109,9 @@ class TestProcess(a.Tester):
 				try:
 					process.start()
 					deadline = monotonic() + 10
-					while not process.stdout.read() and monotonic() < deadline:
+					while ''.join(text for _, text in process.stdout.read()) != 'True\n' and monotonic() < deadline:
 						sleep(0.05)
-					assert process.stdout.read()[0][1] == 'True\n'
+					assert ''.join(text for _, text in process.stdout.read()) == 'True\n'
 					process.stop(signal.SIGINT)
 					process.wait(timeout=10)
 				finally:

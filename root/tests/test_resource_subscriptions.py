@@ -50,7 +50,10 @@ class TestResourceSubscriptions(a.Tester):
 		assert not issubclass(a.FilesystemItem, a.Resource)
 		assert not issubclass(a.Directory, a.File)
 		assert a.File.subscribe is a.Directory.subscribe
-		assert issubclass(a.Stream, a.Resource)
+		assert issubclass(a.Stream, a.File)
+		assert not issubclass(a.Stream, a.Resource)
+		assert a.Stream.subscribe is a.File.subscribe
+		assert a.Log.subscribe is a.File.subscribe
 		assert issubclass(a.Log, a.Stream)
 		assert not hasattr(a, 'FilesystemResource')
 		assert not hasattr(a, 'resources')
