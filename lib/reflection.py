@@ -17,7 +17,7 @@ from .reflection_meta import ReflectionMeta
 
 class Reflection(metaclass=ReflectionMeta):
 
-	__signatures__ = None  # Per-class method signatures cached to avoid repeated reflection.
+	__signatures__ = {}  # Per-class method signatures cached to avoid repeated reflection.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
