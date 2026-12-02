@@ -40,7 +40,8 @@ class Strict(a.Module):
 					)
 
 					if is_typed:
-						wrapped = cls._decorate_method(method, signature)
+						signature = cls._prepare_signature(signature)
+						wrapped   = cls._decorate_method(method, signature)
 						setattr(cls, name, type(declaration)(wrapped) if is_descriptor else wrapped)
 					else:
 						raise TypeError(f'Incomplete annotations: {cls.__name__}.{name}')
@@ -72,6 +73,12 @@ class Strict(a.Module):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Allow subclasses to complete the declared contract before wrapping a method.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _prepare_signature(cls, signature):
+		return signature
 
 	# Preserve native binding, coroutine identity and declaration metadata.
 	# ----------------------------------------------------------------------
