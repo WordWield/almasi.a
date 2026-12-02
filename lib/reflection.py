@@ -21,6 +21,36 @@ class Reflection(metaclass=ReflectionMeta):
 	# FRAMEWORK METHODS
 	# ======================================================================
 
+	# Recognize method declarations without binding or executing descriptors.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def __is_method__(
+		declaration  # Raw class attribute to classify.
+	):
+		function = declaration.__func__ if isinstance(declaration, (classmethod, staticmethod)) else declaration
+
+		return inspect.isfunction(function)
+
+	# Identify a method exposed under a public name.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def __is_public_method__(
+		cls,
+		name,        # Declared attribute name.
+		declaration  # Raw class attribute to classify.
+	):
+		return not name.startswith('_') and cls.__is_method__(declaration)
+
+	# Identify a method reserved for internal or framework use.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def __is_private_method__(
+		cls,
+		name,        # Declared attribute name.
+		declaration  # Raw class attribute to classify.
+	):
+		return name.startswith('_') and cls.__is_method__(declaration)
+
 	# Resolve public declarations without evaluating arbitrary descriptors.
 	# ----------------------------------------------------------------------
 	def __get_method__(self, name, **attributes):
@@ -33,8 +63,7 @@ class Reflection(metaclass=ReflectionMeta):
 			function = declaration
 
 		if (
-			not name.startswith('_')
-			and inspect.isfunction(function)
+			self.__is_public_method__(name, declaration)
 			and all(getattr(function, key, None) == value for key, value in attributes.items())
 		):
 			method = declaration.__get__(self, type(self))
@@ -60,7 +89,7 @@ class Reflection(metaclass=ReflectionMeta):
 			declaration = vars(owner)[name]
 			method      = declaration.__func__ if isinstance(declaration, (classmethod, staticmethod)) else declaration
 
-			if inspect.isfunction(method):
+			if cls.__is_method__(declaration):
 				result = getattr(method, '__signature__', None)
 
 				if not isinstance(result, dict):

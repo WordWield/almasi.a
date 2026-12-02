@@ -27,24 +27,22 @@ class Strict(a.Module):
 		super().__init_subclass__(**kwargs)
 
 		for name, declaration in tuple(vars(cls).items()):
-			if not name.startswith('_'):
+			if cls.__is_public_method__(name, declaration):
 				is_descriptor = isinstance(declaration, (classmethod, staticmethod))
 				method        = declaration.__func__ if is_descriptor else declaration
+				signature     = cls.__get_method_signature__(name)
 
-				if inspect.isfunction(method):
-					signature = cls.__get_method_signature__(name)
+				is_typed = (
+					all('type' in parameter for parameter in signature['inputs'].values())
+					and 'type' in signature['output']
+				)
 
-					is_typed = (
-						all('type' in parameter for parameter in signature['inputs'].values())
-						and 'type' in signature['output']
-					)
-
-					if is_typed:
-						signature = cls._prepare_signature(signature)
-						wrapped   = cls._decorate_method(method, signature)
-						setattr(cls, name, type(declaration)(wrapped) if is_descriptor else wrapped)
-					else:
-						raise TypeError(f'Incomplete annotations: {cls.__name__}.{name}')
+				if is_typed:
+					signature = cls._prepare_signature(signature)
+					wrapped   = cls._decorate_method(method, signature)
+					setattr(cls, name, type(declaration)(wrapped) if is_descriptor else wrapped)
+				else:
+					raise TypeError(f'Incomplete annotations: {cls.__name__}.{name}')
 
 	# Validate bound arguments, including defaults and variadic values.
 	# ----------------------------------------------------------------------
