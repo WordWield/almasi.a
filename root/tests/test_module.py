@@ -273,6 +273,8 @@ class TestModule(a.Tester):
 			'inputs': {'value': {'type': int}},
 			'output': {'type': Parent},
 		}
+		assert Child.__get_method_signature__('echo') is Child.__signatures__['echo']
+		assert Child.__signatures__ is not Parent.__signatures__
 		assert Child().__get_method_signature__('read') == {
 			'inputs': {'value': {'type': int}},
 			'output': {'type': int},

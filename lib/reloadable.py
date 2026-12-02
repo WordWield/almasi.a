@@ -99,6 +99,18 @@ class Reloadable:
 
 						raise
 
+					# Discard cached signatures after successful class replacement.
+					# --------------------------------------------------------------
+					cls.__signatures__.clear()
+					new.__signatures__.clear()
+
+					pending = list(descendants)
+
+					while pending:
+						child = pending.pop()
+						child.__signatures__.clear()
+						pending.extend(type.__subclasses__(child))
+
 					# Transfer source observation to the replacement class.
 					# --------------------------------------------------------------
 					new._self_reload_resource = cls._self_reload_resource

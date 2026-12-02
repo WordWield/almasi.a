@@ -17,6 +17,8 @@ from .reflection_meta import ReflectionMeta
 
 class Reflection(metaclass=ReflectionMeta):
 
+	__signatures__ = None  # Per-class method signatures cached to avoid repeated reflection.
+
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
@@ -79,10 +81,29 @@ class Reflection(metaclass=ReflectionMeta):
 			if method is not None:
 				yield method
 
-	# Describe the class-declared method using its defining namespace.
+	# Reuse the calculated contract for repeated reflection of a method.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def __get_method_signature__(cls, name):
+	def __get_method_signature__(
+		cls,
+		name: str  # Name of the declared method.
+	) -> dict:
+		result = cls.__signatures__.get(name)
+
+		if result is None:
+			result = cls._get_method_signature(name)
+			cls.__signatures__[name] = result
+
+		return result
+
+	# ======================================================================
+	# PRIVATE METHODS
+	# ======================================================================
+
+	# Resolve an uncached signature in the method's defining namespace.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _get_method_signature(cls, name):
 		owner = next((base for base in cls.__mro__ if name in vars(base)), None)
 
 		if owner is not None:
