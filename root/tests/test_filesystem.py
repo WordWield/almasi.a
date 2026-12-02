@@ -251,10 +251,10 @@ class TestFilesystem(a.Tester):
 
 			plugin = a.__PLUGINS__['Json']
 			directory.write('empty.json', None)
-			with patch.object(plugin, 'load', wraps=plugin.load) as load:
+			with patch.object(plugin, 'read', wraps=plugin.read) as read:
 				assert directory.read('empty.json') is None
 				assert directory.read('empty.json') is None
-				assert load.call_count == 2
+				assert read.call_count == 2
 
 	# Reject unsupported and missing reads without interpreting another format.
 	# ----------------------------------------------------------------------
