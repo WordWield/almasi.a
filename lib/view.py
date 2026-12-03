@@ -3,6 +3,10 @@
 # ==============================================================================
 # PURPOSE:
 # Maintain a read-only projection of the effective filesystem namespace.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Selected values, source revisions and publication of catalog versions.
+# Delegates: Discovery to Directory, loading to File, observation to Resource.
 # ==============================================================================
 
 import logging
@@ -62,7 +66,8 @@ class View(Module):
 				key: file for key, file in self._directory._view_files()
 				if fnmatchcase(file.get_name(), self._mask)
 			}
-			removed = self._values.keys() - files.keys()
+			values  = self._values.copy()
+			removed = values.keys() - files.keys()
 			changes = {}
 
 			for key, file in files.items():
@@ -76,21 +81,24 @@ class View(Module):
 						value = file.load()
 
 						if self._is_selected_value(value):
-							changes[key]        = DataManager.CHANGED if key in self._values else DataManager.ADDED
-							self._values[key]    = value
+							changes[key]        = DataManager.CHANGED if key in values else DataManager.ADDED
+							values[key]         = value
 							self._revisions[key] = revision
-						elif key in self._values:
+						elif key in values:
 							removed.add(key)
 				except Exception:
 					logging.exception('View could not load %s', path)
 
 			for key in removed:
-				del self._values[key]
+				del values[key]
 				del self._revisions[key]
 				changes[key] = DataManager.REMOVED
 
-			if changes and self._on_change is not None:
-				self._on_change(self, changes)
+			if changes:
+				self._values = values
+
+				if self._on_change is not None:
+					self._on_change(self, changes)
 
 	# Read a selected object by its relative namespace name.
 	# ----------------------------------------------------------------------
@@ -100,7 +108,7 @@ class View(Module):
 	# Iterate over the names present when iteration starts.
 	# ----------------------------------------------------------------------
 	def __iter__(self):
-		return iter(tuple(self._values))
+		return iter(self._values)
 
 	# Count the objects currently selected.
 	# ----------------------------------------------------------------------
@@ -121,17 +129,17 @@ class View(Module):
 	):
 		return self._values.get(key, default)
 
-	# Expose the current names without exposing mutation.
+	# Retain the names of one published catalog version.
 	# ----------------------------------------------------------------------
 	def keys(self):
 		return self._values.keys()
 
-	# Expose the current selected objects.
+	# Retain the objects of one published catalog version.
 	# ----------------------------------------------------------------------
 	def values(self):
 		return self._values.values()
 
-	# Expose the current name and object pairs.
+	# Retain the name and object pairs of one published catalog version.
 	# ----------------------------------------------------------------------
 	def items(self):
 		return self._values.items()
