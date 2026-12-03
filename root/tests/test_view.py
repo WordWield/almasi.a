@@ -9,7 +9,9 @@ import gc
 import os
 import tempfile
 import weakref
-
+from functools     import partial
+from queue         import Queue
+from time          import sleep
 from unittest.mock import Mock, patch
 
 from watchfiles import Change
@@ -24,7 +26,6 @@ class TestView(a.Tester):
 	@staticmethod
 	def _publish(change, path):
 		a.services.FileManager.receive_updates({(change, path)})
-
 
 	# Verify recursive discovery, mapping operations and format precedence.
 	# ----------------------------------------------------------------------
@@ -239,3 +240,45 @@ class TestView(a.Tester):
 				directory.load('settings.json')
 
 			assert {directory.join('source.py'), directory.join('settings.json')} <= resource.observed_ids
+
+	# Capture the published mapping at the time a real event reaches the consumer.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _record(events, view, changes):
+		events.put((dict(view), dict(changes)))
+
+	# Verify live filesystem delivery without injecting events or mocking the watcher.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_watchfiles(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.live_view')
+			directory.save('settings.json', 1)
+			events = Queue()
+			view   = directory.view('*.json', partial(cls._record, events))
+
+			assert dict(view) == {'settings': 1}
+			assert events.empty()
+
+			# Resource registration precedes the asynchronous native watcher startup.
+			# ----------------------------------------------------------------------
+			sleep(0.5)
+			directory.save('settings.json', 22)
+			assert events.get(timeout=5) == (
+				{'settings': 22}, {'settings': a.DataManager.CHANGED}
+			)
+
+			nested = directory.mkdir('nested')
+			nested.save('entry.json', 3)
+			assert events.get(timeout=5) == (
+				{'settings': 22, 'nested.entry': 3}, {'nested.entry': a.DataManager.ADDED}
+			)
+
+			os.unlink(directory.join('settings.json'))
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3}, {'settings': a.DataManager.REMOVED}
+			)
+			assert dict(view) == {'nested.entry': 3}
+
+			del view
+			gc.collect()

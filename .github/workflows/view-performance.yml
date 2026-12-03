@@ -1,0 +1,137 @@
+name: Core View and file access performance
+
+on:
+  pull_request:
+    branches: [master]
+    types: [labeled]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'benchmark-tracker'
+    name: 'almasi.a: View and file access performance'
+    runs-on: self-hosted
+    steps:
+      - name: Checkout candidate Core
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: after
+      - name: Checkout baseline Core
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || 'master' }}
+          path: before
+      - name: Checkout identical loader
+        uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi
+          ref: master
+          path: loader
+      - name: Prepare isolated Python
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-view-perf.XXXXXX")"
+          echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
+          python3.11 -m venv "$ci_root/venv"
+          echo "$ci_root/venv/bin" >> "$GITHUB_PATH"
+          "$ci_root/venv/bin/python" -m pip install ./loader -r ./after/requirements.txt
+          for revision in before after; do
+            mkdir -p "$ci_root/$revision/almasi.a"
+            cp -a "$revision/a.py" "$revision/lib" "$revision/root" "$revision/plugins" "$revision/requirements.txt" "$ci_root/$revision/almasi.a/"
+          done
+      - name: Compare equivalent operations in six alternating rounds
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import statistics
+          import subprocess
+          import sys
+
+          probe = '''
+          import json
+          import os
+          import tempfile
+          import timeit
+          from almasi import a
+
+          with tempfile.TemporaryDirectory() as root:
+              directory = a.Directory(a, root, 'benchmark.files')
+              directory.mkdir('nested')
+              with open(directory.join('settings.json'), 'w') as file:
+                  json.dump({'value': 1}, file)
+              with open(directory.join('nested', 'entry.json'), 'w') as file:
+                  json.dump({'value': 2}, file)
+              with open(directory.join('handler.py'), 'w') as file:
+                  file.write('from almasi import a\\nclass Handler(a.Module):\\n\\tversion = 1\\n')
+              current = hasattr(a, 'View')
+              load = directory.load if current else directory.read
+              carrier = directory.touch('settings.json')
+              component = directory.touch('handler.py')
+              load_file = carrier.load if current else carrier.read
+              load_component = component.load if current else component.read
+              assert load_file() == directory.settings == load('settings.json')
+              assert load_component() is directory.Handler
+              stream = directory.touch('data.stream')
+              data = b'x' * 256
+
+              def measure(operation, count):
+                  return timeit.timeit(operation, number=count) * 1e6 / count
+
+              results = {
+                  'cached data attribute': measure(lambda: directory.settings, 200000),
+                  'cached class attribute': measure(lambda: directory.Handler, 200000),
+                  'semantic file load': measure(load_file, 10000),
+                  'semantic directory load': measure(lambda: load('settings.json'), 10000),
+                  'current Python class load': measure(load_component, 10000),
+                  'stream append 256 B': measure(lambda: stream.write(data), 10000),
+                  'stream range read 256 B': measure(lambda: stream.read(0, 256), 10000),
+              }
+              with a.services.Tracker.track_reads() as resource:
+                  results['tracked semantic load'] = measure(load_file, 10000)
+                  results['tracked cached attribute'] = measure(lambda: directory.settings, 200000)
+              assert carrier.get_path() in resource.observed_ids
+              if current:
+                  view = directory.view('*.json')
+                  assert dict(view) == {'settings': {'value': 1}, 'nested.entry': {'value': 2}}
+                  results['view lookup'] = measure(lambda: view['settings'], 200000)
+                  results['view construction (2 files)'] = measure(lambda: directory.view('*.json'), 100)
+              print(json.dumps(results))
+          '''
+          samples = {'before': {}, 'after': {}}
+          for index in range(6):
+              order = ('before', 'after') if index % 2 == 0 else ('after', 'before')
+              for revision in order:
+                  env = dict(os.environ, ALMASI_PATH=os.path.join(os.environ['CI_ROOT'], revision))
+                  result = subprocess.run([sys.executable, '-c', probe], env=env, capture_output=True, text=True)
+                  if result.returncode:
+                      raise RuntimeError(result.stdout + result.stderr)
+                  values = json.loads(result.stdout.strip().splitlines()[-1])
+                  print(index, revision, values, flush=True)
+                  for name, value in values.items():
+                      samples[revision].setdefault(name, []).append(value)
+
+          rows = ['| Operation | Master (µs/op) | PR (µs/op) | Delta |', '|---|---:|---:|---:|']
+          for name, values in samples['after'].items():
+              after = statistics.median(values)
+              if name in samples['before']:
+                  before = statistics.median(samples['before'][name])
+                  rows.append(f'| {name} | {before:.4f} | {after:.4f} | {(after / before - 1) * 100:+.2f}% |')
+              else:
+                  rows.append(f'| {name} | N/A | {after:.4f} | N/A |')
+          report = '\n'.join(rows)
+          print(report)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as file:
+              file.write(report + '\n')
+          PY
+      - name: Clean isolated environment
+        if: always()
+        run: |
+          if [ -n "${CI_ROOT:-}" ]; then
+            rm -rf "$CI_ROOT"
+          fi
