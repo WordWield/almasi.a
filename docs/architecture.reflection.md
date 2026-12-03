@@ -30,3 +30,7 @@ class attribute (function, classmethod or staticmethod) alongside `inputs`
 and `output`. Strict replaces the declaration with the installed wrapper or
 descriptor, preserving the same prepared signature. Method lookup reuses the
 cached declaration when present, otherwise performs static attribute lookup.
+
+Every signature also contains `is_async` (bool), determined from the underlying
+function, including classmethod and staticmethod descriptors. Strict uses this
+field to preserve coroutine invocation when decorating methods.

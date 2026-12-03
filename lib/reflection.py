@@ -156,7 +156,12 @@ class Reflection(metaclass=ReflectionMeta):
 					if annotation is not inspect.Signature.empty:
 						output['type'] = annotation
 
-					result = {'declaration': declaration, 'inputs': inputs, 'output': output}
+					result = {
+						'declaration': declaration,
+						'is_async'   : inspect.iscoroutinefunction(method),
+						'inputs'     : inputs,
+						'output'     : output
+					}
 				elif result.get('declaration') is not declaration:
 					result = {**result, 'declaration': declaration}
 			else:

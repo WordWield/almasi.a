@@ -88,7 +88,7 @@ class Strict(a.Module):
 	def _decorate_method(cls, method, signature):
 		bind = inspect.signature(method).bind
 
-		if inspect.iscoroutinefunction(method):
+		if signature['is_async']:
 			@wraps(method)
 			async def wrapped(*args, **kwargs):
 				bound = bind(*args, **kwargs)
