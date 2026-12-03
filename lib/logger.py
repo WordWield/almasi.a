@@ -88,7 +88,7 @@ class Logger(Module):
 				if match:
 					number = max(number, int(match[1]))
 			filename = f'{stem}_{number + 1:03d}{extension}'
-			directory.write(filename, record.artifact_data)
+			directory.save(filename, record.artifact_data)
 		else:
 			raise ValueError(f'Invalid artifact name: {name}')
 		return filename

@@ -58,7 +58,7 @@ class Json(a.Plugin):
 		if file_path is not None:
 			file = self.lib.File(
 				source_lib, file_path, route,
-				partial(self.read, file_path, ext),
+				partial(self.load, file_path, ext),
 				partial(os.path.getmtime, file_path)
 			)
 
@@ -66,7 +66,7 @@ class Json(a.Plugin):
 
 	# Read and decode the JSON file.
 	# ----------------------------------------------------------------------
-	def read(
+	def load(
 		self,
 		file_path,  # Physical path of the JSON file.
 		ext         # Resolved file extension.
@@ -89,7 +89,7 @@ class Json(a.Plugin):
 
 	# Serialize data into a JSON file.
 	# ----------------------------------------------------------------------
-	def write(self, path, value):
+	def save(self, path, value):
 		with open(path, 'w', encoding='utf-8') as file:
 			json.dump(value, file, indent=2, ensure_ascii=False)
 			file.write('\n')

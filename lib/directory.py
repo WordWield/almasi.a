@@ -84,7 +84,7 @@ class Directory(FilesystemItem):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _namespace_value(file):
-		return file if isinstance(file, Stream) else file.read()
+		return file if isinstance(file, (Stream, Directory)) else file.load()
 
 	# Discover exact members of each layer, allowing upper layers to shadow names.
 	# ----------------------------------------------------------------------
@@ -279,7 +279,7 @@ class Directory(FilesystemItem):
 			if child is not None and child.get_path() != path:
 				directory._invalidate_children(path)
 
-			directory = directory.__resolve__(name).read()
+			directory = directory.__resolve__(name)
 			if not isinstance(directory, Directory):
 				raise TypeError(f'Not a directory: {path}')
 
@@ -308,7 +308,7 @@ class Directory(FilesystemItem):
 					# Realize source-backed classes through the native Python carrier.
 					# --------------------------------------------------------------
 					if isinstance(candidate, type) and issubclass(candidate, self.get_lib().Module):
-						resource.read()
+						resource.load()
 
 					result.append(module)
 		else:
@@ -360,7 +360,7 @@ class Directory(FilesystemItem):
 
 	# Serialize directly through the format owner.
 	# ----------------------------------------------------------------------
-	def write(self, name, value=''):
+	def save(self, name, value=''):
 		path   = self._destination(name)
 		plugin = self._plugin(name)
 
@@ -368,7 +368,7 @@ class Directory(FilesystemItem):
 			self.touch(name).write(value)
 		else:
 			try:
-				plugin.write(path, value=value)
+				plugin.save(path, value=value)
 			finally:
 				self._invalidate_children(path)
 
@@ -429,7 +429,7 @@ class Directory(FilesystemItem):
 
 	# Read the namespace or resolve one exact child filename.
 	# ----------------------------------------------------------------------
-	def read(self, name=None):
+	def load(self, name=None):
 		result = self
 
 		if name is not None:
@@ -439,10 +439,50 @@ class Directory(FilesystemItem):
 
 			if file is not None:
 				if isinstance(file, File):
-					result = file.read()
+					result = file.load()
 				else:
 					raise IsADirectoryError(file.get_path())
 			else:
 				raise FileNotFoundError(self.join(name))
 
 		return result
+
+	# Read an exact physical filename without interpreting its format.
+	# ----------------------------------------------------------------------
+	def read(
+		self,
+		name: str,           # Exact filename, including extension.
+		binary: bool = False  # Return bytes instead of UTF-8 text.
+	) -> str | bytes:
+		path = self._destination(name)
+		file = self.__resolve__(name)
+
+		if isinstance(file, File):
+			result = File.read(file, binary) if isinstance(file, Stream) else file.read(binary)
+		elif file is None and os.path.isfile(path):
+			result = File(self.get_lib(), path, f'{self.get_route()}.{name}').read(binary)
+		else:
+			if file is None:
+				raise FileNotFoundError(path)
+			else:
+				raise IsADirectoryError(path)
+
+		return result
+
+	# Replace local physical content without requiring a registered plugin.
+	# ----------------------------------------------------------------------
+	def write(
+		self,
+		name: str,        # Exact destination filename.
+		data: str | bytes  # Physical text or bytes to store.
+	) -> None:
+		path = self._destination(name)
+
+		if isinstance(data, (str, bytes)):
+			try:
+				with open(path, 'wb' if isinstance(data, bytes) else 'w', **({} if isinstance(data, bytes) else {'encoding': 'utf-8', 'newline': ''})) as target:
+					target.write(data)
+			finally:
+				self._invalidate_children(path)
+		else:
+			raise TypeError('File content must be str or bytes')

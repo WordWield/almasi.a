@@ -57,7 +57,7 @@ class Text(a.Plugin):
 		if file_path is not None:
 			file = self.lib.File(
 				source_lib, file_path, route,
-				partial(self.read, file_path),
+				partial(self.load, file_path),
 				partial(os.path.getmtime, file_path)
 			)
 
@@ -65,7 +65,7 @@ class Text(a.Plugin):
 
 	# Read UTF-8 text from the file.
 	# ----------------------------------------------------------------------
-	def read(
+	def load(
 		self,
 		file_path  # Physical path of the UTF-8 text file.
 	):
@@ -79,7 +79,7 @@ class Text(a.Plugin):
 
 	# Write UTF-8 text.
 	# ----------------------------------------------------------------------
-	def write(self, path, value):
+	def save(self, path, value):
 		if isinstance(value, str):
 			with open(path, 'w', encoding='utf-8') as file:
 				file.write(value)

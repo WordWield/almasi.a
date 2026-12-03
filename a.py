@@ -406,8 +406,13 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 
 	# Read an exact filename through the root namespace.
 	# ----------------------------------------------------------------------
-	def read(self, name):
-		return Directory(self, self.__path__, self.__name__).read(name)
+	def load(self, name):
+		return Directory(self, self.__path__, self.__name__).load(name)
+
+	# Read the physical content of an exact root filename.
+	# ----------------------------------------------------------------------
+	def read(self, name, binary=False):
+		return Directory(self, self.__path__, self.__name__).read(name, binary)
 
 	# Create or resolve a named file in the library root.
 	# ----------------------------------------------------------------------
@@ -419,8 +424,13 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 
 	# Write a file into the library root.
 	# ----------------------------------------------------------------------
-	def write(self, name, value):
-		Directory(self, self.__path__, self.__name__).write(name, value)
+	def save(self, name, value):
+		Directory(self, self.__path__, self.__name__).save(name, value)
+
+	# Store physical text or bytes at an exact root filename.
+	# ----------------------------------------------------------------------
+	def write(self, name, data):
+		Directory(self, self.__path__, self.__name__).write(name, data)
 
 	# Copy file bytes into the library root.
 	# ----------------------------------------------------------------------

@@ -46,17 +46,17 @@ class File(FilesystemItem):
 
 	# Replace ordinary file content through its native format owner.
 	# ----------------------------------------------------------------------
-	def write(
+	def save(
 		self,
 		data  # Value accepted by the file's format plugin.
 	) -> None:
 		lib       = self.get_lib()
 		directory = lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
-		directory.write(self.get_name(), data)
+		directory.save(self.get_name(), data)
 
-	# Invoke the format loader for every explicit read.
+	# Obtain the interpreted object through the file's format loader.
 	# ----------------------------------------------------------------------
-	def read(self):
+	def load(self):
 		if self._load_method is not None:
 			result = self._load_method()
 			owner  = result if isinstance(result, type) else type(result)
@@ -70,3 +70,24 @@ class File(FilesystemItem):
 
 		return result
 
+
+	# Return the physical file content without invoking its format loader.
+	# ----------------------------------------------------------------------
+	def read(
+		self,
+		binary: bool = False  # Return bytes instead of UTF-8 text.
+	) -> str | bytes:
+		with open(self.get_path(), 'rb' if binary else 'r', **({} if binary else {'encoding': 'utf-8', 'newline': ''})) as source:
+			result = source.read()
+
+		return result
+
+	# Replace physical content without serializing it through a plugin.
+	# ----------------------------------------------------------------------
+	def write(
+		self,
+		data: str | bytes  # Physical text or bytes to store.
+	) -> None:
+		lib       = self.get_lib()
+		directory = lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
+		directory.write(self.get_name(), data)

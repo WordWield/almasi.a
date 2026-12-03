@@ -37,7 +37,7 @@ class Bytes(a.Plugin):
 				if os.path.splitext(candidate)[1].lstrip('.') in self.EXTENSIONS and os.path.isfile(path):
 					file = self.lib.File(
 						source_lib, path, f'{parent_route}.{name}',
-						partial(self.read, path),
+						partial(self.load, path),
 						partial(os.path.getmtime, path),
 					)
 					break
@@ -47,7 +47,7 @@ class Bytes(a.Plugin):
 
 	# Return the original bytes without decoding or conversion.
 	# ----------------------------------------------------------------------
-	def read(
+	def load(
 		self,
 		path  # Physical path of the binary file.
 	):
@@ -57,7 +57,7 @@ class Bytes(a.Plugin):
 
 	# Let Directory own atomic publication and carrier invalidation.
 	# ----------------------------------------------------------------------
-	def write(self, path, value):
+	def save(self, path, value):
 		if isinstance(value, bytes):
 			with open(path, 'wb') as file:
 				file.write(value)

@@ -63,7 +63,7 @@ class Process:
 	# Replace the state snapshot without exposing partially serialized JSON.
 	# ----------------------------------------------------------------------
 	def _write_state(self, status, returncode):
-		self._directory.write('pending.json', {'status': status, 'returncode': returncode})
+		self._directory.save('pending.json', {'status': status, 'returncode': returncode})
 		os.replace(self._directory.join('pending.json'), self._state.get_path())
 
 	# Drain each pipe independently so neither can block the other.
