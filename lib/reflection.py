@@ -59,9 +59,7 @@ class Reflection(metaclass=ReflectionMeta):
 	# Resolve public declarations without evaluating arbitrary descriptors.
 	# ----------------------------------------------------------------------
 	def __get_method__(self, name, **attributes):
-		cls         = type(self)
-		signature   = cls.__signatures__.get(name)
-		declaration = signature['declaration'] if signature is not None else inspect.getattr_static(cls, name, None)
+		declaration = inspect.getattr_static(type(self), name, None)
 		method      = None
 
 		if isinstance(declaration, (classmethod, staticmethod)):
@@ -125,6 +123,13 @@ class Reflection(metaclass=ReflectionMeta):
 			method      = declaration.__func__ if isinstance(declaration, (classmethod, staticmethod)) else declaration
 
 			if cls._is_method_declaration(declaration):
+				if isinstance(declaration, classmethod):
+					declaration_type = 'classmethod'
+				elif isinstance(declaration, staticmethod):
+					declaration_type = 'staticmethod'
+				else:
+					declaration_type = 'instancemethod'
+
 				result = getattr(method, '__signature__', None)
 
 				if not isinstance(result, dict):
@@ -134,7 +139,7 @@ class Reflection(metaclass=ReflectionMeta):
 					parameters = tuple(signature.parameters.values())
 					inputs     = {}
 
-					if not isinstance(declaration, staticmethod):
+					if declaration_type != 'staticmethod':
 						parameters = parameters[1:]
 
 					for parameter in parameters:
@@ -157,13 +162,13 @@ class Reflection(metaclass=ReflectionMeta):
 						output['type'] = annotation
 
 					result = {
-						'declaration': declaration,
+						'declaration': declaration_type,
 						'is_async'   : inspect.iscoroutinefunction(method),
 						'inputs'     : inputs,
 						'output'     : output
 					}
-				elif result.get('declaration') is not declaration:
-					result = {**result, 'declaration': declaration}
+				elif result['declaration'] != declaration_type:
+					result = {**result, 'declaration': declaration_type}
 			else:
 				raise TypeError(f'Not a method: {cls.__name__}.{name}')
 		else:

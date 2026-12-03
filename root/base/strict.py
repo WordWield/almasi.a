@@ -28,9 +28,9 @@ class Strict(a.Module):
 
 		for name, declaration in tuple(vars(cls).items()):
 			if cls.__is_public_method__(name):
-				is_descriptor = isinstance(declaration, (classmethod, staticmethod))
-				method        = declaration.__func__ if is_descriptor else declaration
 				signature     = cls.__get_method_signature__(name)
+				is_descriptor = signature['declaration'] != 'instancemethod'
+				method        = declaration.__func__ if is_descriptor else declaration
 
 				is_typed = (
 					all('type' in parameter for parameter in signature['inputs'].values())
@@ -42,7 +42,6 @@ class Strict(a.Module):
 					wrapped   = cls._decorate_method(method, signature)
 					declaration = type(declaration)(wrapped) if is_descriptor else wrapped
 
-					signature['declaration'] = declaration
 					cls.__signatures__[name] = signature
 					setattr(cls, name, declaration)
 				else:
