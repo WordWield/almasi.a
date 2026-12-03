@@ -86,6 +86,12 @@ extend_child = extend_parent.extend('extend_child')
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_decorator_namespace(cls):
+		# Keep canonical Core modules outside the disposable library scope.
+		# --------------------------------------------------------------
+		annotation = a.Annotation
+		strict     = a.base.Strict
+		decorator  = a.base.Decorator
+
 		with cls._runtime() as root:
 			parent_dir = cls._source(root, 'decorator_parent', '''from almasi import a
 
@@ -131,13 +137,15 @@ class LocalMark(a.base.Decorator):
 			child  = importlib.import_module('decorator_child')
 			parent = importlib.import_module('decorator_parent')
 
+			assert parent.Annotation is annotation
+			assert issubclass(parent.mark, decorator)
 			assert parent.mark is parent.decorators.Mark
 			assert child.mark is child.decorators.Mark is parent.mark
 			assert child.local_mark is child.decorators.LocalMark
 			assert not hasattr(parent, 'local_mark')
 			assert not hasattr(parent, 'ordinary')
 
-			class Example(a.base.Strict):
+			class Example(strict):
 
 				@child.mark
 				def bare(self, value: int) -> int:
