@@ -151,7 +151,7 @@ class Reloadable:
 		class_module_key = cls.__dict__.get('__original_module__', cls.__module__)
 		cls              = sys.modules[class_module_key].__dict__[cls.__name__]
 
-		result = cls() if issubclass(cls, Singleton) else cls
+		result = cls.__instance__ if issubclass(cls, Singleton) else cls
 
 		return result
 
@@ -177,7 +177,7 @@ class Reloadable:
 		elif os.path.isfile(path):
 			try:
 				if os.path.getmtime(path) != current.__mtime__:
-					target  = current() if issubclass(current, Singleton) else current
+					target  = current.__instance__ if issubclass(current, Singleton) else current
 					fresh   = target.__reload__()
 					current = type(fresh) if isinstance(fresh, Singleton) else fresh
 

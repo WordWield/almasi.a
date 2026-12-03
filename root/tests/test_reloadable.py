@@ -83,6 +83,40 @@ class TestReloadable(a.Tester):
 				assert subscription.callback is None
 				del type(service).__reload_callback__
 
+	# Load and observe a singleton without invoking its constructor a second time.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_constructor_once_on_load_and_reload(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__, prefix='__reloadable_') as path:
+			file_path = os.path.join(path, 'counter.py')
+			source    = (
+				'from almasi import a\nclass Counter(a.ReloadableSingleton):\n'
+				'\tdef __init__(self):\n\t\tself.calls = getattr(self, \'calls\', 0) + 1\n'
+				'\tversion = 1\n'
+			)
+			with open(file_path, 'w', encoding='utf-8') as stream:
+				stream.write(source)
+
+			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				service = directory.Counter
+				try:
+					assert service.calls == 1
+					previous = type(service)
+
+					with open(file_path, 'w', encoding='utf-8') as stream:
+						stream.write(source.replace('version = 1', 'version = 2'))
+
+					os.utime(file_path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
+					cls._change(file_path)
+
+					assert type(service) is not previous
+					assert service.version == 2
+					assert service.calls == 1
+				finally:
+					type(service)._self_reload_resource.unsubscribe()
+
 	# Report initialized instances and retain class-specific listeners after reload.
 	# ----------------------------------------------------------------------
 	@classmethod
