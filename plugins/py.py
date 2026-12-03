@@ -19,30 +19,21 @@ class Py(a.Plugin):
 	# Resolve a source filename and its corresponding Almasi class name.
 	# ----------------------------------------------------------------------
 	def __resolve__(self, name, parent_path, parent_route):
-		path       = None
-		class_name = None
-		route      = None
+		path = class_name = route = None
+		stem, extension = os.path.splitext(name)
+		names = [name] if extension else [
+			f'{self.lib.String.camel_to_snake(stem)}.{ext}' for ext in self.EXTENSIONS
+		]
 
-		# bar.py /mypath/foo a
-		# - - - - - - - - - - - - - - - - - - - - 
-		try_path = os.path.join(parent_path, name)
-		if os.path.isfile(try_path) and os.path.splitext(name)[1].lstrip('.') in self.EXTENSIONS:
-			class_name = self.lib.String.snake_to_camel(os.path.splitext(name)[0])
-			path       = try_path
+		for candidate in names:
+			stem, extension = os.path.splitext(candidate)
+			source = os.path.join(parent_path, candidate)
 
-		# Bar /mypath/foo a
-		# - - - - - - - - - - - - - - - - - - - - 
-		elif not os.path.splitext(name)[1]:
-			module_name = self.lib.String.camel_to_snake(name)
-			for ext in self.EXTENSIONS:
-				try_path = os.path.join(parent_path, f'{module_name}.{ext}')
-				if os.path.isfile(try_path):
-					class_name = self.lib.String.snake_to_camel(module_name)
-					path       = try_path
-					break
-
-		if class_name is not None:
-			route = f'{parent_route}.{class_name}'
+			if extension.lstrip('.') in self.EXTENSIONS and os.path.isfile(source):
+				path       = source
+				class_name = self.lib.String.snake_to_camel(stem)
+				route      = f'{parent_route}.{class_name}'
+				break
 
 		return path, class_name, route
 

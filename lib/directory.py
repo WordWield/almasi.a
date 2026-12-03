@@ -105,12 +105,13 @@ class Directory(FilesystemItem):
 	# Find a child using library and plugin precedence, without caching it.
 	# ----------------------------------------------------------------------
 	def _resolve_child(self, name, effective=False):
-		lib   = self.get_namespace() if effective else self.get_lib()
-		value = None
+		lib     = self.get_namespace() if effective else self.get_lib()
+		is_fork = lib._is_fork()
+		value   = None
 
 		for instance, path, is_root in self._iter_layers(effective):
-			owner  = lib if lib._is_fork() or not is_root else instance
-			source = lib if lib._is_fork() else instance
+			owner  = lib if is_fork or not is_root else instance
+			source = lib if is_fork else instance
 			value  = owner.__resolve__(name, path, self.get_route(), source_lib=source)
 
 			if value is not None:
@@ -121,7 +122,11 @@ class Directory(FilesystemItem):
 
 	# Locate the same directory in every applicable library, even if absent.
 	# ----------------------------------------------------------------------
-	def _layer_paths(self, effective=False):
+	def _iter_layers(
+		self,
+		effective = False,
+		existing  = True
+	):
 		path = self.get_path()
 		lib  = self.get_lib()
 
@@ -133,18 +138,14 @@ class Directory(FilesystemItem):
 				library  = self.get_namespace() if effective else instance
 
 				for layer in library.__instances__():
-					yield layer, os.path.realpath(os.path.join(layer.__path__, relative)), relative == '.'
+					candidate = os.path.realpath(os.path.join(layer.__path__, relative))
+					if not existing or os.path.isdir(candidate):
+						yield layer, candidate, relative == '.'
 
 				break
 		else:
-			yield lib, path, False
-
-	# Only existing directories can supply namespace members.
-	# ----------------------------------------------------------------------
-	def _iter_layers(self, effective=False):
-		for instance, path, is_root in self._layer_paths(effective):
-			if os.path.isdir(path):
-				yield instance, path, is_root
+			if not existing or os.path.isdir(path):
+				yield lib, path, False
 
 	# Accept one visible basename and refuse symbolic-link destinations.
 	# ----------------------------------------------------------------------
@@ -504,8 +505,10 @@ class Directory(FilesystemItem):
 		path = self._destination(name)
 
 		if isinstance(data, (str, bytes)):
+			binary = isinstance(data, bytes)
+
 			try:
-				with open(path, 'wb' if isinstance(data, bytes) else 'w', encoding=None if isinstance(data, bytes) else 'utf-8', newline=None if isinstance(data, bytes) else '') as target:
+				with open(path, 'wb' if binary else 'w', encoding=None if binary else 'utf-8', newline=None if binary else '') as target:
 					target.write(data)
 			finally:
 				self._invalidate_children(path)
@@ -556,7 +559,7 @@ class Directory(FilesystemItem):
 	def _view_roots(self):
 		roots = set()
 
-		for _, path, _ in self._layer_paths(effective=True):
+		for _, path, _ in self._iter_layers(effective=True, existing=False):
 			while not os.path.isdir(path):
 				path = os.path.dirname(path)
 

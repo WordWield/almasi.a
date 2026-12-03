@@ -49,11 +49,6 @@ class View(Module):
 		if view is not None:
 			view._update()
 
-	# Select physical carriers before invoking their format loaders.
-	# ----------------------------------------------------------------------
-	def _is_selected_file(self, file):
-		return fnmatchcase(file.get_name(), self._mask)
-
 	# Accept every successfully interpreted value in an ordinary View.
 	# ----------------------------------------------------------------------
 	def _is_selected_value(self, value):
@@ -65,7 +60,7 @@ class View(Module):
 		with self._lock:
 			files = {
 				key: file for key, file in self._directory._view_files()
-				if self._is_selected_file(file)
+				if fnmatchcase(file.get_name(), self._mask)
 			}
 			removed = self._values.keys() - files.keys()
 			changes = {}
@@ -81,7 +76,7 @@ class View(Module):
 						value = file.load()
 
 						if self._is_selected_value(value):
-							changes[key]         = DataManager.CHANGED if key in self._values else DataManager.ADDED
+							changes[key]        = DataManager.CHANGED if key in self._values else DataManager.ADDED
 							self._values[key]    = value
 							self._revisions[key] = revision
 						elif key in self._values:

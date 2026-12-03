@@ -168,30 +168,24 @@ class Reloadable:
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _reload_if_changed(cls, changes):
-		key     = cls.__dict__.get('__original_module__', cls.__module__)
-		module  = sys.modules[key]
-		current = module.__dict__[cls.__name__]
-		path    = os.path.realpath(module.__file__)
-
-		if changes.get(path) == DataManager.REMOVED:
-			current._self_reload_resource = None
-		elif os.path.isfile(path):
-			try:
-				current._reload_source()
-			except Exception:
-				logging.exception('Reloadable source update failed: %s', path)
+		try:
+			cls._reload_source(removed=DataManager.REMOVED in changes.values())
+		except Exception:
+			logging.exception('Reloadable source update failed: %s', cls.__route__)
 
 	# Apply a source revision once, regardless of which observer requests it.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _reload_source(cls):
+	def _reload_source(cls, removed=False):
 		with Imports._source_lock:
 			key     = cls.__dict__.get('__original_module__', cls.__module__)
 			module  = sys.modules[key]
 			current = module.__dict__[cls.__name__]
 			path    = os.path.realpath(module.__file__)
 
-			if os.path.getmtime(path) != current.__mtime__:
+			if removed:
+				current._self_reload_resource = None
+			elif os.path.getmtime(path) != current.__mtime__:
 				target = current.__instance__ if issubclass(current, Singleton) else current
 				fresh  = target.__reload__()
 				current = type(fresh) if isinstance(fresh, Singleton) else fresh
