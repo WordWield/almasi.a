@@ -155,9 +155,9 @@ class Counter(almasi_fork_fixture.ReloadableSingleton):
 			assert original.get_lib() is library
 			assert isolated.get_lib() is fork
 			assert original is not isolated
-			assert original.read() is library.services.Counter
-			assert isolated.read() is fork.services.Counter
-			assert original.read() is not isolated.read()
+			assert original.load() is library.services.Counter
+			assert isolated.load() is fork.services.Counter
+			assert original.load() is not isolated.load()
 
 	# Bind ordinary imports and eval() to the current fork's module globals.
 	# ----------------------------------------------------------------------
@@ -228,7 +228,7 @@ class Counter(almasi_fork_fixture.ReloadableSingleton):
 			library.settings = 'explicit settings'
 			assert library.settings == 'explicit settings'
 
-			library.write('remote.json', 21)
+			library.save('remote.json', 21)
 			assert library.remote == 21
 
 			fork = library.fork('isolated_fallback')

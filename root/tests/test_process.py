@@ -43,7 +43,7 @@ class TestProcess(a.Tester):
 				stdout = process.stdout
 				stderr = process.stderr
 				state  = process.state
-				assert state.read() == {'status': 'running', 'returncode': None}
+				assert state.load() == {'status': 'running', 'returncode': None}
 				assert process.stdin.write(b'input') == 5
 				process.stdin.close()
 				assert process.wait(timeout=10) == 7
@@ -52,7 +52,7 @@ class TestProcess(a.Tester):
 				assert process.state is state
 				assert ''.join(text for _, text in stdout.read()) == 'input'
 				assert ''.join(text for _, text in stderr.read()) == 'error'
-				assert state.read() == {'status': 'exited', 'returncode': 7}
+				assert state.load() == {'status': 'exited', 'returncode': 7}
 				assert os.path.dirname(stdout.get_path()) == os.path.dirname(state.get_path())
 				assert os.path.relpath(state.get_path(), os.path.realpath(root)).split(os.sep)[:2] == ['processes', 'echo']
 			finally:
@@ -94,7 +94,7 @@ class TestProcess(a.Tester):
 
 				process.stop()
 				assert process.wait(timeout=10) != 0
-				assert process.state.read()['status'] == 'exited'
+				assert process.state.load()['status'] == 'exited'
 			finally:
 				process.stop()
 				subscription.unsubscribe()
@@ -159,5 +159,5 @@ class TestProcess(a.Tester):
 			path  = state.get_path()
 			del process
 
-			assert state.read() == {'status': 'exited', 'returncode': 0}
+			assert state.load() == {'status': 'exited', 'returncode': 0}
 			assert os.path.isfile(path)

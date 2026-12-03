@@ -1,0 +1,284 @@
+# ==============================================================================
+# TEST VIEW
+# ==============================================================================
+# PURPOSE:
+# Verify effective namespace projections, source replacement and observation lifetime.
+# ==============================================================================
+
+import gc
+import os
+import tempfile
+import weakref
+from functools     import partial
+from queue         import Queue
+from time          import sleep
+from unittest.mock import Mock, patch
+
+from watchfiles import Change
+
+from almasi import a
+
+
+class TestView(a.Tester):
+
+	# Deliver a deterministic event through the native source matcher.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _publish(change, path):
+		a.services.FileManager.receive_updates({(change, path)})
+
+	# Verify recursive discovery, mapping operations and format precedence.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_mapping(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__) as root:
+			directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
+			directory.save('settings.json', {'enabled': True})
+			directory.save('settings.txt', 'shadowed')
+			directory.mkdir('nested').save('other.json', None)
+			directory.save('notes.txt', 'excluded')
+
+			callback = Mock()
+			view     = directory.view('*.json', callback)
+			expected = {'settings': {'enabled': True}, 'nested.other': None}
+
+			assert isinstance(view, a.View)
+			assert not isinstance(view, a.Resource)
+			assert dict(view) == expected
+			assert set(view) == set(expected)
+			assert len(view) == 2
+			assert 'settings' in view
+			assert view.get('missing', 7) == 7
+			assert view.get('nested.other', 7) is None
+			assert dict(view.items()) == expected
+			assert set(view.keys()) == set(expected)
+			assert list(view.values()) == list(dict(view).values())
+			callback.assert_not_called()
+
+	# Retain valid data on failure and publish additions and removals after loading.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_changes(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__) as root:
+			directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
+			path      = directory.join('settings.json')
+			directory.save('settings.json', 1)
+
+			callback = Mock()
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				view = directory.view('*.json', callback)
+				directory.write('settings.json', '{')
+				cls._publish(Change.modified, path)
+				assert view['settings'] == 1
+				callback.assert_not_called()
+
+				directory.save('settings.json', 22)
+				cls._publish(Change.modified, path)
+				assert view['settings'] == 22
+				callback.assert_called_once_with(view, {'settings': a.DataManager.CHANGED})
+
+				callback.reset_mock()
+				nested = directory.mkdir('nested')
+				nested.save('new.json', 3)
+				cls._publish(Change.added, nested.join('new.json'))
+				assert view['nested.new'] == 3
+				callback.assert_called_once_with(view, {'nested.new': a.DataManager.ADDED})
+
+				callback.reset_mock()
+				os.unlink(path)
+				cls._publish(Change.deleted, path)
+				assert 'settings' not in view
+				callback.assert_called_once_with(view, {'settings': a.DataManager.REMOVED})
+
+				callback.reset_mock()
+
+	# Observe the namespace winner across inherited additions and overrides.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_inheritance(cls):
+		with tempfile.TemporaryDirectory() as parent_root, tempfile.TemporaryDirectory() as child_root:
+			parent = a.tests.TestFilesystem._library('view_parent', parent_root, a.A)
+			child  = a.tests.TestFilesystem._library('view_child', child_root, type(parent))
+			base   = parent.mkdir('components')
+			local  = child.mkdir('components')
+
+			base.save('entry.json', 1)
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				callback = Mock()
+				view     = local.view('*.json', callback)
+				assert dict(view) == {'entry': 1}
+
+				local.save('entry.json', 2)
+				cls._publish(Change.added, local.join('entry.json'))
+				assert view['entry'] == 2
+				callback.assert_called_once_with(view, {'entry': a.DataManager.CHANGED})
+
+				callback.reset_mock()
+				base.save('entry.json', 33)
+				cls._publish(Change.modified, base.join('entry.json'))
+				assert view['entry'] == 2
+				callback.assert_not_called()
+
+				os.unlink(local.join('entry.json'))
+				cls._publish(Change.deleted, local.join('entry.json'))
+				assert view['entry'] == 33
+				callback.assert_called_once_with(view, {'entry': a.DataManager.CHANGED})
+
+				callback.reset_mock()
+				base.mkdir('new_branch').save('inherited.json', 4)
+				cls._publish(Change.added, base.join('new_branch', 'inherited.json'))
+				assert view['new_branch.inherited'] == 4
+				callback.assert_called_once_with(view, {'new_branch.inherited': a.DataManager.ADDED})
+
+				callback.reset_mock()
+
+	# Keep the observation alive exactly as long as its consumer retains the view.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_lifetime(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__) as root:
+			directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				first     = directory.view('*.json')
+				second    = directory.view('*.json')
+				reference = weakref.ref(first)
+				resource  = first._resource
+
+				del first
+				gc.collect()
+
+				assert reference() is None
+				assert resource not in a.DataManager._resources
+				assert second._resource in a.DataManager._resources
+
+	# Preserve singleton state and replace ordinary classes in either delivery order.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_module_reload(cls):
+		for view_first in (True, False):
+			with tempfile.TemporaryDirectory(dir=a.__path__) as root:
+				directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
+				source    = 'from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 1\n'
+				ordinary  = 'from almasi import a\nclass Handler(a.Module):\n\tversion = 1\n'
+				directory.write('counter.py', source)
+				directory.write('handler.py', ordinary)
+				directory.write('unrelated.txt', 'ignored')
+
+				with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+					if not view_first:
+						service = directory.load('counter.py')
+
+					callback = Mock()
+					view     = directory.view_modules(a.Module, callback)
+					service  = view['counter']
+					previous = type(service)
+					handler  = view['handler']
+					service.state = 17
+					seen = []
+					previous.__on_reload__(seen.append)
+
+					try:
+						assert isinstance(view, a.ModuleView)
+						assert set(view) == {'counter', 'handler'}
+
+						directory.write('counter.py', source.replace('version = 1', 'version = 2'))
+						path = directory.join('counter.py')
+						os.utime(path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
+						cls._publish(Change.modified, path)
+
+						assert view['counter'] is service
+						assert type(service) is not previous
+						assert service.version == 2
+						assert service.state == 17
+						assert seen == [service]
+						callback.assert_called_once_with(view, {'counter': a.DataManager.CHANGED})
+
+						callback.reset_mock()
+						directory.write('handler.py', ordinary.replace('version = 1', 'version = 2'))
+						path = directory.join('handler.py')
+						os.utime(path, (handler.__mtime__ + 2, handler.__mtime__ + 2))
+						cls._publish(Change.modified, path)
+
+						assert view['handler'] is not handler
+						assert view['handler'].version == 2
+						callback.assert_called_once_with(view, {'handler': a.DataManager.CHANGED})
+					finally:
+						callback.reset_mock()
+						type(service)._self_reload_resource.unsubscribe()
+
+	# Separate raw access from plugin interpretation at the three native levels.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_file_access(cls):
+		with tempfile.TemporaryDirectory() as root:
+			library   = a.tests.TestFilesystem._library('view_access', root, a.A)
+			directory = library.mkdir('data')
+			library.write('settings.json', '{"value": 1}')
+			directory.save('settings.json', {'value': 2})
+			file = directory.touch('settings.json')
+
+			assert library.read('settings.json') == '{"value": 1}'
+			assert library.load('settings.json') == {'value': 1}
+			assert directory.load('settings.json') == {'value': 2}
+			assert file.load() == {'value': 2}
+			assert file.read(binary=True) == directory.read('settings.json', binary=True)
+
+			file.write('{"value": 3}')
+			assert file.load() == {'value': 3}
+			file.save({'value': 4})
+			assert directory.load('settings.json') == {'value': 4}
+
+			directory.write('source.py', 'from almasi import a\nclass Source(a.Module):\n\tversion = 1\n')
+
+			with a.services.Tracker.track_reads() as resource:
+				directory.load('source.py')
+				assert directory.join('source.py') not in resource.observed_ids
+				assert 'class Source' in directory.read('source.py')
+				directory.load('settings.json')
+
+			assert {directory.join('source.py'), directory.join('settings.json')} <= resource.observed_ids
+
+	# Capture the published mapping at the time a real event reaches the consumer.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _record(events, view, changes):
+		events.put((dict(view), dict(changes)))
+
+	# Verify live filesystem delivery without injecting events or mocking the watcher.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_watchfiles(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.live_view')
+			directory.save('settings.json', 1)
+			events = Queue()
+			view   = directory.view('*.json', partial(cls._record, events))
+
+			assert dict(view) == {'settings': 1}
+			assert events.empty()
+
+			# Resource registration precedes the asynchronous native watcher startup.
+			# ----------------------------------------------------------------------
+			sleep(0.5)
+			directory.save('settings.json', 22)
+			assert events.get(timeout=5) == (
+				{'settings': 22}, {'settings': a.DataManager.CHANGED}
+			)
+
+			nested = directory.mkdir('nested')
+			nested.save('entry.json', 3)
+			assert events.get(timeout=5) == (
+				{'settings': 22, 'nested.entry': 3}, {'nested.entry': a.DataManager.ADDED}
+			)
+
+			os.unlink(directory.join('settings.json'))
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3}, {'settings': a.DataManager.REMOVED}
+			)
+			assert dict(view) == {'nested.entry': 3}
+
+			del view
+			gc.collect()

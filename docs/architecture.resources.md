@@ -46,7 +46,12 @@ Global identity uniqueness is a required invariant. Different O forks can curren
 
 File and Directory inherit FilesystemItem, not Resource. A carrier's get_path() is its real, absolute physical path. get_lib(), get_route() and get_namespace() preserve supplying library, logical route and effective namespace. These coordinates are not alternative observation IDs.
 
-`File.read()` invokes its loader on each explicit read; a carrier without a loader returns None. `Directory.read(name)` reads an exact filename; `Directory.read()` returns the directory face. Namespace attribute access may reuse realized values, including None. Native mutations invalidate affected namespace bindings, but observation does not promise automatic cache refresh for external edits. Explicit reads of ordinary data files retrieve current contents; Python module identity remains governed by its loader and sys.modules. File.load() is removed. The built-in Bytes, Json and Text plugins expose read() rather than load(); their bound read callbacks are passed to File. Their argument and result semantics are unchanged.
+Physical access and format interpretation are separate operations. See the
+[File access and View contract](future.view.md) for signatures, examples and
+lifecycle constraints. Namespace attributes still expose interpreted ordinary
+objects and live Stream/Log carriers. Native mutations invalidate affected
+namespace bindings; external edits do not guarantee refresh of ordinary cached
+attributes. Use a View to observe the current effective namespace.
 
 `Directory.list(mask='*', recursive=False)` returns discovered carriers matching the basename glob, optionally traversing descendants even when a directory name itself does not match. Iteration and listing discover physical entries across the supplying library's inherited directory layers using native resolution. A directory name or a file basename without its extension in a higher layer hides the same name in lower layers, including across file formats and carrier types. Distinct exact filenames within the winning layer remain discoverable. A resolved carrier must correspond to the physical entry being enumerated; extensionless lookup aliases do not introduce extra entries. Explicit exact-filename reads retain their existing resolution contract. External directories retain physical listing. Iterating a library itself and running the tests of one library layer retain their local-only discovery contracts. Initial subscription discovery uses the same effective listing; inherited files retain their physical observation IDs. `File.subscribe(callback)` and `Directory.subscribe(callback)` return a newly subscribed Resource. A File observes its own path; a Directory initially observes its path and discovered descendants. Directory owns listing. Independent subscriptions may be created by calling subscribe again on the carrier.
 
@@ -55,19 +60,19 @@ from almasi import a
 
 # directory is an existing a.Directory with settings.json.
 with a.services.Tracker.track_reads() as dependencies:
-	settings = directory.read('settings.json')
+	settings = directory.load('settings.json')
 
 dependencies.subscribe(print)
 try:
 	# Application work; callbacks report IDs, not values.
-	current = directory.read('settings.json')
+	current = directory.load('settings.json')
 finally:
 	dependencies.unsubscribe()
 ```
 
-FileManager uses one lazy daemon asyncio loop and watchfiles.awatch with native event batches. It shares covering watcher roots, starting and stopping tasks as registrations change. Initial filesystem IDs are ADDED; existing paths reported as native additions become CHANGED. Modified paths match exact observed IDs. New regular files under an observed directory can be added; deletion of an ancestor removes all affected observed descendant IDs, leaving unrelated IDs intact. When a root disappears before native registration, a missing-root error is translated to a deletion batch. Other errors are not silently swallowed. A native watcher failure can terminate observation while Resources remain registered; automatic recovery is explicitly deferred by the owner.
+FileManager uses one lazy daemon asyncio loop and watchfiles.awatch with native event batches. It shares covering watcher roots, starting and stopping tasks as registrations change. Initial filesystem IDs are ADDED; existing paths reported as native additions become CHANGED. Modified paths match exact observed IDs and descendants of observed directories. Newly added files and directories under observed directories can be admitted; deletion matches affected observed descendants and removed paths under observed directories. When a root disappears before native registration, a missing-root error is translated to a deletion batch. Other errors are not silently swallowed. A native watcher failure can terminate observation while Resources remain registered; automatic recovery is explicitly deferred by the owner.
 
-The startup gap remains: writes before native observation begins may be missed. Directory membership is intentionally physical observation after initial effective discovery. The owner accepts this contract: existing effective inherited files are observed by their physical IDs; newly created files are admitted only under a physical directory that is already observed. A new file in an unobserved inherited layer is not delivered solely because of namespace inheritance. Changes in override visibility do not automatically recompute effective membership. Consumers must not assume a live logical namespace catalog. Admission of newly added subtrees, symlink traversal/cycles, and concurrent cancellation/delivery require further verification. An individually removed terminal identity does not automatically revive.
+The startup gap remains: writes before native observation begins may be missed. Directory membership is intentionally physical observation after initial effective discovery. The owner accepts this contract: existing effective inherited files are observed by their physical IDs; newly created files are admitted only under a physical directory that is already observed. A new file in an unobserved inherited layer is not delivered solely because of namespace inheritance. Changes in override visibility do not automatically recompute effective membership. Consumers of raw Resource subscriptions must not assume a live logical namespace catalog. Directory.view() and Directory.view_modules() provide the effective logical projection separately. Admission of newly added subtrees, symlink traversal/cycles, and concurrent cancellation/delivery require further verification. An individually removed terminal identity does not automatically revive.
 
 ## Tracker
 
@@ -77,19 +82,19 @@ The startup gap remains: writes before native observation begins may be missed. 
 from almasi import a
 
 with a.services.Tracker.track_reads() as resource:
-	value = directory.read('settings.json')
+	value = directory.load('settings.json')
 
 resource.subscribe(print)
 try:
 	with a.services.Tracker.track_reads(resource):
-		value = directory.read('other.json')
+		value = directory.load('other.json')
 finally:
 	resource.unsubscribe()
 ```
 
 If successful collection changes dependencies, Tracker unsubscribes, replaces the set and resubscribes the same callback when the new set is nonempty. This may produce a new initial ADDED mapping. An unchanged set preserves the registration. An exception in the computation leaves previous dependencies unchanged, and normal scope cleanup restores instrumentation. Installer.install(record) and Installer.uninstall() call their source-specific private _install(record) and _uninstall() hooks through a.__succeed_or_fail__(operation, *args). Any BaseException from either hook is logged at CRITICAL with its traceback and terminates the process with exit status 1, without rollback or ordinary shutdown. This applies to direct Installer calls and tracking scopes alike. Application exceptions inside a tracking scope are not fatal by this policy. Source hooks outside Installer (including O write tracking) are not covered by this guarantee.
 
-FileReadTracking installs temporary properties for cached data-file namespace attributes and intercepts cold namespace and explicit File.read() access. Executable Python components (.py) are excluded from automatic read tracking, for both cached and cold access. Explicit File.subscribe(callback) and path-based Resource observation remain available for Python files. Last scope exit restores the native methods and removes installed properties. Inactive reads avoid persistent tracking descriptors. FileManager implements read tracking; filesystem write tracking is not implemented. O write tracking must collect successful local commits in the originating execution context, not remote invalidations or aborted writes; its full verification belongs to O. Handling writes committed before a subsequently failed scope remains unresolved. Computed value caching and MCP read integration are not responsibilities of Tracker.
+FileReadTracking installs temporary properties for cached data-file namespace attributes and intercepts cold namespace access and explicit File.read() and File.load() calls. Semantic loading of executable Python components (.py) is excluded, for both cached and cold namespace access; explicit raw reads of Python source are tracked. Explicit File.subscribe(callback) and path-based Resource observation remain available for Python files. Last scope exit restores the native methods and removes installed properties. Inactive reads avoid persistent tracking descriptors. FileManager implements read tracking; filesystem write tracking is not implemented. O write tracking must collect successful local commits in the originating execution context, not remote invalidations or aborted writes; its full verification belongs to O. Handling writes committed before a subsequently failed scope remains unresolved. Computed value caching and MCP read integration are not responsibilities of Tracker.
 
 ## Stream and Log
 

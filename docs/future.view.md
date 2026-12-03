@@ -1,0 +1,121 @@
+# File access and reactive filesystem Views
+
+## Access contract
+
+Import with `from almasi import a`. Core starts its FileManager on import; no
+separate service initialization is required for these operations.
+
+| Owner | Physical access | Format interpretation |
+| --- | --- | --- |
+| File | `read(binary=False)`, `write(data)` | `load()`, `save(data)` |
+| Directory | `read(name, binary=False)`, `write(name, data)` | `load(name)`, `save(name, value='')` |
+| Library root | `read(name, binary=False)`, `write(name, data)` | `load(name)`, `save(name, value)` |
+
+Names are exact filenames, not namespace aliases; destination names must be
+single basenames. Physical reads default to UTF-8 text and return bytes with
+binary=True. Physical writes accept str or bytes and replace the file content.
+An unsupported extension can be physically written and read in the local
+directory without a format plugin. Native path validation still applies.
+Format operations use the registered plugin and propagate failures. JSON accepts
+JSON values, including None; Text accepts strings; Bytes accepts bytes.
+Python save is unsupported. File.load() without a loader returns None;
+Directory.load() without a name returns that Directory.
+
+Namespace attributes continue to return interpreted objects (or live
+Stream/Log carriers). Raw and semantic access do not imply a reactive namespace
+attribute cache. Directory owns invalidation on native mutations.
+
+Stream and Log retain their specialized range/record reads and append writes.
+Directory.load(name) returns their semantic contents; Directory.save(name, value)
+appends through the native carrier. Directory.read(name, binary=True) reads the
+physical bytes instead. Do not use raw write() to append.
+
+```python
+from almasi import a
+
+directory = a.mkdir('settings')
+directory.save('options.json', {'enabled': True})
+assert directory.load('options.json') == {'enabled': True}
+
+file = directory.touch('options.json')
+assert isinstance(file.read(), str)
+assert isinstance(file.read(binary=True), bytes)
+file.save({'enabled': False})
+assert file.load() == {'enabled': False}
+```
+
+Tracker observes raw reads and semantic data loads, including cached data
+namespace attributes, but not semantic Python loads. Raw Python source reads
+are tracked. Use `a.services.Tracker.track_reads()` for scoped dependencies.
+
+## View contract
+
+- `directory.view(mask, on_change=None) -> a.View`: the required mask is a
+  filename glob, matched against the winning physical basename at every depth.
+- `directory.view_modules(module_type, on_change=None) -> a.ModuleView`:
+  the required type selects Python classes satisfying issubclass and singleton
+  instances satisfying isinstance. ModuleView is a View.
+- Both return populated, recursive, read-only mappings: `view[key]`,
+  iteration over keys, len, membership, get(key, default=None), keys(), values()
+  and items(). Keys are relative dot-separated physical stems without
+  extensions, e.g. `admin.users`. Directory owns native layer and plugin
+  precedence. A mask selects the winner; it does not uncover shadowed files.
+- Values are loaded through File.load(). No independent Python lifecycle
+  implementation belongs in View.
+
+The optional callable receives `on_change(view, changes)`. The second argument
+is a dict of relative keys to a.DataManager.ADDED, CHANGED or REMOVED.
+Initial population is synchronous and does not invoke the callback.
+Subsequent callbacks run after the mapping has been updated. A failed load
+keeps the last successful value; a failed initial load is omitted. A hidden
+file change does not notify. Replacing an override with the inherited winner
+is CHANGED; disappearance of the effective object is REMOVED.
+
+```python
+from almasi import a
+
+def report(view, changes):
+	for key, change in changes.items():
+		print(key, change, view.get(key))
+
+directory = a.mkdir('settings')
+settings = directory.view('*.json', report)
+directory.save('options.json', {'enabled': True})
+# Read settings['options'] after delivery of its ADDED notification.
+```
+
+For module discovery, use an existing application base class in place of
+a.Module: `controllers = directory.view_modules(a.Module, report)`.
+
+Keep a strong reference to the returned View for as long as the application
+needs it. Resource observes the physical paths without retaining View. When
+the View is collected, its subscription is released. There is no public
+subscribe, unsubscribe or refresh operation on View. Avoid retaining a View
+indirectly in long-lived callback state if it should be collected.
+
+## Python source updates
+
+Ordinary Python classes are replaced when the plugin loads a changed source.
+Reloadable owns state-preserving replacement of live instances. Automatic
+source observation and plugin loading share the same Reloadable update and
+publication lock. Existing ordinary class references are not rewritten.
+The current implementation detects Python revisions by modification time;
+distinct revisions with identical times are not reliably distinguishable.
+
+## Observation constraints
+
+Native events are asynchronous and can be coalesced. Keep callbacks short:
+do not block the FileManager thread. Use the mapping supplied to a callback
+rather than expecting every write to generate an independent event.
+There is no atomic read-to-subscription boundary; writes during watcher startup
+can be missed. The underlying Resource contract and its concurrency and
+watcher-failure limitations are described in [Resources](architecture.resources.md).
+A View is not a synchronization primitive for multiple independent readers.
+Concurrent iteration and mutation are not guaranteed to be atomic. Automatic
+recovery after loss of all observed physical roots is not established.
+
+## Verification
+
+PR #50 changes the semantic file API; downstream callers and custom format
+plugins must migrate read/write to load/save when they mean interpretation,
+not physical access. Full downstream compatibility must be checked separately.

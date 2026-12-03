@@ -75,15 +75,15 @@ class TestOwnership(a.Tester):
 			carrier  = next(iter(owner.api))
 			foreign  = cls._library('ownership_foreign', root, a.A)
 			assert a.Imports.__lib__ is foreign
-			probe = carrier.read()
+			probe = carrier.load()
 			assert carrier.get_lib() is owner
 			assert sys.modules[probe.__module__].__lib__ is owner
 			assert owner.api.Probe is probe
 			assert owner.Imports.load_module(foreign, filename).__lib__ is owner
 
-			owner.write('notes.md', 'owner text')
-			owner.write('data.json', {'owner': True})
-			owner.write('clip.bin', b'owner bytes')
+			owner.save('notes.md', 'owner text')
+			owner.save('data.json', {'owner': True})
+			owner.save('clip.bin', b'owner bytes')
 			assert owner.notes == 'owner text'
 			assert owner.data == {'owner': True}
 			assert owner.clip == b'owner bytes'

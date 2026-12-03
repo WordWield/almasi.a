@@ -57,7 +57,7 @@ class TestResourceSubscriptions(a.Tester):
 		assert issubclass(a.Log, a.Stream)
 		assert not hasattr(a, 'FilesystemResource')
 		assert not hasattr(a, 'resources')
-		assert not hasattr(a.File, 'load')
+		assert hasattr(a.File, 'load')
 
 	# Subscribe once, deliver a targeted initial mapping and release idempotently.
 	# ----------------------------------------------------------------------
@@ -65,7 +65,7 @@ class TestResourceSubscriptions(a.Tester):
 	def test_resource_lifecycle(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.lifecycle')
-			directory.write('one.txt', 'one')
+			directory.save('one.txt', 'one')
 			path     = directory.join('one.txt')
 			resource = a.Resource([path, path])
 			callback = Mock()
@@ -118,7 +118,7 @@ class TestResourceSubscriptions(a.Tester):
 	def test_shared_identity(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.shared')
-			directory.write('one.txt', 'one')
+			directory.save('one.txt', 'one')
 			path   = directory.join('one.txt')
 			first  = Mock()
 			second = Mock()
@@ -145,7 +145,7 @@ class TestResourceSubscriptions(a.Tester):
 	def test_explicit_reads(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.read')
-			directory.write('notes.json', {'value': 1})
+			directory.save('notes.json', {'value': 1})
 			carrier = next(iter(directory))
 			cached  = directory.notes
 			events  = []
@@ -161,8 +161,8 @@ class TestResourceSubscriptions(a.Tester):
 
 				cls._publish((Change.modified, carrier.get_path()))
 				assert directory.notes is cached
-				assert carrier.read() == {'value': 2}
-				assert directory.read('notes.json') == {'value': 2}
+				assert carrier.load() == {'value': 2}
+				assert directory.load('notes.json') == {'value': 2}
 			finally:
 				resource.unsubscribe()
 
@@ -173,7 +173,7 @@ class TestResourceSubscriptions(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.members')
 			nested    = directory.mkdir('nested')
-			nested.write('one.txt', 'one')
+			nested.save('one.txt', 'one')
 			one       = nested.join('one.txt')
 			two       = nested.join('two.txt')
 			members   = []
@@ -185,7 +185,7 @@ class TestResourceSubscriptions(a.Tester):
 			try:
 				assert collection.observed_ids == {directory.get_path(), nested.get_path(), one}
 				assert members == [dict.fromkeys(collection.observed_ids, a.DataManager.ADDED)]
-				nested.write('two.txt', 'two')
+				nested.save('two.txt', 'two')
 				cls._publish((Change.added, two))
 
 				assert two in collection.observed_ids
@@ -212,14 +212,14 @@ class TestResourceSubscriptions(a.Tester):
 			try:
 				assert resource.observed_ids == {directory.get_path()}
 				path = directory.join('one.txt')
-				directory.write('one.txt', 'one')
+				directory.save('one.txt', 'one')
 				cls._publish((Change.added, path))
 				os.remove(path)
 				cls._publish((Change.deleted, path))
 				assert resource.observed_ids == {directory.get_path()}
 				assert resource.callback is not None
 
-				directory.write('one.txt', 'two')
+				directory.save('one.txt', 'two')
 				cls._publish((Change.added, path))
 				assert path in resource.observed_ids
 			finally:
@@ -231,7 +231,7 @@ class TestResourceSubscriptions(a.Tester):
 	def test_terminal_removal(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.removal')
-			directory.write('one.txt', 'one')
+			directory.save('one.txt', 'one')
 			path     = directory.join('one.txt')
 			events   = []
 			resource = a.Resource({path})
@@ -245,7 +245,7 @@ class TestResourceSubscriptions(a.Tester):
 				assert resource.observed_ids == set()
 				assert resource.callback is None
 
-				directory.write('one.txt', 'again')
+				directory.save('one.txt', 'again')
 				cls._publish((Change.added, path))
 				assert len(events) == 2
 			finally:
@@ -259,8 +259,8 @@ class TestResourceSubscriptions(a.Tester):
 			directory = a.Directory(a, root, 'test.subtree')
 			left      = directory.mkdir('left')
 			right     = directory.mkdir('right')
-			left.write('one.txt', 'one')
-			right.write('two.txt', 'two')
+			left.save('one.txt', 'one')
+			right.save('two.txt', 'two')
 			removed = {left.get_path(), left.join('one.txt')}
 			kept    = {right.get_path(), right.join('two.txt')}
 			events  = []
@@ -284,8 +284,8 @@ class TestResourceSubscriptions(a.Tester):
 			directory = a.Directory(a, root, 'test.canonical')
 			left      = directory.mkdir('left')
 			right     = directory.mkdir('leftover')
-			left.write('one.txt', 'one')
-			right.write('two.txt', 'two')
+			left.save('one.txt', 'one')
+			right.save('two.txt', 'two')
 			alias = directory.join('alias')
 			os.symlink(left.get_path(), alias)
 			events   = []
@@ -305,13 +305,13 @@ class TestResourceSubscriptions(a.Tester):
 	def test_dependency_replacement(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.replace')
-			directory.write('one.txt', 'one')
-			directory.write('two.txt', 'two')
+			directory.save('one.txt', 'one')
+			directory.save('two.txt', 'two')
 			one = directory.join('one.txt')
 			two = directory.join('two.txt')
 
 			with a.services.Tracker.track_reads() as resource:
-				assert directory.read('one.txt') == 'one'
+				assert directory.load('one.txt') == 'one'
 
 			events = []
 			resource.subscribe(events.append)
@@ -319,7 +319,7 @@ class TestResourceSubscriptions(a.Tester):
 			try:
 				with a.services.Tracker.track_reads(resource) as same:
 					assert same is resource
-					assert directory.read('two.txt') == 'two'
+					assert directory.load('two.txt') == 'two'
 
 				assert resource.observed_ids == {two}
 				assert events == [{one: a.DataManager.ADDED}, {two: a.DataManager.ADDED}]
@@ -329,7 +329,7 @@ class TestResourceSubscriptions(a.Tester):
 				assert events[-1] == {two: a.DataManager.CHANGED}
 
 				with a.services.Tracker.track_reads(resource):
-					assert directory.read('two.txt') == 'two'
+					assert directory.load('two.txt') == 'two'
 
 				assert len(events) == 3
 
@@ -347,7 +347,7 @@ class TestResourceSubscriptions(a.Tester):
 	def test_real_watchfiles_delivery(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.native')
-			directory.write('one.txt', 'one')
+			directory.save('one.txt', 'one')
 			path   = directory.join('one.txt')
 			first  = Queue()
 			second = Queue()
@@ -360,12 +360,12 @@ class TestResourceSubscriptions(a.Tester):
 				assert first.get(timeout=2) == {path: a.DataManager.ADDED}
 				assert second.get(timeout=2) == {path: a.DataManager.ADDED}
 				sleep(0.5)
-				directory.write('one.txt', 'two')
+				directory.save('one.txt', 'two')
 				assert first.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 
 				left.unsubscribe()
-				directory.write('one.txt', 'three')
+				directory.save('one.txt', 'three')
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert first.empty()
 			finally:
@@ -410,7 +410,7 @@ class TestResourceSubscriptions(a.Tester):
 	def test_callback_failure_isolation(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.callback.failure')
-			directory.write('one.txt', 'one')
+			directory.save('one.txt', 'one')
 			path   = directory.join('one.txt')
 			first  = Mock(side_effect=RuntimeError('subscriber failed'))
 			second = Mock()

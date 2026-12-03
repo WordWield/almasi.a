@@ -15,3 +15,12 @@ class Plugin(Module):
 	# ------------------------------------------------------------------
 	def __call__(self, name, parent_path, parent_route, source_lib):
 		raise NotImplementedError(f'Plugin `{type(self).__name__}` must implement __call__()')
+
+	# Reject semantic persistence unless the format supports serialization.
+	# ----------------------------------------------------------------------
+	def save(
+		self,
+		path,   # Destination physical path.
+		value   # Object to serialize.
+	):
+		raise NotImplementedError(f'Plugin `{type(self).__name__}` does not support saving')

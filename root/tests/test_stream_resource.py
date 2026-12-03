@@ -43,7 +43,8 @@ class TestStreamResource(a.Tester):
 			assert stream.read() == b'abcdef'
 			assert stream.read(2, 3) == b'cde'
 			assert stream.read(100) == b''
-			assert directory.read('data.stream') == b'abcdef'
+			assert directory.read('data.stream', binary=True) == b'abcdef'
+			assert directory.load('data.stream') == b'abcdef'
 			assert directory.touch('data.stream').read() == b'abcdef'
 			assert isinstance(directory.data, a.Stream)
 

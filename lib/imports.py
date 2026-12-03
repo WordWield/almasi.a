@@ -1,11 +1,13 @@
 import os
 import sys
 import importlib.util
+from threading import RLock
 
 
 class Imports:
 
 	__fork_codes__ = {}
+	_source_lock   = RLock()  # Serialize publication of Python source revisions.
 
 	# Give each fork its own module identity while retaining legacy keys.
 	# ----------------------------------------------------------------------

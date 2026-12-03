@@ -365,7 +365,7 @@ class TestSingleton(a.Tester):
 
 		assert plugin.lib is a
 		assert file.get_route() == 'almasi.RuntimeThing'
-		assert file.read() == 'almasi.a'
+		assert file.load() == 'almasi.a'
 
 	# Require the owning plugin to supply its execution contract.
 	# ----------------------------------------------------------------------

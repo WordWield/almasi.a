@@ -107,7 +107,7 @@ class TestPip(a.Tester):
 				pip.initialize(path)
 				assert run.call_args.args[0][-3:] == ['install', '-r', path]
 
-				with patch.object(a.__PLUGINS__['Text'], 'write', side_effect=OSError('Write failed')):
+				with patch.object(a.__PLUGINS__['Text'], 'save', side_effect=OSError('Write failed')):
 					with TestCase().assertRaises(OSError):
 						pip.install('example', min_version='2')
 

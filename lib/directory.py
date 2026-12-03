@@ -12,9 +12,11 @@ import weakref
 from fnmatch import fnmatchcase
 
 from .filesystem_item import FilesystemItem
-from .file     import File
-from .stream   import Stream
-from .imports import Imports
+from .file            import File
+from .stream          import Stream
+from .imports         import Imports
+from .view            import View
+from .module_view     import ModuleView
 
 
 class Directory(FilesystemItem):
@@ -59,17 +61,10 @@ class Directory(FilesystemItem):
 		value = self.__children__.get(name)
 
 		if value is None:
-			lib     = self.get_lib()
-			is_fork = lib.__dict__.get('__fork_source__') is not None
+			value = self._resolve_child(name)
 
-			for instance, path, is_root in self._iter_layers():
-				library    = lib if is_fork or not is_root else instance
-				source_lib = lib if is_fork else instance
-				value      = library.__resolve__(name, path, self.get_route(), source_lib=source_lib)
-
-				if value is not None:
-					self.__children__[name] = value
-					break
+			if value is not None:
+				self.__children__[name] = value
 
 		if value is not None:
 			value._namespace_lib = self._namespace_lib
@@ -84,7 +79,7 @@ class Directory(FilesystemItem):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _namespace_value(file):
-		return file if isinstance(file, Stream) else file.read()
+		return file if isinstance(file, (Stream, Directory)) else file.load()
 
 	# Discover exact members of each layer, allowing upper layers to shadow names.
 	# ----------------------------------------------------------------------
@@ -107,26 +102,50 @@ class Directory(FilesystemItem):
 
 			visible.update(names)
 
-	# Share physical layer discovery between name resolution and enumeration.
+	# Find a child using library and plugin precedence, without caching it.
 	# ----------------------------------------------------------------------
-	def _iter_layers(self):
-		path     = self.get_path()
-		relative = None
+	def _resolve_child(self, name, effective=False):
+		lib     = self.get_namespace() if effective else self.get_lib()
+		is_fork = lib._is_fork()
+		value   = None
 
-		for instance in self.get_lib().__instances__():
+		for instance, path, is_root in self._iter_layers(effective):
+			owner  = lib if is_fork or not is_root else instance
+			source = lib if is_fork else instance
+			value  = owner.__resolve__(name, path, self.get_route(), source_lib=source)
+
+			if value is not None:
+				value._namespace_lib = self.get_namespace()
+				break
+
+		return value
+
+	# Locate the same directory in every applicable library, even if absent.
+	# ----------------------------------------------------------------------
+	def _iter_layers(
+		self,
+		effective = False,
+		existing  = True
+	):
+		path = self.get_path()
+		lib  = self.get_lib()
+
+		for instance in lib.__instances__():
 			root = os.path.realpath(instance.__path__)
 
-			if relative is None and os.path.commonpath((path, root)) == root:
+			if os.path.commonpath((path, root)) == root:
 				relative = os.path.relpath(path, root)
+				library  = self.get_namespace() if effective else instance
 
-			if relative is not None:
-				layer = os.path.realpath(os.path.join(root, relative))
+				for layer in library.__instances__():
+					candidate = os.path.realpath(os.path.join(layer.__path__, relative))
+					if not existing or os.path.isdir(candidate):
+						yield layer, candidate, relative == '.'
 
-				if os.path.isdir(layer):
-					yield instance, layer, relative == '.'
-
-		if relative is None:
-			yield self.get_lib(), path, False
+				break
+		else:
+			if not existing or os.path.isdir(path):
+				yield lib, path, False
 
 	# Accept one visible basename and refuse symbolic-link destinations.
 	# ----------------------------------------------------------------------
@@ -279,7 +298,7 @@ class Directory(FilesystemItem):
 			if child is not None and child.get_path() != path:
 				directory._invalidate_children(path)
 
-			directory = directory.__resolve__(name).read()
+			directory = directory.__resolve__(name)
 			if not isinstance(directory, Directory):
 				raise TypeError(f'Not a directory: {path}')
 
@@ -308,7 +327,7 @@ class Directory(FilesystemItem):
 					# Realize source-backed classes through the native Python carrier.
 					# --------------------------------------------------------------
 					if isinstance(candidate, type) and issubclass(candidate, self.get_lib().Module):
-						resource.read()
+						resource.load()
 
 					result.append(module)
 		else:
@@ -360,7 +379,11 @@ class Directory(FilesystemItem):
 
 	# Serialize directly through the format owner.
 	# ----------------------------------------------------------------------
-	def write(self, name, value=''):
+	def save(
+		self,
+		name,       # Exact destination filename.
+		value = ''  # Object accepted by the format plugin.
+	):
 		path   = self._destination(name)
 		plugin = self._plugin(name)
 
@@ -368,7 +391,7 @@ class Directory(FilesystemItem):
 			self.touch(name).write(value)
 		else:
 			try:
-				plugin.write(path, value=value)
+				plugin.save(path, value=value)
 			finally:
 				self._invalidate_children(path)
 
@@ -423,13 +446,16 @@ class Directory(FilesystemItem):
 			if isinstance(resource, Directory):
 				modules.extend(resource.load_modules())
 			elif isinstance(resource, File) and resource.get_name().endswith('.py'):
-				modules.append(resource.read())
+				modules.append(resource.load())
 
 		return modules
 
 	# Read the namespace or resolve one exact child filename.
 	# ----------------------------------------------------------------------
-	def read(self, name=None):
+	def load(
+		self,
+		name = None  # Exact filename, or None for this directory.
+	):
 		result = self
 
 		if name is not None:
@@ -439,10 +465,104 @@ class Directory(FilesystemItem):
 
 			if file is not None:
 				if isinstance(file, File):
-					result = file.read()
+					result = file.read() if isinstance(file, Stream) else file.load()
 				else:
 					raise IsADirectoryError(file.get_path())
 			else:
 				raise FileNotFoundError(self.join(name))
 
 		return result
+
+	# Read an exact physical filename without interpreting its format.
+	# ----------------------------------------------------------------------
+	def read(
+		self,
+		name   : str,          # Exact filename, including extension.
+		binary : bool = False  # Return bytes instead of UTF-8 text.
+	) -> str | bytes:
+		path = self._destination(name)
+		file = self.__resolve__(name)
+
+		if isinstance(file, File):
+			result = File.read(file, binary) if isinstance(file, Stream) else file.read(binary)
+		elif file is None and os.path.isfile(path):
+			result = File(self.get_lib(), path, f'{self.get_route()}.{name}').read(binary)
+		else:
+			if file is None:
+				raise FileNotFoundError(path)
+			else:
+				raise IsADirectoryError(path)
+
+		return result
+
+	# Replace local physical content without requiring a registered plugin.
+	# ----------------------------------------------------------------------
+	def write(
+		self,
+		name : str,         # Exact destination filename.
+		data : str | bytes  # Physical text or bytes to store.
+	) -> None:
+		path = self._destination(name)
+
+		if isinstance(data, (str, bytes)):
+			binary = isinstance(data, bytes)
+
+			try:
+				with open(path, 'wb' if binary else 'w', encoding=None if binary else 'utf-8', newline=None if binary else '') as target:
+					target.write(data)
+			finally:
+				self._invalidate_children(path)
+		else:
+			raise TypeError('File content must be str or bytes')
+
+	# Observe the interpreted objects selected by the filename mask.
+	# ----------------------------------------------------------------------
+	def view(
+		self,
+		mask,             # Filename pattern to match at every depth.
+		on_change = None  # Optional callback receiving the View and its changes.
+	) -> View:
+		return View(self, mask, on_change)
+
+	# Observe Python components satisfying the requested module type.
+	# ----------------------------------------------------------------------
+	def view_modules(
+		self,
+		module_type,      # Required base class or singleton type.
+		on_change = None  # Optional callback receiving the View and its changes.
+	) -> ModuleView:
+		return ModuleView(self, module_type, on_change)
+
+	# List the current namespace by relative file stems, using native precedence.
+	# ----------------------------------------------------------------------
+	def _view_files(self, prefix=''):
+		names = set()
+
+		for _, path, _ in self._iter_layers(effective=True):
+			for name in os.listdir(path):
+				if not name.startswith('.'):
+					names.add(name if os.path.isdir(os.path.join(path, name)) else os.path.splitext(name)[0])
+
+		for name in sorted(names):
+			item = self._resolve_child(name, effective=True)
+
+			if item is not None:
+				key = prefix + name
+
+				if item.is_directory():
+					yield from item._view_files(key + '.')
+				else:
+					yield key, item
+
+	# Observe missing layers through their nearest existing ancestor.
+	# ----------------------------------------------------------------------
+	def _view_roots(self):
+		roots = set()
+
+		for _, path, _ in self._iter_layers(effective=True, existing=False):
+			while not os.path.isdir(path):
+				path = os.path.dirname(path)
+
+			roots.add(path)
+
+		return roots

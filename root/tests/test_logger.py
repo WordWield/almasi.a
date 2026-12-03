@@ -71,17 +71,17 @@ class TestLogger(a.Tester):
 					'artifact_data' : 'another prompt',
 				})
 
-			outer  = directory.read('log.txt')
-			nested = directory.nested.read('log.txt')
+			outer  = directory.load('log.txt')
+			nested = directory.nested.load('log.txt')
 			assert outer.count('nested message') == 1
-			assert directory.read('input_vendor_model_001.txt') == 'direct prompt'
+			assert directory.load('input_vendor_model_001.txt') == 'direct prompt'
 			assert 'outer message' not in nested
 			assert 'restored directory' in outer and 'restored directory' not in nested
 			assert 'private prompt' not in outer + nested
 			assert 'ignored debug' not in outer + nested
-			assert directory.nested.read('input_Storyteller_001.txt') == 'private prompt'
-			assert directory.nested.read('input_Storyteller_002.txt') == 'another prompt'
-			assert directory.nested.read('output_Storyteller_001.json') == {'answer': 42}
+			assert directory.nested.load('input_Storyteller_001.txt') == 'private prompt'
+			assert directory.nested.load('input_Storyteller_002.txt') == 'another prompt'
+			assert directory.nested.load('output_Storyteller_001.json') == {'answer': 42}
 			assert 'input_Storyteller_001.txt' in nested
 
 		try:
@@ -148,7 +148,7 @@ class TestLogger(a.Tester):
 					logger.warning('visible warning')
 					logger.setLevel(logging.INFO)
 					logger.info('visible info')
-				content = directory.read('log.txt')
+				content = directory.load('log.txt')
 				assert 'suppressed' not in content
 				assert 'visible warning' in content and 'visible info' in content
 		finally:
@@ -176,4 +176,4 @@ class TestLogger(a.Tester):
 
 			filenames = sorted(child.get_name() for child in directory if child.get_name().startswith('input_Thread_'))
 			assert filenames == [f'input_Thread_{index:03d}.txt' for index in range(1, 9)]
-			assert {directory.read(name) for name in filenames} == {str(index) for index in range(8)}
+			assert {directory.load(name) for name in filenames} == {str(index) for index in range(8)}
