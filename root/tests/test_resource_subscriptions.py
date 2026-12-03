@@ -57,7 +57,7 @@ class TestResourceSubscriptions(a.Tester):
 		assert issubclass(a.Log, a.Stream)
 		assert not hasattr(a, 'FilesystemResource')
 		assert not hasattr(a, 'resources')
-		assert not hasattr(a.File, 'load')
+		assert hasattr(a.File, 'load')
 
 	# Subscribe once, deliver a targeted initial mapping and release idempotently.
 	# ----------------------------------------------------------------------
