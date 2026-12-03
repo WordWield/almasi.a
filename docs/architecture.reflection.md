@@ -35,3 +35,5 @@ category when wrapping a method.
 Every signature also contains `is_async` (bool), determined from the underlying
 function, including classmethod and staticmethod descriptors. Strict uses this
 field to preserve coroutine invocation when decorating methods.
+
+Strict's symmetric conversion and failure contract is documented in [architecture.strict.md](architecture.strict.md).

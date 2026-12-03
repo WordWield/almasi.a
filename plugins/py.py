@@ -59,7 +59,7 @@ class Py(a.Plugin):
 
 			cls = getattr(module, class_name)
 
-			if isinstance(cls, type) and issubclass(cls, (lib.Module, lib.ModuleMeta)):
+			if isinstance(cls, type) and issubclass(cls, (lib.Module, lib.ModuleMeta, Exception)):
 				sys.modules[key] = module
 
 				if issubclass(cls, lib.Singleton):
@@ -68,7 +68,7 @@ class Py(a.Plugin):
 				else:
 					result = cls
 			else:
-				raise TypeError(f'Class `{path}` does not extend from `Module`')
+				raise TypeError(f'Class `{path}` does not extend from `Module` or `Exception`')
 
 		return result
 

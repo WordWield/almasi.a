@@ -175,10 +175,14 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 			result = Directory._namespace_value(value)
 			self.__dict__[name] = result
 			self.__cached_names__.add(name)
-		elif self.__fallback__ is not None and not name.startswith('_'):
-			result = getattr(self.__fallback__, name)
 		else:
-			raise AttributeError(f'Library `{self.__name__}` has no attribute `{name}`')
+			result = self._get_decorator(name)
+
+			if result is None:
+				if self.__fallback__ is not None and not name.startswith('_'):
+					result = getattr(self.__fallback__, name)
+				else:
+					raise AttributeError(f'Library `{self.__name__}` has no attribute `{name}`')
 
 		return result
 
@@ -239,6 +243,28 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Expose a declared decorator without duplicating its namespace binding.
+	# ----------------------------------------------------------------------
+	def _get_decorator(self, name):
+		result = None
+
+		if name != 'decorators' and name.isidentifier() and not name.startswith('_'):
+			class_name = self.String.snake_to_camel(name)
+
+			if self.String.camel_to_snake(class_name) == name:
+				directory = getattr(self, 'decorators', None)
+
+				if isinstance(directory, Directory):
+					carrier = directory.__resolve__(class_name)
+
+					if isinstance(carrier, File) and carrier.get_name().endswith('.py'):
+						candidate = getattr(directory, class_name)
+
+						if isinstance(candidate, type) and issubclass(candidate, A.__instance__.base.Decorator):
+							result = candidate
+
+		return result
 
 	# Distinguish a detached runtime fork from the canonical library face.
 	# ----------------------------------------------------------------------
