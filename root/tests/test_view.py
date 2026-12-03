@@ -93,6 +93,32 @@ class TestView(a.Tester):
 
 				callback.reset_mock()
 
+	# Retain consistent enumeration while newer catalog versions are published.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_catalog_versions(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.catalog_versions')
+			directory.save('first.json', 1)
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				view   = directory.view('*.json')
+				keys   = view.keys()
+				values = view.values()
+				items  = view.items()
+				names  = iter(view)
+
+				directory.save('first.json', 22)
+				cls._publish(Change.modified, directory.join('first.json'))
+				directory.save('second.json', 3)
+				cls._publish(Change.added, directory.join('second.json'))
+
+				assert list(keys) == ['first']
+				assert list(values) == [1]
+				assert dict(items) == {'first': 1}
+				assert list(names) == ['first']
+				assert dict(view.items()) == {'first': 22, 'second': 3}
+
 	# Observe the namespace winner across inherited additions and overrides.
 	# ----------------------------------------------------------------------
 	@classmethod

@@ -110,8 +110,11 @@ rather than expecting every write to generate an independent event.
 There is no atomic read-to-subscription boundary; writes during watcher startup
 can be missed. The underlying Resource contract and its concurrency and
 watcher-failure limitations are described in [Resources](architecture.resources.md).
-A View is not a synchronization primitive for multiple independent readers.
-Concurrent iteration and mutation are not guaranteed to be atomic. Automatic
+Each update publishes a new mapping. Iterators and the collections returned by
+keys(), values() and items() retain the catalog version from their creation;
+use items() to enumerate consistent key/value pairs across concurrent updates.
+Separate lookups may see different versions. Reloadable objects themselves
+remain live; catalog publication does not freeze their internal state. Automatic
 recovery after loss of all observed physical roots is not established.
 
 ## Verification
