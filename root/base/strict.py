@@ -27,23 +27,25 @@ class Strict(a.Module):
 		super().__init_subclass__(**kwargs)
 
 		for name, declaration in tuple(vars(cls).items()):
-			if not name.startswith('_'):
-				is_descriptor = isinstance(declaration, (classmethod, staticmethod))
+			if cls.__is_public_method__(name):
+				signature     = cls.__get_method_signature__(name)
+				is_descriptor = signature['declaration'] != 'instancemethod'
 				method        = declaration.__func__ if is_descriptor else declaration
 
-				if inspect.isfunction(method):
-					signature = cls.__get_method_signature__(name)
+				is_typed = (
+					all('type' in parameter for parameter in signature['inputs'].values())
+					and 'type' in signature['output']
+				)
 
-					is_typed = (
-						all('type' in parameter for parameter in signature['inputs'].values())
-						and 'type' in signature['output']
-					)
+				if is_typed:
+					signature = cls._prepare_signature(signature)
+					wrapped   = cls._decorate_method(method, signature)
+					declaration = type(declaration)(wrapped) if is_descriptor else wrapped
 
-					if is_typed:
-						wrapped = cls._decorate_method(method, signature)
-						setattr(cls, name, type(declaration)(wrapped) if is_descriptor else wrapped)
-					else:
-						raise TypeError(f'Incomplete annotations: {cls.__name__}.{name}')
+					cls.__signatures__[name] = signature
+					setattr(cls, name, declaration)
+				else:
+					raise TypeError(f'Incomplete annotations: {cls.__name__}.{name}')
 
 	# Validate bound arguments, including defaults and variadic values.
 	# ----------------------------------------------------------------------
@@ -73,13 +75,19 @@ class Strict(a.Module):
 	# PRIVATE METHODS
 	# ======================================================================
 
+	# Allow subclasses to complete the declared contract before wrapping a method.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _prepare_signature(cls, signature):
+		return signature
+
 	# Preserve native binding, coroutine identity and declaration metadata.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _decorate_method(cls, method, signature):
 		bind = inspect.signature(method).bind
 
-		if inspect.iscoroutinefunction(method):
+		if signature['is_async']:
 			@wraps(method)
 			async def wrapped(*args, **kwargs):
 				bound = bind(*args, **kwargs)

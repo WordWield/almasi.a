@@ -6,7 +6,7 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Class replacement and its source observation lifecycle.
-# Delegates: Source notification and registration storage to File.
+# Delegates: Source observation and delivery to Resource.
 # ==============================================================================
 
 import gc
@@ -15,12 +15,26 @@ import os
 import sys
 import types
 
-from .module      import Module
-from .module_meta import ModuleMeta
-from .singleton   import Singleton
+from .data_manager import DataManager
+from .module       import Module
+from .module_meta  import ModuleMeta
+from .resource     import Resource
+from .singleton    import Singleton
 
 
 class ReloadableMeta(ModuleMeta):
+
+	# Give every concrete class independent source observation state.
+	# ----------------------------------------------------------------------
+	def __new__(
+		mcls,
+		name,       # Class name.
+		bases,      # Direct base classes.
+		namespace,  # Class body namespace.
+		**kwargs    # Class creation options.
+	):
+		namespace['_self_reload_resource'] = None
+		return super().__new__(mcls, name, bases, namespace, **kwargs)
 
 	# Notify opt-in lifecycle listeners only after instance initialization.
 	# ----------------------------------------------------------------------
@@ -35,6 +49,8 @@ class ReloadableMeta(ModuleMeta):
 
 
 class Reloadable:
+
+	_self_reload_resource = None  # Resource observing source changes to reload the class.
 
 	# ==========================================================================
 	# PRIVATE METHODS
@@ -83,11 +99,22 @@ class Reloadable:
 
 						raise
 
-					# Preserve the original File and its registration across class replacement.
+					# Discard cached signatures after successful class replacement.
 					# --------------------------------------------------------------
-					if '_reload_subscription' in cls.__dict__:
-						new._reload_file         = cls._reload_file
-						new._reload_subscription = cls._reload_subscription
+					cls.__signatures__.clear()
+					new.__signatures__.clear()
+
+					pending = list(descendants)
+
+					while pending:
+						child = pending.pop()
+						child.__signatures__.clear()
+						pending.extend(type.__subclasses__(child))
+
+					# Transfer source observation to the replacement class.
+					# --------------------------------------------------------------
+					new._self_reload_resource = cls._self_reload_resource
+					cls._self_reload_resource = None
 
 					if '__reload_callback__' in cls.__dict__:
 						new.__reload_callback__ = cls.__reload_callback__
@@ -112,32 +139,45 @@ class Reloadable:
 
 		return result
 
-
+	# Observe the source and return the current loaded value after initial delivery.
+	# ----------------------------------------------------------------------
 	@classmethod
-	def __on_load__(cls, file):
+	def __on_load__(
+		cls,
+		file  # Python source carrier.
+	):
 		cls._observe_reload(file)
 
-	# Keep the exact source resource and its registration ID.
+		class_module_key = cls.__dict__.get('__original_module__', cls.__module__)
+		cls              = sys.modules[class_module_key].__dict__[cls.__name__]
+
+		result = cls.__instance__ if issubclass(cls, Singleton) else cls
+
+		return result
+
+	# Own the observation before its synchronous initial notification.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _observe_reload(cls, file):
-		if '_reload_subscription' not in cls.__dict__:
-			cls._reload_file         = file
-			cls._reload_subscription = file.subscribe(cls._reload_if_changed)
+		if cls._self_reload_resource is None:
+			cls._self_reload_resource = Resource([file.get_path()])
+			cls._self_reload_resource.subscribe(cls._reload_if_changed)
 
-	# Resolve the currently published class even when the callback was bound
-	# before an earlier reload.
+	# Reload the current class or release observation of its removed source.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _reload_if_changed(cls, changes):
-		file = cls._reload_file
+		key     = cls.__dict__.get('__original_module__', cls.__module__)
+		module  = sys.modules[key]
+		current = module.__dict__[cls.__name__]
+		path    = os.path.realpath(module.__file__)
 
-		if os.path.isfile(file.get_path()):
+		if changes.get(path) == DataManager.REMOVED:
+			current._self_reload_resource = None
+		elif os.path.isfile(path):
 			try:
-				key     = cls.__dict__.get('__original_module__', cls.__module__)
-				current = sys.modules[key].__dict__[cls.__name__]
-				if os.path.getmtime(file.get_path()) != current.__mtime__:
-					target  = current() if issubclass(current, Singleton) else current
+				if os.path.getmtime(path) != current.__mtime__:
+					target  = current.__instance__ if issubclass(current, Singleton) else current
 					fresh   = target.__reload__()
 					current = type(fresh) if isinstance(fresh, Singleton) else fresh
 
@@ -145,7 +185,7 @@ class Reloadable:
 						if type(instance) is current:
 							Reloadable._notify(instance)
 			except Exception:
-				logging.exception('Reloadable source update failed: %s', file.get_path())
+				logging.exception('Reloadable source update failed: %s', path)
 
 	# Report an instance to its nearest inherited callback.
 	# ----------------------------------------------------------------------

@@ -62,7 +62,9 @@ class File(FilesystemItem):
 			owner  = result if isinstance(result, type) else type(result)
 
 			if hasattr(owner, '__on_load__'):
-				owner.__on_load__(self)
+				loaded = owner.__on_load__(self)
+				if loaded is not None:
+					result = loaded
 		else:
 			result = None
 

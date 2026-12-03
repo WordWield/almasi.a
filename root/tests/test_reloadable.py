@@ -49,8 +49,7 @@ class TestReloadable(a.Tester):
 				service.initialize()
 				assert service.read() == 6
 				seen         = []
-				file         = type(service)._reload_file
-				subscription = type(service)._reload_subscription
+				subscription = type(service)._self_reload_resource
 				type(service).__on_reload__(seen.append)
 
 				with open(file_path, 'w', encoding='utf-8') as stream:
@@ -59,10 +58,12 @@ class TestReloadable(a.Tester):
 						'\tdef initialize(self):\n\t\traise AssertionError()\n'
 						'\tdef read(self):\n\t\treturn self.value + 2\n'
 					)
+				previous = type(service)
 				cls._change(file_path)
+				assert previous._self_reload_resource is None
 				assert service.read() == 7
 				assert directory.Counter is service
-				assert type(service)._reload_subscription is subscription
+				assert type(service)._self_reload_resource is subscription
 				assert seen == [service]
 
 				with open(file_path, 'w', encoding='utf-8') as stream:
@@ -74,13 +75,47 @@ class TestReloadable(a.Tester):
 				cls._change(file_path)
 				assert service.read() == 8
 				assert directory.Counter is service
-				assert type(service)._reload_subscription is subscription
+				assert type(service)._self_reload_resource is subscription
 				assert seen == [service, service]
 
-				assert type(service)._reload_file is file
+				assert subscription.observed_ids == {file_path}
 				subscription.unsubscribe()
 				assert subscription.callback is None
 				del type(service).__reload_callback__
+
+	# Load and observe a singleton without invoking its constructor a second time.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_constructor_once_on_load_and_reload(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__, prefix='__reloadable_') as path:
+			file_path = os.path.join(path, 'counter.py')
+			source    = (
+				'from almasi import a\nclass Counter(a.ReloadableSingleton):\n'
+				'\tdef __init__(self):\n\t\tself.calls = getattr(self, \'calls\', 0) + 1\n'
+				'\tversion = 1\n'
+			)
+			with open(file_path, 'w', encoding='utf-8') as stream:
+				stream.write(source)
+
+			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				service = directory.Counter
+				try:
+					assert service.calls == 1
+					previous = type(service)
+
+					with open(file_path, 'w', encoding='utf-8') as stream:
+						stream.write(source.replace('version = 1', 'version = 2'))
+
+					os.utime(file_path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
+					cls._change(file_path)
+
+					assert type(service) is not previous
+					assert service.version == 2
+					assert service.calls == 1
+				finally:
+					type(service)._self_reload_resource.unsubscribe()
 
 	# Report initialized instances and retain class-specific listeners after reload.
 	# ----------------------------------------------------------------------
@@ -95,8 +130,7 @@ class TestReloadable(a.Tester):
 			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
 				handler = directory.Handler
 				seen         = []
-				file         = handler._reload_file
-				subscription = handler._reload_subscription
+				subscription = handler._self_reload_resource
 				handler.__on_reload__(seen.append)
 				first   = handler()
 				second  = handler()
@@ -114,12 +148,90 @@ class TestReloadable(a.Tester):
 				assert seen == [first, second, first, second]
 				assert type(first).version == 2
 				assert directory.Handler is type(first)
-				assert type(first)._reload_subscription is subscription
+				assert type(first)._self_reload_resource is subscription
 				del type(first).__reload_callback__
 
-				assert type(first)._reload_file is file
+				assert subscription.observed_ids == {file_path}
 				subscription.unsubscribe()
 				assert subscription.callback is None
+
+	# Preserve singleton identity and restore observation after source removal.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_recreated_service(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__, prefix='__reloadable_') as path:
+			file_path = os.path.join(path, 'counter.py')
+			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
+
+			with open(file_path, 'w', encoding='utf-8') as stream:
+				stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 1\n')
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				service = directory.read('counter.py')
+				service.state = 7
+				previous = type(service)
+				resource = previous._self_reload_resource
+
+				os.unlink(file_path)
+				a.services.FileManager.receive_updates({(Change.deleted, file_path)})
+				assert previous._self_reload_resource is None
+				assert resource.callback is None
+
+				with open(file_path, 'w', encoding='utf-8') as stream:
+					stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 2\n')
+
+				os.utime(file_path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
+				assert directory.read('counter.py') is service
+				assert service.version == 2
+				assert service.state == 7
+				assert previous._self_reload_resource is None
+
+				current = type(service)
+				assert current._self_reload_resource is not resource
+				assert current._self_reload_resource.observed_ids == {file_path}
+
+				with open(file_path, 'w', encoding='utf-8') as stream:
+					stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 3\n')
+
+				os.utime(file_path, (current.__mtime__ + 2, current.__mtime__ + 2))
+				cls._change(file_path)
+				assert service.version == 3
+				assert current._self_reload_resource is None
+				type(service)._self_reload_resource.unsubscribe()
+
+	# Return the current class when reading a recreated ordinary module.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_recreated_module(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__, prefix='__reloadable_') as path:
+			file_path = os.path.join(path, 'handler.py')
+			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
+
+			with open(file_path, 'w', encoding='utf-8') as stream:
+				stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tversion = 1\n')
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				previous = directory.read('handler.py')
+				instance = previous()
+
+				class Child(previous):
+					pass
+
+				assert Child._self_reload_resource is None
+				os.unlink(file_path)
+				a.services.FileManager.receive_updates({(Change.deleted, file_path)})
+				assert previous._self_reload_resource is None
+
+				with open(file_path, 'w', encoding='utf-8') as stream:
+					stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tversion = 2\n')
+
+				os.utime(file_path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
+				current = directory.read('handler.py')
+				assert current is type(instance)
+				assert current.version == 2
+				assert Child.__bases__ == (current,)
+				assert Child._self_reload_resource is None
+				current._self_reload_resource.unsubscribe()
 
 	# A subclass inherits one callback, or replaces it with its own.
 	# ----------------------------------------------------------------------

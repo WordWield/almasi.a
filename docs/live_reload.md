@@ -74,6 +74,18 @@ A syntax or class-contract failure leaves the published module and namespace
 unchanged. When class reassignment fails, changed instances and direct
 subclass bases are rolled back before the error propagates.
 
+## File load hook contract
+
+`File.read()` calls the format loader once. If the loaded value's owner class
+(the value itself for a class, otherwise its type) defines `__on_load__(file)`,
+File invokes that hook with the carrier. Returning `None` preserves the original
+loaded value; any other return value replaces it, including false or empty
+values. The hook owns the choice of replacement. File does not inspect Python
+module state or perform a second load.
+
+Reloadable uses this contract to return the current class or singleton after
+synchronous initial source observation.
+
 ## Opt-in source observation
 
 A source-backed class may derive from `a.ReloadableModule` or
@@ -85,9 +97,11 @@ class Counter(a.ReloadableSingleton):
 		return self.value
 ```
 
-The loaded source class retains its exact `a.File` and the Resource returned by file.subscribe(callback).
-A successful reload transfers these to its replacement class, without a global registry
-of observed source paths. On every notification, Reloadable compares the file's
+Each source class owns a Resource observing its own path, or None when not observed.
+A successful reload transfers the Resource to its replacement class and clears
+the previous class's reference, without a global registry of observed source paths.
+Removal ends observation and clears the class's Resource reference. Reading a
+recreated source starts observation again. On every notification, Reloadable compares the file's
 modification time with the loaded class's existing `__mtime__`. Equal times
 skip automatic reload, regardless of the event type. Explicit `__reload__()`
 remains unconditional, including when source timestamps have been preserved.
