@@ -118,8 +118,8 @@ class TestResolution(a.Tester):
 	def test_file_read_invokes_loader_each_time(cls):
 		load = Mock(side_effect=[{'count': 1}, {'count': 2}])
 		file = a.File(a, __file__, 'almasi.tests.FileRead', load)
-		one  = file.read()
-		two  = file.read()
+		one  = file.load()
+		two  = file.load()
 
 		assert one == {'count': 1}
 		assert two == {'count': 2}

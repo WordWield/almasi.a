@@ -778,7 +778,7 @@ class {class_name}(a.Tester):
 			assert child.services.entities == {'value': 1}
 
 			parent.save('notes.json', {'value': 2})
-			parent.services.write('entities.json', {'value': 2})
+			parent.services.save('entities.json', {'value': 2})
 
 			assert child.notes == {'value': 2}
 			assert child.services.entities == {'value': 2}
