@@ -107,7 +107,7 @@ class Pip(a.Singleton):
 		if self.requirements:
 			content += '\n'
 
-		self._directory.write(os.path.basename(self._path), content)
+		self._directory.save(os.path.basename(self._path), content)
 
 	# ======================================================================
 	# PUBLIC METHODS
