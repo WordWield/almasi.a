@@ -114,11 +114,11 @@ class FileReadTracking(a.base.Installer):
 	# Track explicit reads and the initial load of a namespace file.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def _read_file(file, read, *args, **kwargs):
+	def _read_file(file, name, read, *args, **kwargs):
 		result = read(file, *args, **kwargs)
 		record = FileReadTracking._record
 
-		if record is not None and FileReadTracking._is_data_file(file):
+		if record is not None and (name == 'read' or FileReadTracking._is_data_file(file)):
 			record(file.get_path())
 
 		return result
@@ -141,13 +141,13 @@ class FileReadTracking(a.base.Installer):
 				cls._descriptors       = set()
 				cls._library_getattr   = type(a).__getattr__
 				cls._directory_getattr = a.Directory.__getattr__
-				cls._file_reads        = {owner: vars(owner)['read'] for owner in cls._file_types(a.File) if 'read' in vars(owner)}
+				cls._file_reads        = {(owner, name): vars(owner)[name] for owner in cls._file_types(a.File) for name in ('read', 'load') if name in vars(owner)}
 
 				type(a).__getattr__      = cls._read_missing
 				a.Directory.__getattr__ = cls._read_missing
 
-				for owner, read in cls._file_reads.items():
-					owner.read = partialmethod(cls._read_file, read)
+				for (owner, name), read in cls._file_reads.items():
+					setattr(owner, name, partialmethod(cls._read_file, name, read))
 
 				for namespace in tuple(a.Directory.__namespace_faces__):
 					for name in tuple(namespace.__cached_names__):
@@ -168,8 +168,8 @@ class FileReadTracking(a.base.Installer):
 				type(a).__getattr__      = cls._library_getattr
 				a.Directory.__getattr__ = cls._directory_getattr
 
-				for owner, read in cls._file_reads.items():
-					owner.read = read
+				for (owner, name), read in cls._file_reads.items():
+					setattr(owner, name, read)
 
 				cls._file_reads.clear()
 

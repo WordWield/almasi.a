@@ -1,4 +1,8 @@
 import os
+import sys
+
+from functools import partial
+from threading import RLock
 
 from almasi import a
 
@@ -6,6 +10,7 @@ from almasi import a
 class Py(a.Plugin):
 
 	EXTENSIONS = ['py']
+	_lock = RLock()  # Serialize publication of Python source revisions.
 
 	# Resolve python class file
 	# ----------------------------------------------------------------------
@@ -37,35 +42,53 @@ class Py(a.Plugin):
 
 		return path, class_name, route
 
-	# Resolve python carrier
-	# source_lib owns the file being loaded; self.lib owns this loader.
+	# Load the current source revision using the class's own lifecycle.
+	# ----------------------------------------------------------------------
+	def _load(self, source_lib, class_name, path, route):
+		lib = self.lib
+		key = lib.Imports.module_key(source_lib, path)
+
+		with self._lock:
+			module = sys.modules.get(key)
+
+			if module is None:
+				cls = lib.Imports.get_class(source_lib, class_name, path, route)
+			else:
+				cls = getattr(module, class_name)
+
+				if os.path.getmtime(path) != module.__mtime__:
+					if issubclass(cls, lib.Reloadable):
+						cls = cls._reload_source()
+					else:
+						fresh = lib.Imports.prepare_module(source_lib, path, route)
+						cls   = getattr(fresh, class_name)
+
+						if isinstance(cls, type) and issubclass(cls, (lib.Module, lib.ModuleMeta)):
+							sys.modules[key] = fresh
+						else:
+							raise TypeError(f'Class `{path}` does not extend Module')
+
+			if isinstance(cls, type) and issubclass(cls, (lib.Module, lib.ModuleMeta)):
+				if issubclass(cls, lib.Singleton):
+					result = cls.__dict__.get('__instance__') or cls()
+				else:
+					result = cls
+			else:
+				raise TypeError(f'Class `{path}` does not extend Module')
+
+		return result
+
+	# Resolve the carrier without executing its Python source.
 	# ----------------------------------------------------------------------
 	def __call__(self, name, parent_path, parent_route, source_lib):
 		file = None
-		lib  = self.lib
-
 		path, class_name, route = self.__resolve__(name, parent_path, parent_route)
 
 		if path is not None:
-			
-			# - - - - - - - - - - - - - - - - - - - - 
-			# Load method
-			# - - - - - - - - - - - - - - - - - - - - 
-			def load_method():
-				cls = lib.Imports.get_class(source_lib, class_name, path, route)
-				if not issubclass(cls, (lib.Module, lib.ModuleMeta)):
-					raise Exception(f'Class `{path}` does not extend from `Module`')
-				elif issubclass(cls, lib.Singleton):
-					cls = cls()
+			file = self.lib.File(
+				source_lib, path, route,
+				partial(self._load, source_lib, class_name, path, route),
+				partial(os.path.getmtime, path)
+			)
 
-				return cls
-			# - - - - - - - - - - - - - - - - - - - - 
-			# Hash method
-			# - - - - - - - - - - - - - - - - - - - - 
-			def hash_method():
-				return os.path.getmtime(path)
-			# - - - - - - - - - - - - - - - - - - - - 
-
-			file = self.lib.File(source_lib, path, route, load_method, hash_method)
-		
 		return file

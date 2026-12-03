@@ -423,7 +423,7 @@ class Directory(FilesystemItem):
 			if isinstance(resource, Directory):
 				modules.extend(resource.load_modules())
 			elif isinstance(resource, File) and resource.get_name().endswith('.py'):
-				modules.append(resource.read())
+				modules.append(resource.load())
 
 		return modules
 
@@ -439,7 +439,7 @@ class Directory(FilesystemItem):
 
 			if file is not None:
 				if isinstance(file, File):
-					result = file.load()
+					result = file.read() if isinstance(file, Stream) else file.load()
 				else:
 					raise IsADirectoryError(file.get_path())
 			else:
