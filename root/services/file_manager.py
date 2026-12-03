@@ -136,6 +136,8 @@ class FileManager(a.DataManager):
 					for identifier in paths:
 						if os.path.commonpath((identifier, path)) == path:
 							matched[identifier] = self.REMOVED
+						elif os.path.isdir(identifier) and os.path.commonpath((identifier, path)) == identifier:
+							matched[path] = self.REMOVED
 				elif change == Change.added:
 					should_add = path in paths or (
 						os.path.exists(path)

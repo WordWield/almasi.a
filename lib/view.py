@@ -63,10 +63,6 @@ class View(Module):
 		with self._lock:
 			directory = self._directory
 
-			for path in changes:
-				if isinstance(path, str) and path not in directory._view_roots():
-					parent = directory.get_lib().Directory(directory.get_lib(), os.path.dirname(path), directory.get_route())
-					parent._invalidate_children(path)
 
 			files = {key: file for key, file in directory._view_files() if self._select_file(file)}
 			events = {}

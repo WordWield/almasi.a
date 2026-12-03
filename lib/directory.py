@@ -499,18 +499,25 @@ class Directory(FilesystemItem):
 	def view_modules(self, module_type, on_change=None):
 		return ModuleView(self, module_type, on_change)
 
-	# Discover effective winners using the same resolver as namespace access.
+	# Discover effective winners without introducing synthetic filename aliases.
 	# ----------------------------------------------------------------------
 	def _view_files(self, prefix=''):
-		names = {item.get_stem() if not item.is_directory() else item.get_name() for item in self}
+		lib = self.get_lib()
+		names = {os.path.splitext(name)[0] if not os.path.isdir(os.path.join(path, name)) else name for _, path, _ in self._iter_layers() for name in os.listdir(path) if not name.startswith('.')}
 
 		for name in sorted(names):
-			item = self.__resolve__(self.get_lib().String.snake_to_camel(name))
+			item = None
 
-			if item is None or item.is_directory():
-				item = self.__resolve__(name)
+			for instance, path, is_root in self._iter_layers():
+				owner = lib if lib._is_fork() or not is_root else instance
+				source = lib if lib._is_fork() else instance
+				item = owner.__resolve__(name, path, self.get_route(), source_lib=source)
+
+				if item is not None:
+					break
 
 			if item is not None:
+				item._namespace_lib = self.get_namespace()
 				key = prefix + name
 
 				if item.is_directory():
@@ -518,19 +525,28 @@ class Directory(FilesystemItem):
 				else:
 					yield key, item
 
-	# Include existing ancestors of missing layers so overrides can appear.
+	# Observe existing physical layers, including ancestors of missing directories.
 	# ----------------------------------------------------------------------
 	def _view_roots(self):
-		namespace = self.get_namespace()
-		relative  = self.get_route().partition('.')[2].replace('.', os.sep)
-		roots     = {self.get_path()}
+		path = self.get_path()
+		relative = None
 
-		for layer in namespace.__instances__():
-			path = os.path.join(layer.__path__, relative)
+		for layer in self.get_lib().__instances__():
+			root = os.path.realpath(layer.__path__)
 
-			while not os.path.isdir(path):
-				path = os.path.dirname(path)
+			if os.path.commonpath((path, root)) == root:
+				relative = os.path.relpath(path, root)
+				break
 
-			roots.add(os.path.realpath(path))
+		roots = {path}
+
+		if relative is not None:
+			for layer in self.get_namespace().__instances__():
+				root = os.path.join(layer.__path__, relative)
+
+				while not os.path.isdir(root):
+					root = os.path.dirname(root)
+
+				roots.add(os.path.realpath(root))
 
 		return roots
