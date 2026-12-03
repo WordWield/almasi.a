@@ -1,18 +1,22 @@
+# ==============================================================================
+# PYTHON PLUGIN
+# ==============================================================================
+# PURPOSE:
+# Load Python components and replace changed source through their own lifecycle.
+# ==============================================================================
+
 import os
 import sys
-
 from functools import partial
-from threading import RLock
 
 from almasi import a
 
 
 class Py(a.Plugin):
 
-	EXTENSIONS = ['py']
-	_lock = RLock()  # Serialize publication of Python source revisions.
+	EXTENSIONS = ['py']  # Python source files containing Almasi classes.
 
-	# Resolve python class file
+	# Resolve a source filename and its corresponding Almasi class name.
 	# ----------------------------------------------------------------------
 	def __resolve__(self, name, parent_path, parent_route):
 		path       = None
@@ -48,29 +52,28 @@ class Py(a.Plugin):
 		lib = self.lib
 		key = lib.Imports.module_key(source_lib, path)
 
-		with self._lock:
+		with lib.Imports._source_lock:
 			module = sys.modules.get(key)
 
 			if module is None:
-				cls = lib.Imports.get_class(source_lib, class_name, path, route)
-			else:
-				cls = getattr(module, class_name)
+				module = lib.Imports.load_module(source_lib, path, route)
+			elif os.path.getmtime(path) != module.__mtime__:
+				previous = getattr(module, class_name, None)
 
-				if os.path.getmtime(path) != module.__mtime__:
-					if issubclass(cls, lib.Reloadable):
-						cls = cls._reload_source()
-					else:
-						fresh = lib.Imports.prepare_module(source_lib, path, route)
-						cls   = getattr(fresh, class_name)
+				if isinstance(previous, type) and issubclass(previous, lib.Reloadable):
+					previous._reload_source()
+					module = sys.modules[key]
+				else:
+					module = lib.Imports.prepare_module(source_lib, path, route)
 
-						if isinstance(cls, type) and issubclass(cls, (lib.Module, lib.ModuleMeta)):
-							sys.modules[key] = fresh
-						else:
-							raise TypeError(f'Class `{path}` does not extend from `Module`')
+			cls = getattr(module, class_name)
 
 			if isinstance(cls, type) and issubclass(cls, (lib.Module, lib.ModuleMeta)):
+				sys.modules[key] = module
+
 				if issubclass(cls, lib.Singleton):
-					result = cls.__dict__.get('__instance__') or cls()
+					instance = cls.__dict__.get('__instance__')
+					result   = cls() if instance is None else instance
 				else:
 					result = cls
 			else:
@@ -80,9 +83,15 @@ class Py(a.Plugin):
 
 	# Resolve the carrier without executing its Python source.
 	# ----------------------------------------------------------------------
-	def __call__(self, name, parent_path, parent_route, source_lib):
-		file = None
+	def __call__(
+		self,
+		name,          # Filename or namespace name.
+		parent_path,   # Physical directory of the source.
+		parent_route,  # Namespace of the source.
+		source_lib     # Library supplying the source.
+	):
 		path, class_name, route = self.__resolve__(name, parent_path, parent_route)
+		file = None
 
 		if path is not None:
 			file = self.lib.File(

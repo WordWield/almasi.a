@@ -111,11 +111,11 @@ class FileReadTracking(a.base.Installer):
 
 		return result
 
-	# Track explicit reads and the initial load of a namespace file.
+	# Record raw reads and data loads, but not executable Python loads.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def _read_file(file, name, read, *args, **kwargs):
-		result = read(file, *args, **kwargs)
+	def _read_file(file, name, method, *args, **kwargs):
+		result = method(file, *args, **kwargs)
 		record = FileReadTracking._record
 
 		if record is not None and (name == 'read' or FileReadTracking._is_data_file(file)):
@@ -141,13 +141,13 @@ class FileReadTracking(a.base.Installer):
 				cls._descriptors       = set()
 				cls._library_getattr   = type(a).__getattr__
 				cls._directory_getattr = a.Directory.__getattr__
-				cls._file_reads        = {(owner, name): vars(owner)[name] for owner in cls._file_types(a.File) for name in ('read', 'load') if name in vars(owner)}
+				cls._file_methods        = {(owner, name): vars(owner)[name] for owner in cls._file_types(a.File) for name in ('read', 'load') if name in vars(owner)}
 
 				type(a).__getattr__      = cls._read_missing
 				a.Directory.__getattr__ = cls._read_missing
 
-				for (owner, name), read in cls._file_reads.items():
-					setattr(owner, name, partialmethod(cls._read_file, name, read))
+				for (owner, name), method in cls._file_methods.items():
+					setattr(owner, name, partialmethod(cls._read_file, name, method))
 
 				for namespace in tuple(a.Directory.__namespace_faces__):
 					for name in tuple(namespace.__cached_names__):
@@ -168,10 +168,10 @@ class FileReadTracking(a.base.Installer):
 				type(a).__getattr__      = cls._library_getattr
 				a.Directory.__getattr__ = cls._directory_getattr
 
-				for (owner, name), read in cls._file_reads.items():
-					setattr(owner, name, read)
+				for (owner, name), method in cls._file_methods.items():
+					setattr(owner, name, method)
 
-				cls._file_reads.clear()
+				cls._file_methods.clear()
 
 				for owner, name in cls._descriptors:
 					delattr(owner, name)

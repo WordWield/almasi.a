@@ -15,9 +15,8 @@ import os
 import sys
 import types
 
-from threading import RLock
-
 from .data_manager import DataManager
+from .imports      import Imports
 from .module       import Module
 from .module_meta  import ModuleMeta
 from .resource     import Resource
@@ -52,8 +51,7 @@ class ReloadableMeta(ModuleMeta):
 
 class Reloadable:
 
-	_self_reload_resource = None     # Resource observing source changes to reload the class.
-	_source_lock          = RLock()  # Serialize automatic updates of source-backed classes.
+	_self_reload_resource = None  # Observe changes to the source of this class.
 
 	# ==========================================================================
 	# PRIVATE METHODS
@@ -187,7 +185,7 @@ class Reloadable:
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _reload_source(cls):
-		with Reloadable._source_lock:
+		with Imports._source_lock:
 			key     = cls.__dict__.get('__original_module__', cls.__module__)
 			module  = sys.modules[key]
 			current = module.__dict__[cls.__name__]

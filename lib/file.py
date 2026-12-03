@@ -2,11 +2,11 @@
 # FILE
 # ==============================================================================
 # PURPOSE:
-# Read current filesystem data through its format loader.
+# Provide direct access to file bytes and to the objects they represent.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: File access and format-specific loading.
-# Delegates: Namespace value caching to A and Directory.
+# Owns: Physical reads and the format loader bound to this carrier.
+# Delegates: File mutations and namespace invalidation to Directory.
 # ==============================================================================
 
 import os
@@ -20,13 +20,19 @@ class File(FilesystemItem):
 	# FRAMEWORK METHODS
 	# ==========================================================================
 
-	# Keep file-specific content state separate from shared resource identity.
+	# Bind the format loader and hash operation to this file.
 	# --------------------------------------------------------------------------
-	def __init__(self, lib, path, route, load_method=None, hash_method=None):
+	def __init__(
+		self,
+		lib,
+		path,
+		route,
+		load_method = None,
+		hash_method = None
+	):
 		super().__init__(lib, path, route)
 
-		self._hash = None
-
+		self._hash        = None
 		self._load_method = load_method
 		self._hash_method = hash_method
 
@@ -50,9 +56,7 @@ class File(FilesystemItem):
 		self,
 		data  # Value accepted by the file's format plugin.
 	) -> None:
-		lib       = self.get_lib()
-		directory = lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
-		directory.save(self.get_name(), data)
+		self._parent_directory().save(self.get_name(), data)
 
 	# Obtain the interpreted object through the file's format loader.
 	# ----------------------------------------------------------------------
@@ -70,14 +74,13 @@ class File(FilesystemItem):
 
 		return result
 
-
 	# Return the physical file content without invoking its format loader.
 	# ----------------------------------------------------------------------
 	def read(
 		self,
 		binary: bool = False  # Return bytes instead of UTF-8 text.
 	) -> str | bytes:
-		with open(self.get_path(), 'rb' if binary else 'r', **({} if binary else {'encoding': 'utf-8', 'newline': ''})) as source:
+		with open(self.get_path(), 'rb' if binary else 'r', encoding=None if binary else 'utf-8', newline=None if binary else '') as source:
 			result = source.read()
 
 		return result
@@ -88,6 +91,10 @@ class File(FilesystemItem):
 		self,
 		data: str | bytes  # Physical text or bytes to store.
 	) -> None:
-		lib       = self.get_lib()
-		directory = lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
-		directory.write(self.get_name(), data)
+		self._parent_directory().write(self.get_name(), data)
+
+	# Route mutations through the directory that owns the physical file.
+	# ----------------------------------------------------------------------
+	def _parent_directory(self):
+		lib = self.get_lib()
+		return lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
