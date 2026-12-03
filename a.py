@@ -32,6 +32,8 @@ from .lib.process             import Process
 from .lib.filesystem_item     import FilesystemItem
 from .lib.file                import File
 from .lib.directory           import Directory
+from .lib.view                import View
+from .lib.module_view         import ModuleView
 from .lib.plugin              import Plugin
 from .lib.undefined           import Undefined
 from .lib.dual                import DualMethod, DualProperty
@@ -128,6 +130,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	FilesystemItem      = FilesystemItem
 	File                = File
 	Directory           = Directory
+	View                = View
+	ModuleView          = ModuleView
 	Plugin              = Plugin
 	Singleton           = Singleton
 	Reloadable          = Reloadable

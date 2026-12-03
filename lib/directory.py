@@ -15,6 +15,8 @@ from .filesystem_item import FilesystemItem
 from .file     import File
 from .stream   import Stream
 from .imports import Imports
+from .view import View
+from .module_view import ModuleView
 
 
 class Directory(FilesystemItem):
@@ -486,3 +488,49 @@ class Directory(FilesystemItem):
 				self._invalidate_children(path)
 		else:
 			raise TypeError('File content must be str or bytes')
+
+	# Observe the interpreted objects selected by the filename mask.
+	# ----------------------------------------------------------------------
+	def view(self, mask, on_change=None):
+		return View(self, mask, on_change)
+
+	# Observe Python components satisfying the requested module type.
+	# ----------------------------------------------------------------------
+	def view_modules(self, module_type, on_change=None):
+		return ModuleView(self, module_type, on_change)
+
+	# Discover effective winners using the same resolver as namespace access.
+	# ----------------------------------------------------------------------
+	def _view_files(self, prefix=''):
+		names = {item.get_stem() if not item.is_directory() else item.get_name() for item in self}
+
+		for name in sorted(names):
+			item = self.__resolve__(self.get_lib().String.snake_to_camel(name))
+
+			if item is None or item.is_directory():
+				item = self.__resolve__(name)
+
+			if item is not None:
+				key = prefix + name
+
+				if item.is_directory():
+					yield from item._view_files(key + '.')
+				else:
+					yield key, item
+
+	# Include existing ancestors of missing layers so overrides can appear.
+	# ----------------------------------------------------------------------
+	def _view_roots(self):
+		namespace = self.get_namespace()
+		relative  = self.get_route().partition('.')[2].replace('.', os.sep)
+		roots     = {self.get_path()}
+
+		for layer in namespace.__instances__():
+			path = os.path.join(layer.__path__, relative)
+
+			while not os.path.isdir(path):
+				path = os.path.dirname(path)
+
+			roots.add(os.path.realpath(path))
+
+		return roots

@@ -138,13 +138,13 @@ class FileManager(a.DataManager):
 							matched[identifier] = self.REMOVED
 				elif change == Change.added:
 					should_add = path in paths or (
-						os.path.isfile(path)
+						os.path.exists(path)
 						and any(os.path.isdir(identifier) and os.path.commonpath((path, identifier)) == identifier for identifier in paths)
 					)
 
 					if should_add and matched.get(path) != self.REMOVED:
 						matched[path] = self.CHANGED if path in paths else self.ADDED
-				elif change == Change.modified and path in paths:
+				elif change == Change.modified and (path in paths or any(os.path.isdir(identifier) and os.path.commonpath((path, identifier)) == identifier for identifier in paths)):
 					matched.setdefault(path, self.CHANGED)
 
 		return matched
