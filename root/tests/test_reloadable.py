@@ -167,7 +167,7 @@ class TestReloadable(a.Tester):
 				stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 1\n')
 
 			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
-				service = directory.read('counter.py')
+				service = directory.load('counter.py')
 				service.state = 7
 				previous = type(service)
 				resource = previous._self_reload_resource
@@ -181,7 +181,7 @@ class TestReloadable(a.Tester):
 					stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 2\n')
 
 				os.utime(file_path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
-				assert directory.read('counter.py') is service
+				assert directory.load('counter.py') is service
 				assert service.version == 2
 				assert service.state == 7
 				assert previous._self_reload_resource is None
@@ -211,7 +211,7 @@ class TestReloadable(a.Tester):
 				stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tversion = 1\n')
 
 			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
-				previous = directory.read('handler.py')
+				previous = directory.load('handler.py')
 				instance = previous()
 
 				class Child(previous):
@@ -226,7 +226,7 @@ class TestReloadable(a.Tester):
 					stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tversion = 2\n')
 
 				os.utime(file_path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
-				current = directory.read('handler.py')
+				current = directory.load('handler.py')
 				assert current is type(instance)
 				assert current.version == 2
 				assert Child.__bases__ == (current,)

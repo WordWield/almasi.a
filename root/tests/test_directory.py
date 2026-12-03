@@ -29,7 +29,7 @@ class TestDirectory(a.Tester):
 			directory = a.Directory(a, path, 'almasi.output')
 			workspace = directory.mkdir('lesson', 'workspace')
 
-			workspace.write('scenario.json', {'title': 'External output'})
+			workspace.save('scenario.json', {'title': 'External output'})
 
 			assert workspace.get_path() == os.path.realpath(os.path.join(path, 'lesson', 'workspace'))
 			assert directory.lesson.workspace.scenario == {'title': 'External output'}
@@ -106,7 +106,7 @@ class TestDirectory(a.Tester):
 			directory = a.Directory(a, path, 'almasi.write_test')
 
 			for name, value in (('intro.md', '# Привет 🐍\n'), ('notes.txt', 'Hello, world!')):
-				directory.write(name, value)
+				directory.save(name, value)
 
 				assert getattr(directory, os.path.splitext(name)[0]) == value
 				with open(os.path.join(path, name), encoding='utf-8') as file:
@@ -120,7 +120,7 @@ class TestDirectory(a.Tester):
 			directory = a.Directory(a, path, 'almasi.write_test')
 			value     = {'title': 'Урок 🐍', 'scenes': [], 'active': True}
 
-			directory.write('scenario.json', value)
+			directory.save('scenario.json', value)
 
 			assert directory.scenario == value
 			with open(os.path.join(path, 'scenario.json'), encoding='utf-8') as file:
@@ -139,10 +139,10 @@ class TestDirectory(a.Tester):
 			):
 				stem = os.path.splitext(name)[0]
 
-				directory.write(name, before)
+				directory.save(name, before)
 				assert getattr(directory, stem) == before
 
-				directory.write(name, after)
+				directory.save(name, after)
 				assert getattr(directory, stem) == after
 
 	# Keep the resolver's existing extension priority when stems coincide.
@@ -152,13 +152,13 @@ class TestDirectory(a.Tester):
 		with tempfile.TemporaryDirectory(dir=a.__path__, prefix='__write_') as path:
 			directory = a.Directory(a, path, 'almasi.write_test')
 
-			directory.write('notes.md', 'markdown')
+			directory.save('notes.md', 'markdown')
 			assert directory.notes == 'markdown'
 
-			directory.write('notes.txt', 'text')
+			directory.save('notes.txt', 'text')
 			assert directory.notes == 'text'
 
-			directory.write('notes.md', 'updated markdown')
+			directory.save('notes.md', 'updated markdown')
 			assert directory.notes == 'text'
 			with open(os.path.join(path, 'notes.md'), encoding='utf-8') as file:
 				assert file.read() == 'updated markdown'
@@ -172,11 +172,11 @@ class TestDirectory(a.Tester):
 
 			for name in ('', '.', '..', '../escape.txt', '/absolute.txt', 'nested/file.txt', None, 42):
 				with TestCase().assertRaises(ValueError):
-					directory.write(name, 'text')
+					directory.save(name, 'text')
 
 			for name in ('notes', 'notes.yaml'):
 				with TestCase().assertRaises(ValueError):
-					directory.write(name, 'text')
+					directory.save(name, 'text')
 
 			assert os.listdir(path) == []
 
@@ -187,10 +187,10 @@ class TestDirectory(a.Tester):
 		with tempfile.TemporaryDirectory(dir=a.__path__, prefix='__write_') as path:
 			directory = a.Directory(a, path, 'almasi.write_test')
 
-			directory.write('notes.txt', 'original')
+			directory.save('notes.txt', 'original')
 
 			with TestCase().assertRaises(TypeError):
-				directory.write('notes.txt', {'value': 1})
+				directory.save('notes.txt', {'value': 1})
 
 			assert directory.notes == 'original'
 			with open(os.path.join(path, 'notes.txt'), encoding='utf-8') as file:
@@ -204,13 +204,13 @@ class TestDirectory(a.Tester):
 			directory = a.Directory(a, path, 'almasi.write_test')
 			target    = os.path.join(path, 'target.txt')
 
-			directory.write('target.txt', 'original')
+			directory.save('target.txt', 'original')
 			os.symlink(target, os.path.join(path, 'notes.txt'))
 			os.symlink(os.path.join(path, 'missing.txt'), os.path.join(path, 'missing_link.txt'))
 
 			for name in ('notes.txt', 'missing_link.txt'):
 				with TestCase().assertRaises(ValueError):
-					directory.write(name, 'replacement')
+					directory.save(name, 'replacement')
 
 			with open(target, encoding='utf-8') as file:
 				assert file.read() == 'original'
@@ -224,8 +224,8 @@ class TestDirectory(a.Tester):
 			directory = a.Directory(a, path, 'almasi.write_test')
 			plugin    = a.__PLUGINS__['Text']
 
-			with patch.object(plugin, 'write', wraps=plugin.write) as write:
-				directory.write('notes.txt', 'text')
+			with patch.object(plugin, 'save', wraps=plugin.save) as write:
+				directory.save('notes.txt', 'text')
 
 				write.assert_called_once_with(directory.join('notes.txt'), value='text')
 
@@ -237,10 +237,10 @@ class TestDirectory(a.Tester):
 		path = os.path.join(a.__path__, name + '.json')
 
 		try:
-			a.write(name + '.json', {'value': 1})
+			a.save(name + '.json', {'value': 1})
 			assert getattr(a, name) == {'value': 1}
 
-			a.write(name + '.json', {'value': 2})
+			a.save(name + '.json', {'value': 2})
 			assert getattr(a, name) == {'value': 2}
 		finally:
 			if os.path.isfile(path):

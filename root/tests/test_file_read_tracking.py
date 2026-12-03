@@ -80,10 +80,10 @@ class TestFileReadTracking(a.Tester):
 			directory = a.Directory(a, root, 'tracking.files')
 			nested    = directory.mkdir('nested')
 
-			nested.write('warm.json', {'version': 1})
-			nested.write('cold.json', None)
-			nested.write('explicit.txt', 'explicit')
-			nested.write('unused.json', 1)
+			nested.save('warm.json', {'version': 1})
+			nested.save('cold.json', None)
+			nested.save('explicit.txt', 'explicit')
+			nested.save('unused.json', 1)
 
 			cached   = nested.warm
 			expected = {nested.join(name) for name in ('warm.json', 'cold.json', 'explicit.txt')}
@@ -93,7 +93,7 @@ class TestFileReadTracking(a.Tester):
 				assert directory.nested.warm is cached
 				assert directory.nested.cold is None
 				assert directory.nested.cold is None
-				assert nested.read('explicit.txt') == 'explicit'
+				assert nested.load('explicit.txt') == 'explicit'
 
 			assert resource.observed_ids == expected
 			assert resource.callback is None
@@ -114,7 +114,7 @@ class TestFileReadTracking(a.Tester):
 				with open(directory.join(name + '.py'), 'w', encoding='utf-8') as file:
 					file.write(f'from almasi import a\n\nclass {class_name}(a.Module):\n\tvalue = 1\n')
 
-			directory.write('settings.json', 7)
+			directory.save('settings.json', 7)
 			warm = directory.WarmComponent
 
 			with a.services.Tracker.track_reads() as resource:
@@ -122,7 +122,7 @@ class TestFileReadTracking(a.Tester):
 				assert 'WarmComponent' not in vars(type(directory))
 				assert directory.ColdComponent.value == 1
 				assert 'ColdComponent' not in vars(type(directory))
-				assert directory.read('cold_component.py') is directory.ColdComponent
+				assert directory.load('cold_component.py') is directory.ColdComponent
 				assert directory.settings == 7
 
 			assert resource.observed_ids == {directory.join('settings.json')}
@@ -134,8 +134,8 @@ class TestFileReadTracking(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'tracking.replace')
 
-			directory.write('first.json', 1)
-			directory.write('second.json', 2)
+			directory.save('first.json', 1)
+			directory.save('second.json', 2)
 
 			with a.services.Tracker.track_reads() as resource:
 				assert directory.first == 1
@@ -156,7 +156,7 @@ class TestFileReadTracking(a.Tester):
 			directory = a.Directory(a, root, 'tracking.exception')
 			original  = (type(a).__getattr__, a.Directory.__getattr__, a.File.read)
 
-			directory.write('failed.json', 1)
+			directory.save('failed.json', 1)
 			assert directory.failed == 1
 
 			resource = a.Resource({'previous'})
@@ -182,8 +182,8 @@ class TestFileReadTracking(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'tracking.nested')
 
-			directory.write('outer.json', 1)
-			directory.write('inner.json', 2)
+			directory.save('outer.json', 1)
+			directory.save('inner.json', 2)
 
 			tracker = a.services.Tracker
 
@@ -209,7 +209,7 @@ class TestFileReadTracking(a.Tester):
 			directory = a.Directory(a, root, 'tracking.threads')
 
 			for name in ('left', 'right', 'untracked'):
-				directory.write(name + '.json', name)
+				directory.save(name + '.json', name)
 				assert getattr(directory, name) == name
 
 			barrier = threading.Barrier(3)
@@ -236,7 +236,7 @@ class TestFileReadTracking(a.Tester):
 			directory = a.Directory(a, root, 'tracking.tasks')
 
 			for name in ('left', 'right', 'untracked'):
-				directory.write(name + '.json', name)
+				directory.save(name + '.json', name)
 				assert getattr(directory, name) == name
 
 			asyncio.run(cls._check_tasks(directory))

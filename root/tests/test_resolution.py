@@ -130,7 +130,7 @@ class TestResolution(a.Tester):
 	def test_directory_read_returns_self(cls):
 		directory = a.Directory(a, a.__path__, 'almasi')
 
-		assert directory.read() is directory
+		assert directory.load() is directory
 		assert directory.is_directory()
 
 	# ----------------------------------------------------------------------

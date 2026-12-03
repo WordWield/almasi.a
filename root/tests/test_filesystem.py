@@ -84,10 +84,10 @@ class TestFilesystem(a.Tester):
 			branch  = library.mkdir('branch', 'entry')
 			tracker = a.services.Tracker
 
-			left.write('entry.json', {'value': 1})
-			right.write('entry.json', None)
-			library.write('entry.json', {'root': True})
-			left.write('new_entry.json', {'cold': True})
+			left.save('entry.json', {'value': 1})
+			right.save('entry.json', None)
+			library.save('entry.json', {'root': True})
+			left.save('new_entry.json', {'cold': True})
 
 			cached = left.entry
 			assert right.entry is None
@@ -106,7 +106,7 @@ class TestFilesystem(a.Tester):
 					assert left.new_entry == {'cold': True}
 					assert isinstance(vars(type(left))['new_entry'], property)
 					assert left.new_entry == {'cold': True}
-					assert left.read('entry.json') == cached
+					assert left.load('entry.json') == cached
 
 				assert 'entry' in vars(type(left))
 				assert left.entry is cached
@@ -151,8 +151,8 @@ class TestFilesystem(a.Tester):
 		hash = Mock(side_effect=AssertionError('Unexpected freshness probe'))
 		file = a.File(a, __file__, 'almasi.null', load, hash)
 
-		assert file.read() is None
-		assert file.read() is None
+		assert file.load() is None
+		assert file.load() is None
 		assert load.call_count == 2
 		hash.assert_not_called()
 
@@ -164,13 +164,13 @@ class TestFilesystem(a.Tester):
 		loader = Mock(return_value=source)
 		file   = a.File(a, __file__, 'almasi.source', loader)
 
-		assert file.read() is source
+		assert file.load() is source
 		source.__on_load__.assert_called_once_with(file)
 
 		loader.return_value = 'next revision'
 
-		assert file.read() == 'next revision'
-		assert file.read() == 'next revision'
+		assert file.load() == 'next revision'
+		assert file.load() == 'next revision'
 		assert loader.call_count == 3
 
 	# Let a loaded value supply its replacement without another loader call.
@@ -181,7 +181,7 @@ class TestFilesystem(a.Tester):
 		loader = Mock(return_value=source)
 		file   = a.File(a, __file__, 'almasi.source', loader)
 
-		assert file.read() is False
+		assert file.load() is False
 		loader.assert_called_once_with()
 		source.__on_load__.assert_called_once_with(file)
 
@@ -195,13 +195,13 @@ class TestFilesystem(a.Tester):
 
 			for face in (library, directory):
 				for name in ('path', 'route', 'lib', 'name', 'data', 'hash', 'load_method', 'hash_method'):
-					face.write(name + '.md', name)
+					face.save(name + '.md', name)
 					assert getattr(face, name) == name
-					assert face.read(name + '.md') == name
+					assert face.load(name + '.md') == name
 
-				face.write('is_directory.md', 'reserved')
+				face.save('is_directory.md', 'reserved')
 				assert callable(face.is_directory) if face is directory else face.is_directory == 'reserved'
-				assert face.read('is_directory.md') == 'reserved'
+				assert face.load('is_directory.md') == 'reserved'
 
 	# Join missing paths without creating them or resolving ordinary namespace names.
 	# ----------------------------------------------------------------------
@@ -255,17 +255,17 @@ class TestFilesystem(a.Tester):
 			values    = {'notes.txt': 'text', 'notes.md': 'markdown', 'notes.json': None}
 
 			for name, value in values.items():
-				directory.write(name, value)
-				assert directory.read(name) == value
+				directory.save(name, value)
+				assert directory.load(name) == value
 
 			assert directory.notes is None
-			assert {item.get_name(): item.read() for item in directory} == values
+			assert {item.get_name(): item.load() for item in directory} == values
 
 			plugin = a.__PLUGINS__['Json']
-			directory.write('empty.json', None)
-			with patch.object(plugin, 'read', wraps=plugin.read) as read:
-				assert directory.read('empty.json') is None
-				assert directory.read('empty.json') is None
+			directory.save('empty.json', None)
+			with patch.object(plugin, 'load', wraps=plugin.load) as read:
+				assert directory.load('empty.json') is None
+				assert directory.load('empty.json') is None
 				assert read.call_count == 2
 
 	# Reject unsupported and missing reads without interpreting another format.
@@ -274,15 +274,15 @@ class TestFilesystem(a.Tester):
 	def test_read_errors(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('missing.md.txt', 'other file')
-			directory.write('snake_name.md', 'different filename')
+			directory.save('missing.md.txt', 'other file')
+			directory.save('snake_name.md', 'different filename')
 
 			for name in ('../notes.md', 'notes.unsupported', '/absolute.md'):
 				with TestCase().assertRaises(ValueError):
-					directory.read(name)
+					directory.load(name)
 			for name in ('missing.md', 'SnakeName.md'):
 				with TestCase().assertRaises(FileNotFoundError):
-					directory.read(name)
+					directory.load(name)
 
 	# Reset affected retained carriers while preserving unrelated cached values.
 	# ----------------------------------------------------------------------
@@ -290,19 +290,19 @@ class TestFilesystem(a.Tester):
 	def test_selective_cache_invalidation(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('notes.json', {'version': 1})
-			directory.write('other.json', {'stable': True})
+			directory.save('notes.json', {'version': 1})
+			directory.save('other.json', {'stable': True})
 
 			assert directory.notes == {'version': 1}
 			stable  = directory.other
 			carrier = next(item for item in directory if item.get_name() == 'notes.json')
 
-			assert carrier.read() == {'version': 1}
-			directory.write('notes.json', {'version': 2})
+			assert carrier.load() == {'version': 1}
+			directory.save('notes.json', {'version': 2})
 			assert directory.notes == {'version': 2}
-			assert carrier.read() == {'version': 2}
+			assert carrier.load() == {'version': 2}
 			assert directory.other is stable
-			assert directory.read('notes.json') == {'version': 2}
+			assert directory.load('notes.json') == {'version': 2}
 
 	# Invalidate cached content even when a direct write fails.
 	# ----------------------------------------------------------------------
@@ -312,12 +312,12 @@ class TestFilesystem(a.Tester):
 			directory = a.Directory(a, root, 'almasi.files')
 			plugin    = a.__PLUGINS__['Text']
 
-			directory.write('notes.txt', 'old')
+			directory.save('notes.txt', 'old')
 			assert directory.notes == 'old'
 
-			with patch.object(plugin, 'write', side_effect=cls._fail_write):
+			with patch.object(plugin, 'save', side_effect=cls._fail_write):
 				with TestCase().assertRaises(OSError):
-					directory.write('notes.txt', 'new')
+					directory.save('notes.txt', 'new')
 
 			assert directory.notes == 'partial'
 			assert os.listdir(root) == ['notes.txt']
@@ -330,8 +330,8 @@ class TestFilesystem(a.Tester):
 			directory = a.Directory(a, root, 'almasi.files')
 			plugin    = a.__PLUGINS__['Text']
 
-			with patch.object(plugin, 'write', side_effect=partial(cls._observe_write, directory)):
-				directory.write('notes.md', 'complete')
+			with patch.object(plugin, 'save', side_effect=partial(cls._observe_write, directory)):
+				directory.save('notes.md', 'complete')
 
 			assert directory.notes == 'complete'
 			assert os.listdir(root) == ['notes.md']
@@ -349,7 +349,7 @@ class TestFilesystem(a.Tester):
 					stream.write(data)
 
 				for repeat in range(2):
-					with patch.object(a.__PLUGINS__['Text'], 'write', side_effect=AssertionError('Plugin invoked')):
+					with patch.object(a.__PLUGINS__['Text'], 'save', side_effect=AssertionError('Plugin invoked')):
 						directory.copy(name, source)
 					with open(directory.join(name), 'rb') as stream:
 						assert stream.read() == data
@@ -360,7 +360,7 @@ class TestFilesystem(a.Tester):
 	def test_copy_source_errors(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('notes.txt', 'original')
+			directory.save('notes.txt', 'original')
 			source = directory.join('notes.txt')
 
 			for invalid in (source, root):
@@ -377,8 +377,8 @@ class TestFilesystem(a.Tester):
 	def test_copy_failures(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('source.txt', 'new')
-			directory.write('notes.txt', 'old')
+			directory.save('source.txt', 'new')
+			directory.save('notes.txt', 'old')
 			source = directory.join('source.txt')
 
 			assert directory.notes == 'old'
@@ -402,7 +402,7 @@ class TestFilesystem(a.Tester):
 	def test_copy_boundaries(cls):
 		with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as outside:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('source.txt', 'source')
+			directory.save('source.txt', 'source')
 			source = directory.join('source.txt')
 
 			os.symlink(source, directory.join('linked.txt'))
@@ -420,13 +420,13 @@ class TestFilesystem(a.Tester):
 			library = cls._library('filesystem_root', root, a.A)
 
 			assert library.join() == os.path.realpath(library.__path__)
-			library.write('source.txt', 'new')
-			library.write('notes.txt', 'old')
+			library.save('source.txt', 'new')
+			library.save('notes.txt', 'old')
 			assert library.notes == 'old'
 
 			library.copy('notes.txt', library.join('source.txt'))
 			assert library.notes == 'new'
-			assert library.read('notes.txt') == 'new'
+			assert library.load('notes.txt') == 'new'
 			assert library.mkdir('images').get_path() == library.join('images')
 
 	# Preserve local-first inheritance and refresh a newly introduced local override.
@@ -437,8 +437,8 @@ class TestFilesystem(a.Tester):
 			parent = cls._library('filesystem_parent', parent_root, a.A)
 			child  = cls._library('filesystem_child', child_root, type(parent))
 
-			parent.write('root.md', 'inherited root')
-			parent.mkdir('nested').write('notes.md', 'inherited')
+			parent.save('root.md', 'inherited root')
+			parent.mkdir('nested').save('notes.md', 'inherited')
 			directory = child.mkdir('nested')
 
 			assert all(item.get_name() != 'test.py' for item in child)
@@ -446,14 +446,14 @@ class TestFilesystem(a.Tester):
 				child.test
 			assert child.root == 'inherited root'
 			assert directory.notes == 'inherited'
-			assert directory.read('notes.md') == 'inherited'
+			assert directory.load('notes.md') == 'inherited'
 
-			directory.write('notes.txt', 'local')
+			directory.save('notes.txt', 'local')
 			assert directory.notes == 'local'
 			assert parent.nested.notes == 'inherited'
-			assert child.read('root.md') == 'inherited root'
+			assert child.load('root.md') == 'inherited root'
 
-			child.write('root.md', 'local root')
+			child.save('root.md', 'local root')
 			assert child.root == 'local root'
 			assert parent.root == 'inherited root'
 
@@ -464,25 +464,25 @@ class TestFilesystem(a.Tester):
 	def test_namespace_attribute_cache(cls):
 		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
 			library = cls._library('filesystem_cache', root, a.A)
-			library.write('notes.json', {'version': 1})
-			library.write('other.json', {'stable': True})
+			library.save('notes.json', {'version': 1})
+			library.save('other.json', {'stable': True})
 
 			first  = library.notes
 			stable = library.other
 			assert library.__dict__['notes'] is first
 
-			library.write('notes.json', {'version': 2})
+			library.save('notes.json', {'version': 2})
 			assert 'notes' not in library.__dict__
 			assert library.notes == {'version': 2}
 			assert library.other is stable
 
 			directory = library.mkdir('services')
-			directory.write('entities.json', {'version': 1})
+			directory.save('entities.json', {'version': 1})
 			assert library.services is directory
 			assert directory.entities == {'version': 1}
 			assert directory.__dict__['entities'] == {'version': 1}
 
-			directory.write('entities.json', {'version': 2})
+			directory.save('entities.json', {'version': 2})
 			assert 'entities' not in directory.__dict__
 			assert library.services.entities == {'version': 2}
 
@@ -495,15 +495,15 @@ class TestFilesystem(a.Tester):
 			directory = library.mkdir('data')
 
 			for face in (library, directory):
-				face.write('notes.json', {'version': 1})
+				face.save('notes.json', {'version': 1})
 				first = face.notes
 				file  = face.__children__['notes']
 
 				with open(file.get_path(), 'w') as stream:
 					stream.write('{"version": 2}')
 
-				assert file.read() == {'version': 2}
-				assert face.read('notes.json') == {'version': 2}
+				assert file.load() == {'version': 2}
+				assert face.load('notes.json') == {'version': 2}
 				assert face.notes is first
 				assert face.__children__['notes'] is file
 
@@ -513,7 +513,7 @@ class TestFilesystem(a.Tester):
 	def test_filesystem_item_identity(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.item_identity')
-			directory.write('notes.json', 1)
+			directory.save('notes.json', 1)
 			file = directory.list()[0]
 
 			for item in (directory, file):
@@ -528,7 +528,7 @@ class TestFilesystem(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.item_subscription')
 			nested    = directory.mkdir('nested')
-			nested.write('notes.json', 1)
+			nested.save('notes.json', 1)
 			file     = nested.list()[0]
 			callback = Mock()
 			cached   = nested.notes
@@ -577,7 +577,7 @@ class TestFilesystem(a.Tester):
 			directory = a.Directory(a, root, 'almasi.initial_membership')
 			nested    = directory.mkdir('nested')
 			empty     = directory.mkdir('empty')
-			nested.write('notes.json', 1)
+			nested.save('notes.json', 1)
 			file      = nested.list()[0]
 			manager   = a.services.FileManager
 			first     = Mock()
@@ -621,9 +621,9 @@ class TestFilesystem(a.Tester):
 			directory = a.Directory(a, root, 'almasi.recursive_list')
 			nested    = directory.mkdir('nested')
 
-			directory.write('first.json', 1)
-			nested.write('second.json', 2)
-			nested.mkdir('deep').write('third.txt', 'three')
+			directory.save('first.json', 1)
+			nested.save('second.json', 2)
+			nested.mkdir('deep').save('third.txt', 'three')
 
 			assert {item.get_name() for item in directory.list()} == {'first.json', 'nested'}
 			assert {item.get_name() for item in directory.list(recursive=True)} == {
@@ -646,15 +646,15 @@ class TestFilesystem(a.Tester):
 				base      = parent.mkdir('components')
 				effective = child.mkdir('components')
 
-				base.write('inherited.json', 1)
-				base.write('override.json', 2)
-				base.mkdir('nested').write('base.txt', 'base')
-				base.mkdir('parent_only').write('deep.txt', 'deep')
+				base.save('inherited.json', 1)
+				base.save('override.json', 2)
+				base.mkdir('nested').save('base.txt', 'base')
+				base.mkdir('parent_only').save('deep.txt', 'deep')
 
-				effective.write('override.json', 3)
-				effective.write('local.json', 4)
-				effective.mkdir('nested').write('local.txt', 'local')
-				effective.write('.hidden.txt', 'hidden')
+				effective.save('override.json', 3)
+				effective.save('local.json', 4)
+				effective.mkdir('nested').save('local.txt', 'local')
+				effective.save('.hidden.txt', 'hidden')
 
 				files = {item.get_name(): item for item in effective.list('*.json')}
 
@@ -663,7 +663,7 @@ class TestFilesystem(a.Tester):
 				assert files['inherited.json'].get_path() == base.join('inherited.json')
 				assert files['override.json'].get_lib() is child
 				assert files['override.json'].get_path() == effective.join('override.json')
-				assert {name: item.read() for name, item in files.items()} == {
+				assert {name: item.load() for name, item in files.items()} == {
 					'inherited.json': 1, 'override.json': 3, 'local.json': 4
 				}
 				assert effective.inherited == 1
@@ -706,15 +706,15 @@ class TestFilesystem(a.Tester):
 				base      = parent.mkdir('components')
 				effective = child.mkdir('components')
 
-				base.mkdir('settings').write('hidden.txt', 'parent')
-				base.write('options.json', 1)
-				base.write('format.txt', 'parent')
-				base.write('inherited.txt', 'visible')
+				base.mkdir('settings').save('hidden.txt', 'parent')
+				base.save('options.json', 1)
+				base.save('format.txt', 'parent')
+				base.save('inherited.txt', 'visible')
 
-				effective.write('settings.json', 2)
-				effective.mkdir('options').write('visible.txt', 'child')
-				effective.write('format.json', 3)
-				effective.write('format.md', 'same layer')
+				effective.save('settings.json', 2)
+				effective.mkdir('options').save('visible.txt', 'child')
+				effective.save('format.json', 3)
+				effective.save('format.md', 'same layer')
 
 				assert effective.settings == 2
 				assert effective.options.is_directory()
@@ -771,20 +771,20 @@ class {class_name}(a.Tester):
 			parent = cls._library('cache_parent', parent_root, a.A)
 			child  = cls._library('cache_child', child_root, type(parent))
 
-			parent.write('notes.json', {'value': 1})
-			parent.mkdir('services').write('entities.json', {'value': 1})
+			parent.save('notes.json', {'value': 1})
+			parent.mkdir('services').save('entities.json', {'value': 1})
 
 			assert child.notes == {'value': 1}
 			assert child.services.entities == {'value': 1}
 
-			parent.write('notes.json', {'value': 2})
+			parent.save('notes.json', {'value': 2})
 			parent.services.write('entities.json', {'value': 2})
 
 			assert child.notes == {'value': 2}
 			assert child.services.entities == {'value': 2}
 
 			# Creating a local directory replaces an already cached inherited one.
-			child.mkdir('services').write('entities.json', {'local': True})
+			child.mkdir('services').save('entities.json', {'local': True})
 			assert child.services.entities == {'local': True}
 			assert parent.services.entities == {'value': 2}
 
@@ -809,17 +809,17 @@ class {class_name}(a.Tester):
 	def test_copy_refreshes_carriers(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('notes.json', None)
-			directory.write('source.json', {'copied': True})
+			directory.save('notes.json', None)
+			directory.save('source.json', {'copied': True})
 			carrier = next(item for item in directory if item.get_name() == 'notes.json')
 
-			assert carrier.read() is None
+			assert carrier.load() is None
 			assert directory.notes is None
 			directory.copy('notes.json', directory.join('source.json'))
 
-			assert carrier.read() == {'copied': True}
+			assert carrier.load() == {'copied': True}
 			assert directory.notes == {'copied': True}
-			assert directory.read('notes.json') == {'copied': True}
+			assert directory.load('notes.json') == {'copied': True}
 
 	# Recognize same-file aliases before writing the destination.
 	# ----------------------------------------------------------------------
@@ -827,7 +827,7 @@ class {class_name}(a.Tester):
 	def test_copy_source_aliases(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('notes.txt', 'original')
+			directory.save('notes.txt', 'original')
 			source = directory.join('notes.txt')
 
 			os.link(source, directory.join('hard.txt'))
@@ -845,19 +845,19 @@ class {class_name}(a.Tester):
 	def test_read_failure_recovery(cls):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'almasi.files')
-			directory.write('notes.json', {'ready': True})
+			directory.save('notes.json', {'ready': True})
 
 			with patch('builtins.open', side_effect=PermissionError('Unreadable file')):
 				with TestCase().assertRaises(PermissionError):
-					directory.read('notes.json')
-			assert directory.read('notes.json') == {'ready': True}
+					directory.load('notes.json')
+			assert directory.load('notes.json') == {'ready': True}
 
 			with open(directory.join('invalid.json'), 'w') as stream:
 				stream.write('{')
 			with TestCase().assertRaises(ValueError):
-				directory.read('invalid.json')
-			directory.write('invalid.json', None)
-			assert directory.read('invalid.json') is None
+				directory.load('invalid.json')
+			directory.save('invalid.json', None)
+			assert directory.load('invalid.json') is None
 
 	# Create ordinary and live files through the same native directory contract.
 	# ----------------------------------------------------------------------
@@ -866,7 +866,7 @@ class {class_name}(a.Tester):
 		with tempfile.TemporaryDirectory() as root, patch.dict(sys.modules):
 			library   = cls._library('touch_files', root, a.A)
 			directory = library.mkdir('nested')
-			library.touch('settings.json').write({'ready': True})
+			library.touch('settings.json').save({'ready': True})
 			assert library.settings == {'ready': True}
 
 			directory.touch('notes.txt').write('first')

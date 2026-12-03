@@ -73,10 +73,10 @@ jobs:
           file = a.File(a, __file__, 'almasi.concurrent_probe', lambda: Source)
 
           with ThreadPoolExecutor(max_workers=2) as executor:
-              first = executor.submit(file.read)
+              first = executor.submit(file.load)
               try:
                   assert entered.wait(5)
-                  second = executor.submit(file.read)
+                  second = executor.submit(file.load)
                   try:
                       result = second.result(timeout=0.5)
                   except TimeoutError:
