@@ -33,7 +33,7 @@ class Py(a.Plugin):
 			for ext in self.EXTENSIONS:
 				try_path = os.path.join(parent_path, f'{module_name}.{ext}')
 				if os.path.isfile(try_path):
-					class_name = name
+					class_name = self.lib.String.snake_to_camel(module_name)
 					path       = try_path
 					break
 
