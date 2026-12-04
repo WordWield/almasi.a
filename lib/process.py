@@ -5,12 +5,13 @@
 # Own a child process and expose its output and lifecycle as live resources.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Launch, pipe draining, termination and completion.
+# Owns: Launch, pipe draining, output masking, termination and completion.
 # Delegates: OS execution to subprocess; history and notifications to resources.
 # ==============================================================================
 
 import codecs
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -21,7 +22,7 @@ from typing    import BinaryIO
 
 class Process:
 
-	_CHUNK_SIZE = 65536
+	_CHUNK_SIZE = 65536  # Maximum bytes read from one pipe at a time.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -31,15 +32,21 @@ class Process:
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		name    : str,                               # Logical process name.
+		name    : str,                                # Logical process name.
 		command : str | list[str] | tuple[str, ...],  # Executable and arguments.
-		cwd     : str | None            = None,      # Child working directory.
-		env     : dict[str, str] | None = None       # Child environment.
+		cwd     : str | None             = None,      # Child working directory.
+		env     : dict[str, str] | None  = None,      # Child environment.
+		redact  : re.Pattern[str] | None = None       # Mask matches before logging.
 	):
 		if isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name:
 			self._name = name
 		else:
 			raise ValueError('Process name must be a single directory name')
+
+		if redact is None or isinstance(redact, re.Pattern) and isinstance(redact.pattern, str):
+			self._redact = redact
+		else:
+			raise TypeError('redact must be a compiled text regular expression or None')
 
 		self._command = command
 		self._cwd     = cwd
@@ -66,24 +73,42 @@ class Process:
 		self._directory.save('pending.json', {'status': status, 'returncode': returncode})
 		os.replace(self._directory.join('pending.json'), self._state.get_path())
 
-	# Drain each pipe independently so neither can block the other.
+	# Drain each pipe independently, masking complete lines before persistence.
 	# ----------------------------------------------------------------------
 	def _capture(self, pipe, stream):
 		decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+		pending = ''
 
 		try:
 			with pipe:
 				for data in iter(partial(pipe.read, self._CHUNK_SIZE), b''):
 					text = decoder.decode(data)
+
+					if self._redact is not None:
+						text, pending = self._mask_lines(pending + text)
+
 					if text:
 						stream.write(text)
 
-				text = decoder.decode(b'', final=True)
+				text = pending + decoder.decode(b'', final=True)
+
+				if self._redact is not None:
+					text = self._redact.sub('[REDACTED]', text)
+
 				if text:
 					stream.write(text)
 		except Exception as error:
 			self._errors.append(error)
 			self._process.kill()
+
+	# Retain incomplete lines so a secret split across reads cannot escape.
+	# ----------------------------------------------------------------------
+	def _mask_lines(self, text):
+		lines   = text.split('\n')
+		pending = lines.pop()
+		masked  = ''.join(self._redact.sub('[REDACTED]', line) + '\n' for line in lines)
+
+		return masked, pending
 
 	# Publish completion only after both output streams have reached EOF.
 	# ----------------------------------------------------------------------

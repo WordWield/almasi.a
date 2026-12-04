@@ -10,6 +10,7 @@
 # ==============================================================================
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -161,3 +162,50 @@ class TestProcess(a.Tester):
 
 			assert state.load() == {'status': 'exited', 'returncode': 0}
 			assert os.path.isfile(path)
+
+	# Prove both live and final logs contain only masked complete secrets.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_redaction(cls):
+		secret  = 'fixture.+[secret]é'
+		pattern = re.compile(re.escape(secret))
+		env     = dict(os.environ, TEST_PROCESS_SECRET=secret)
+		command = [
+			sys.executable, '-u', '-c',
+			'import os,sys; s=os.environ["TEST_PROCESS_SECRET"]; '
+			'print("before "+s+" "+s); print("error "+s, file=sys.stderr); '
+			'sys.stdin.buffer.read(); sys.stdout.write("tail "+s)'
+		]
+
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			with patch.object(a.Process, '_CHUNK_SIZE', 1):
+				process = a.Process('redaction', command, env=env, redact=pattern)
+				process.start()
+
+				try:
+					deadline = monotonic() + 10
+					expected = 'before [REDACTED] [REDACTED]\n'
+
+					while ''.join(text for _, text in process.stdout.read()) != expected and monotonic() < deadline:
+						sleep(0.01)
+
+					assert ''.join(text for _, text in process.stdout.read()) == expected
+					process.stdin.close()
+					assert process.wait(timeout=10) == 0
+					assert ''.join(text for _, text in process.stdout.read()) == expected + 'tail [REDACTED]'
+					assert ''.join(text for _, text in process.stderr.read()) == 'error [REDACTED]\n'
+
+					for stream in (process.stdout, process.stderr):
+						with open(stream.get_path(), 'rb') as file:
+							assert secret.encode() not in file.read()
+				finally:
+					process.stop()
+					process.wait(timeout=10)
+
+	# Reject non-text patterns before starting a child.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_redaction_type(cls):
+		for pattern in ('secret', re.compile(b'secret')):
+			with TestCase().assertRaises(TypeError):
+				a.Process('invalid', [sys.executable], redact=pattern)
