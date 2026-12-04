@@ -10,11 +10,13 @@
 # ==============================================================================
 
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 
+from functools import partial
 from queue import Queue
 from time import monotonic, sleep
 from unittest import TestCase
@@ -161,3 +163,72 @@ class TestProcess(a.Tester):
 
 			assert state.load() == {'status': 'exited', 'returncode': 0}
 			assert os.path.isfile(path)
+
+	# Filter complete lines from both pipes even across separate child writes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_filter_log(cls):
+		secret = 'fixture.+[secret]é'
+		mask   = partial(re.compile(re.escape(secret)).sub, '[REDACTED]')
+		env    = dict(os.environ, TEST_PROCESS_SECRET=secret)
+
+		command = [
+			sys.executable, '-u', '-c',
+			'import os,sys; s=os.environ["TEST_PROCESS_SECRET"]; '
+			'sys.stdout.write("before "+s[:8]); '
+			'print("partial", file=sys.stderr); sys.stdin.buffer.read(1); '
+			'print(s[8:]+" "+s); print("error "+s, file=sys.stderr); '
+			'sys.stdin.buffer.read(); sys.stdout.write("tail "+s)'
+		]
+
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			process = a.Process('filtered', command, env=env, filter_log=mask)
+			process.start()
+
+			try:
+				assert process.stdout.filter is mask
+				assert process.stderr.filter is mask
+
+				deadline = monotonic() + 10
+				while ''.join(text for _, text in process.stderr.read()) != 'partial\n' and monotonic() < deadline:
+					sleep(0.01)
+
+				assert ''.join(text for _, text in process.stderr.read()) == 'partial\n'
+				assert process.stdout.read() == []
+				assert process.stdin.write(b'1') == 1
+
+				deadline = monotonic() + 10
+				expected = 'before [REDACTED] [REDACTED]\n'
+				while ''.join(text for _, text in process.stdout.read()) != expected and monotonic() < deadline:
+					sleep(0.01)
+
+				assert ''.join(text for _, text in process.stdout.read()) == expected
+				process.stdin.close()
+				assert process.wait(timeout=10) == 0
+				assert ''.join(text for _, text in process.stdout.read()) == expected + 'tail [REDACTED]'
+				assert ''.join(text for _, text in process.stderr.read()) == 'partial\nerror [REDACTED]\n'
+
+				for stream in (process.stdout, process.stderr):
+					with open(stream.get_path(), 'rb') as file:
+						assert secret.encode() not in file.read()
+			finally:
+				process.stop()
+				process.wait(timeout=10)
+
+	# Fail closed if a filter violates its return contract.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_filter_failure(cls):
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			process = a.Process('invalid-filter', [sys.executable, '-c', 'print("private")'], filter_log=len)
+			process.start()
+
+			try:
+				process.wait(timeout=10)
+			except RuntimeError:
+				assert process.stdout.read() == []
+				assert process.state.load()['status'] == 'failed'
+			else:
+				assert False, 'Invalid filter result must fail capture'
+			finally:
+				process.stop()

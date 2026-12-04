@@ -116,6 +116,22 @@ tuples in file order; the lower bound is inclusive. Equal timestamps may repeat.
 Timestamps use the wall clock; a backward clock adjustment can produce an older
 timestamp. A trailing incomplete line is not returned. There is no secondary index.
 
+`Log.filter: Callable[[str], str] | None = None` is an optional per-carrier
+callback. Assign it once before writing; each write passes its complete data
+string to the callback before timestamping and serialization. It must return
+str (including an empty string if intended); exceptions and invalid results
+prevent the record from being written. The callback is not persisted and is
+not inherited by independently resolved carriers of the same physical file.
+It does not change read, subscribe or the Stream byte contract. Do not change
+it concurrently with writes. A Log does not assemble lines across writes.
+
+```python
+log = directory.touch('filtered.log')
+log.filter = str.upper
+log.write('example')
+assert log.read()[-1][1] == 'EXAMPLE'
+```
+
 ```python
 stream = directory.touch('output.stream')
 stream.write(b'hello')

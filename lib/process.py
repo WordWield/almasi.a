@@ -15,8 +15,9 @@ import signal
 import subprocess
 import sys
 from functools import partial
+from io        import TextIOWrapper
 from threading import Lock, Thread, current_thread
-from typing    import BinaryIO
+from typing    import BinaryIO, Callable
 
 
 class Process:
@@ -31,15 +32,21 @@ class Process:
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		name    : str,                               # Logical process name.
-		command : str | list[str] | tuple[str, ...],  # Executable and arguments.
-		cwd     : str | None            = None,      # Child working directory.
-		env     : dict[str, str] | None = None       # Child environment.
+		name       : str,                                 # Logical process name.
+		command    : str | list[str] | tuple[str, ...],   # Executable and arguments.
+		cwd        : str | None                  = None,  # Child working directory.
+		env        : dict[str, str] | None       = None,  # Child environment.
+		filter_log : Callable[[str], str] | None = None   # Transform each captured line before logging.
 	):
 		if isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name:
 			self._name = name
 		else:
 			raise ValueError('Process name must be a single directory name')
+
+		if filter_log is None or callable(filter_log):
+			self._filter_log = filter_log
+		else:
+			raise TypeError('filter_log must be callable or None')
 
 		self._command = command
 		self._cwd     = cwd
@@ -69,18 +76,16 @@ class Process:
 	# Drain each pipe independently so neither can block the other.
 	# ----------------------------------------------------------------------
 	def _capture(self, pipe, stream):
-		decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
-
 		try:
 			with pipe:
-				for data in iter(partial(pipe.read, self._CHUNK_SIZE), b''):
-					text = decoder.decode(data)
+				if stream.filter is None:
+					texts = codecs.iterdecode(iter(partial(pipe.read, self._CHUNK_SIZE), b''), 'utf-8', errors='replace')
+				else:
+					texts = TextIOWrapper(pipe, encoding='utf-8', errors='replace', newline='\n')
+
+				for text in texts:
 					if text:
 						stream.write(text)
-
-				text = decoder.decode(b'', final=True)
-				if text:
-					stream.write(text)
 		except Exception as error:
 			self._errors.append(error)
 			self._process.kill()
@@ -178,6 +183,9 @@ class Process:
 					self._stdout    = self._directory.touch('stdout.log')
 					self._stderr    = self._directory.touch('stderr.log')
 					self._state     = self._directory.touch('state.json')
+
+					self._stdout.filter = self._filter_log
+					self._stderr.filter = self._filter_log
 				except BaseException:
 					self._process.kill()
 					self._process.wait()
