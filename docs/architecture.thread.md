@@ -86,10 +86,12 @@ shutdown. There is no operation-to-handle registry. `asyncio.Runner` owns loop c
 default executor shutdown.
 The Future adds only asynchronous waiting; result state and cancellation
 belong to the native Future.
-Publication claims the native Future's completion state before writing its
-value or exception, so cancellation and publication use the same native state
-transition instead of recovering from an invalid-state exception. Cancellation
-is delivered directly on the owning thread and scheduled only across threads.
+Every accepted operation has one result publisher. Its direct native Future
+completion tolerates `InvalidStateError` when concurrent cancellation wins;
+there is no extra running-state transition or publication lock. The shared
+native `suppress` context is reentrant and stores no per-operation state.
+Cancellation is delivered directly on the owning thread and scheduled only
+across threads.
 
 This is the initial implementation, not a measured performance guarantee.
 Benchmark equivalent result-bearing native operations for all four paths

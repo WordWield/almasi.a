@@ -85,6 +85,18 @@ class TestThread(a.Tester):
 		thread.start()
 		returned.set()
 
+	# Cancel an operation locally and await its uninterrupted cleanup.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_inside(cls, thread):
+		entered = asyncio.Event()
+		cleaned = asyncio.Event()
+		future  = thread.run(cls._wait, entered, cleaned)
+		await entered.wait()
+		assert future.cancel()
+		await cleaned.wait()
+		assert future.cancelled()
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -213,6 +225,7 @@ class TestThread(a.Tester):
 		thread.start()
 
 		try:
+			thread.run(cls._cancel_inside, thread).result(timeout=5)
 			future = thread.run(cls._wait, entered, cleaned)
 			assert entered.wait(5)
 			assert future.cancel()

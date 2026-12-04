@@ -10,11 +10,13 @@
 # ==============================================================================
 
 import asyncio
-from functools import partial
-from inspect   import isawaitable
-from math      import isfinite
-from threading import Event, Lock, Thread as NativeThread, current_thread, local, main_thread
-from typing    import Callable
+from concurrent.futures import InvalidStateError
+from contextlib         import suppress
+from functools          import partial
+from inspect            import isawaitable
+from math               import isfinite
+from threading          import Event, Lock, Thread as NativeThread, current_thread, local, main_thread
+from typing             import Callable
 
 from .future import Future
 
@@ -23,6 +25,8 @@ class Thread:
 
 	_main    = None     # Canonical destination for the process main thread.
 	_current = local()  # Destination owned by each OS thread, without a shared registry.
+
+	_publication = suppress(InvalidStateError)  # Reentrant native context for a result cancelled before publication.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -101,7 +105,7 @@ class Thread:
 				error = value.exception()
 				value = value.result() if error is None else None
 
-		if future.set_running_or_notify_cancel():
+		with self._publication:
 			if error is None:
 				future.set_result(value)
 			else:
@@ -114,11 +118,10 @@ class Thread:
 
 		if self._state != 'stopping' and not future.cancelled():
 			value = operation(*args, **kwargs)
-			result = await value if isawaitable(value) else value
 		else:
 			raise asyncio.CancelledError
 
-		return result
+		return await value if isawaitable(value) else value
 
 	# Execute synchronous work directly and track only actual awaitables.
 	# ----------------------------------------------------------------------
