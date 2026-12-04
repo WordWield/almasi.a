@@ -92,7 +92,7 @@ class Process:
 
 				text = pending + decoder.decode(b'', final=True)
 
-				if self._redact is not None:
+				if text and self._redact is not None:
 					text = self._redact.sub('[REDACTED]', text)
 
 				if text:
