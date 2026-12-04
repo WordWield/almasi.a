@@ -10,19 +10,19 @@
 # ==============================================================================
 
 import asyncio
-from concurrent.futures import InvalidStateError
-from functools          import partial
-from inspect            import isawaitable
-from math               import isfinite
-from threading          import Event, Lock, Thread as NativeThread, current_thread, main_thread
-from typing             import Callable
+from functools import partial
+from inspect   import isawaitable
+from math      import isfinite
+from threading import Event, Lock, Thread as NativeThread, current_thread, local, main_thread
+from typing    import Callable
 
 from .future import Future
 
 
 class Thread:
 
-	_main = None  # Canonical destination for the process main thread.
+	_main    = None     # Canonical destination for the process main thread.
+	_current = local()  # Destination owned by each OS thread, without a shared registry.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -35,13 +35,7 @@ class Thread:
 		thread : NativeThread | None = None  # Existing main OS thread, for the canonical destination only.
 	):
 		if thread is None or (thread is main_thread() and self._main is None):
-			self._loop      = None
-			self._thread    = thread
-			self._runner    = asyncio.Runner(loop_factory=asyncio.new_event_loop)
-			self._lock      = Lock()
-			self._finished  = Event() if thread is main_thread() else None
-			self._tasks     = set()
-			self._state     = 'new'
+			self._initialize(thread)
 		else:
 			raise ValueError('Only the canonical Thread can bind to the main OS thread')
 
@@ -49,10 +43,21 @@ class Thread:
 	# PRIVATE METHODS
 	# ======================================================================
 
+	# Give created and adopted OS threads the same execution lifecycle.
+	# ----------------------------------------------------------------------
+	def _initialize(self, thread):
+		self._loop     = None
+		self._thread   = thread
+		self._runner   = asyncio.Runner(loop_factory=asyncio.new_event_loop)
+		self._lock     = Lock()
+		self._finished = Event() if thread is not None else None
+		self._tasks    = set()
+		self._state    = 'new'
+
 	# Run the event loop and finish every accepted operation before closing it.
 	# ----------------------------------------------------------------------
 	def _serve(self):
-		asyncio.set_event_loop(self._loop)
+		self._current.thread = self
 
 		try:
 			with self._runner:
@@ -69,24 +74,20 @@ class Thread:
 					if tasks:
 						self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
 		finally:
-			asyncio.set_event_loop(None)
-
 			if self._finished is not None:
 				self._finished.set()
 
-	# Cancel pending work or forward result cancellation to its task.
+	# Deliver cancellation once on the operation's owning thread.
 	# ----------------------------------------------------------------------
-	def _cancel(self, task):
-		if not isinstance(task, asyncio.Task) or not task.cancelling():
-			task.cancel()
-
-	# Forward cancellation from a result to its task on the owning loop.
-	# ----------------------------------------------------------------------
-	def _cancel_result(self, task, future):
-		if future.cancelled():
-			with self._lock:
-				if self._state != 'stopping':
-					self._loop.call_soon_threadsafe(self._cancel, task)
+	def _cancel(self, task, future=None):
+		if future is None or future.cancelled():
+			if current_thread() is self._thread:
+				if not isinstance(task, asyncio.Task) or not task.cancelling():
+					task.cancel()
+			else:
+				with self._lock:
+					if self._state != 'stopping':
+						self._loop.call_soon_threadsafe(self._cancel, task)
 
 	# Publish a direct result or the outcome of an awaitable.
 	# ----------------------------------------------------------------------
@@ -96,52 +97,49 @@ class Thread:
 
 			if value.cancelled():
 				future.cancel()
-				return
+			else:
+				error = value.exception()
+				value = value.result() if error is None else None
 
-			error = value.exception()
-			value = value.result() if error is None else None
-
-		try:
+		if future.set_running_or_notify_cancel():
 			if error is None:
 				future.set_result(value)
 			else:
 				future.set_exception(error)
-		except InvalidStateError:
-			if not future.cancelled():
-				raise
 
 	# Invoke delayed work and await its result on the destination.
 	# ----------------------------------------------------------------------
 	async def _run(self, future, deadline, operation, args, kwargs):
 		await asyncio.sleep(deadline - self._loop.time())
 
-		if self._state == 'stopping' or future.cancelled():
+		if self._state != 'stopping' and not future.cancelled():
+			value = operation(*args, **kwargs)
+			result = await value if isawaitable(value) else value
+		else:
 			raise asyncio.CancelledError
 
-		value = operation(*args, **kwargs)
-		return await value if isawaitable(value) else value
+		return result
 
 	# Execute synchronous work directly and track only actual awaitables.
 	# ----------------------------------------------------------------------
 	def _execute(self, future, operation, args, kwargs, deadline):
-		if self._state == 'stopping' or future.cancelled():
-			future.cancel()
-			return
+		if self._state != 'stopping' and not future.cancelled():
+			try:
+				value = operation(*args, **kwargs) if deadline is None else self._run(future, deadline, operation, args, kwargs)
 
-		try:
-			value = operation(*args, **kwargs) if deadline is None else self._run(future, deadline, operation, args, kwargs)
-
-			if isawaitable(value):
-				task = asyncio.ensure_future(value)
-				self._tasks.add(task)
-				task.add_done_callback(partial(self._publish, future))
-				future.add_done_callback(partial(self._cancel_result, task))
-			else:
-				self._publish(future, value)
-		except asyncio.CancelledError:
+				if isawaitable(value):
+					task = asyncio.ensure_future(value)
+					self._tasks.add(task)
+					task.add_done_callback(partial(self._publish, future))
+					future.add_done_callback(partial(self._cancel, task))
+				else:
+					self._publish(future, value)
+			except asyncio.CancelledError:
+				future.cancel()
+			except BaseException as error:
+				self._publish(future, None, error)
+		else:
 			future.cancel()
-		except BaseException as error:
-			self._publish(future, None, error)
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -155,25 +153,43 @@ class Thread:
 	) -> 'Thread':
 		return cls._main
 
-	# Start the worker loop or run the main loop on the main OS thread.
+	# Return the destination of this OS thread, adopting an external thread lazily.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def get_current(
+		cls
+	) -> 'Thread':
+		if current_thread() is main_thread():
+			thread = cls._main
+		else:
+			thread = getattr(cls._current, 'thread', None)
+			if thread is None:
+				thread = object.__new__(cls)
+				thread._initialize(current_thread())
+				cls._current.thread = thread
+
+		return thread
+
+	# Launch a worker loop or run an adopted loop on its existing OS thread.
 	# ----------------------------------------------------------------------
 	def start(
 		self
 	) -> None:
 		with self._lock:
-			if self._state != 'new':
+			if self._state == 'new':
+				if self._thread is None or current_thread() is self._thread:
+					self._loop  = self._loop or self._runner.get_loop()
+					self._state = 'started'
+
+					if self._thread is None:
+						self._thread = NativeThread(target=self._serve)
+						self._thread.start()
+				else:
+					raise RuntimeError('An adopted Thread must start on its own OS thread')
+			else:
 				raise RuntimeError('Thread has already started')
-			if self._thread is not None and current_thread() is not self._thread:
-				raise RuntimeError('The main Thread must start on the main OS thread')
 
-			self._loop  = self._loop or self._runner.get_loop()
-			self._state = 'started'
-
-			if self._thread is None:
-				self._thread = NativeThread(target=self._serve)
-				self._thread.start()
-
-		if self._thread is main_thread():
+		if current_thread() is self._thread:
 			self._serve()
 
 	# Schedule a callable and return its result without blocking the caller.
@@ -185,22 +201,23 @@ class Thread:
 		delay     : float = 0,  # Minimum delay before invocation.
 		**kwargs                # Keyword arguments of the operation.
 	) -> Future:
-		if not callable(operation):
+		if callable(operation):
+			if isfinite(delay) and delay >= 0:
+				with self._lock:
+					if self._state != 'stopping':
+						if self._loop is None:
+							self._loop = self._runner.get_loop()
+
+						future   = Future()
+						deadline = self._loop.time() + delay if delay else None
+						schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
+						schedule(self._execute, future, operation, args, kwargs, deadline)
+					else:
+						raise RuntimeError('Thread is stopping or stopped')
+			else:
+				raise ValueError('Thread delay must be finite and nonnegative')
+		else:
 			raise TypeError('Thread operation must be callable')
-		if not isfinite(delay) or delay < 0:
-			raise ValueError('Thread delay must be finite and nonnegative')
-
-		future = Future()
-
-		with self._lock:
-			if self._state == 'stopping':
-				raise RuntimeError('Thread is stopping or stopped')
-			if self._loop is None:
-				self._loop = self._runner.get_loop()
-
-			deadline = self._loop.time() + delay if delay else None
-			schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
-			schedule(self._execute, future, operation, args, kwargs, deadline)
 
 		return future
 
@@ -210,14 +227,15 @@ class Thread:
 		self
 	) -> None:
 		with self._lock:
-			if self._state == 'started':
-				self._state = 'stopping'
-				self._loop.call_soon_threadsafe(self._loop.stop)
-			elif self._state != 'stopping':
+			if self._state in ('started', 'stopping'):
+				if self._state == 'started':
+					self._state = 'stopping'
+					self._loop.call_soon_threadsafe(self._loop.stop)
+			else:
 				raise RuntimeError('Thread has not started')
 
 		if current_thread() is not self._thread:
-			if self._thread is main_thread():
+			if self._finished is not None:
 				self._finished.wait()
 			else:
 				self._thread.join()

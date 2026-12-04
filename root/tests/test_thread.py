@@ -11,8 +11,9 @@
 
 import asyncio
 
-from threading          import Event, Thread as NativeThread, get_ident, main_thread
-from time               import monotonic
+from functools import partial
+from threading import Event, Thread as NativeThread, get_ident, main_thread
+from time      import monotonic
 
 from almasi import a
 
@@ -34,7 +35,7 @@ class TestThread(a.Tester):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	async def _inside(thread):
-		identity = get_ident()
+		identity    = get_ident()
 		destination = await thread.run(get_ident)
 		assert await thread.run(TestThread._identify) == destination
 		return identity
@@ -53,9 +54,79 @@ class TestThread(a.Tester):
 			await asyncio.sleep(0.01)
 			cleaned.set()
 
+	# Retain event-loop failures so cancellation races cannot pass silently.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _record_error(errors, loop, context):
+		errors.append(context)
+
+	# Observe asynchronous callback failures through the native loop contract.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _capture_errors(errors):
+		asyncio.get_running_loop().set_exception_handler(partial(TestThread._record_error, errors))
+
+	# Keep a synchronous operation active while its caller cancels the result.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _block(entered, released):
+		entered.set()
+		assert released.wait(5)
+		return 42
+
+	# Run an adopted destination while preserving its native thread identity.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _adopt(destinations, entered, returned):
+		thread = a.Thread.get_current()
+		assert thread is a.Thread.get_current()
+		destinations.append(thread)
+		thread.run(entered.set)
+		thread.start()
+		returned.set()
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Resolve current destinations without creating another OS thread.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_current(
+		cls
+	):
+		assert a.Thread.get_current() is a.Thread.get_main()
+		thread = a.Thread()
+		thread.start()
+
+		try:
+			assert thread.run(a.Thread.get_current).result(timeout=5) is thread
+		finally:
+			thread.stop()
+
+	# Serve and stop an existing Python thread through its canonical wrapper.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_adopted(
+		cls
+	):
+		destinations = []
+		entered      = Event()
+		returned     = Event()
+		native       = NativeThread(target=cls._adopt, args=(destinations, entered, returned))
+		native.start()
+
+		assert entered.wait(5)
+		thread = destinations[0]
+		try:
+			assert thread.run(get_ident).result(timeout=5) == native.ident
+			assert thread.run(a.Thread.get_current).result(timeout=5) is thread
+		finally:
+			thread.stop()
+			native.join(timeout=5)
+
+		assert returned.is_set()
+		assert not native.is_alive()
 
 	# Exercise sync and async operations across independent event loops.
 	# ----------------------------------------------------------------------
@@ -180,10 +251,10 @@ class TestThread(a.Tester):
 	def test_before_start(
 		cls
 	):
-		thread    = a.Thread()
-		called    = Event()
-		future    = thread.run(pow, 2, 3)
-		cancelled = thread.run(called.set)
+		thread     = a.Thread()
+		called     = Event()
+		future     = thread.run(pow, 2, 3)
+		cancelled  = thread.run(called.set)
 		cancellers = [NativeThread(target=cancelled.cancel) for _ in range(4)]
 		for caller in cancellers:
 			caller.start()
@@ -199,6 +270,48 @@ class TestThread(a.Tester):
 			assert not called.is_set()
 		finally:
 			thread.stop()
+
+	# Preserve cancellation when an executing synchronous operation returns.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_cancel_during_execution(
+		cls
+	):
+		thread   = a.Thread()
+		entered  = Event()
+		released = Event()
+		errors   = []
+		thread.start()
+
+		try:
+			thread.run(cls._capture_errors, errors).result(timeout=5)
+			future = thread.run(cls._block, entered, released)
+			assert entered.wait(5)
+			assert future.cancel()
+			released.set()
+			assert thread.run(pow, 2, 3).result(timeout=5) == 8
+			assert future.cancelled()
+			assert not errors
+		finally:
+			released.set()
+			thread.stop()
+
+	# Cancel a returned native Future without assuming every awaitable is a Task.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_native_future(
+		cls
+	):
+		thread = a.Thread()
+		thread.start()
+
+		try:
+			pending = thread.run(asyncio.Future)
+			assert thread.run(pow, 2, 3).result(timeout=5) == 8
+		finally:
+			thread.stop()
+
+		assert pending.cancelled()
 
 	# Execute on the real main OS thread and preserve its identity.
 	# ----------------------------------------------------------------------

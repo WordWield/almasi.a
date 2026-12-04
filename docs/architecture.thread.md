@@ -15,9 +15,15 @@ destination is constructed once with the existing native main thread;
   No event loop is allocated until the first `run()` or `start()`.
 - `Thread.get_main()` returns the canonical destination for the process's
   existing main OS thread. It does not select the calling thread.
+- `Thread.get_current()` returns the destination for the calling OS thread.
+  It returns `get_main()` on the main thread, the owning destination inside a
+  worker, and lazily creates one wrapper for a foreign Python thread. It never
+  launches an OS thread or allocates an event loop. Thread-local storage owns
+  this association; there is no shared thread registry.
 - `start() -> None` launches the worker and returns immediately; queued work
-  runs when its loop starts. On the main destination it must be called on the
-  actual main OS thread and blocks there until shutdown. Start is single-use.
+  runs when its loop starts. On an adopted destination, including the main
+  thread, it must be called on that existing OS thread and blocks there until
+  shutdown. Start is single-use.
 - `run(operation, *args, delay=0, **kwargs) -> a.Future` schedules a callable
   on the destination, including before start. The callable's returned
   awaitable, if any, is awaited there. Delay is a finite nonnegative number
@@ -80,6 +86,10 @@ shutdown. There is no operation-to-handle registry. `asyncio.Runner` owns loop c
 default executor shutdown.
 The Future adds only asynchronous waiting; result state and cancellation
 belong to the native Future.
+Publication claims the native Future's completion state before writing its
+value or exception, so cancellation and publication use the same native state
+transition instead of recovering from an invalid-state exception. Cancellation
+is delivered directly on the owning thread and scheduled only across threads.
 
 This is the initial implementation, not a measured performance guarantee.
 Benchmark equivalent result-bearing native operations for all four paths
