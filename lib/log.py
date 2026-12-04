@@ -5,18 +5,21 @@
 # Store timestamped text records in a self-contained append-only file.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Timestamp selection and reversible line encoding.
+# Owns: Record filtering, timestamp selection and reversible line encoding.
 # Delegates: Byte storage, identity and subscription to Stream.
 # ==============================================================================
 
 import json
-from math import isfinite
-from time import time
+from math   import isfinite
+from time   import time
+from typing import Callable
 
 from .stream import Stream
 
 
 class Log(Stream):
+
+	filter: Callable[[str], str] | None = None  # Transform records before storage.
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -49,7 +52,13 @@ class Log(Stream):
 		data : str  # Original text, including any embedded newlines.
 	) -> None:
 		if isinstance(data, str):
-			record = f'{time()}\t{json.dumps(data, ensure_ascii=False)}\n'
-			super().write(record.encode('utf-8'))
+			if self.filter is not None:
+				data = self.filter(data)
+
+			if isinstance(data, str):
+				record = f'{time()}\t{json.dumps(data, ensure_ascii=False)}\n'
+				super().write(record.encode('utf-8'))
+			else:
+				raise TypeError('Log filter must return a string')
 		else:
 			raise TypeError('Log data must be a string')
