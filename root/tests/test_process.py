@@ -163,7 +163,7 @@ class TestProcess(a.Tester):
 			assert state.load() == {'status': 'exited', 'returncode': 0}
 			assert os.path.isfile(path)
 
-	# Prove both live and final logs contain only masked complete secrets.
+	# Prove that a secret spanning separate writes never reaches either log.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_redaction(cls):
@@ -173,34 +173,62 @@ class TestProcess(a.Tester):
 		command = [
 			sys.executable, '-u', '-c',
 			'import os,sys; s=os.environ["TEST_PROCESS_SECRET"]; '
-			'print("before "+s+" "+s); print("error "+s, file=sys.stderr); '
+			'sys.stdout.write("before "+s[:8]); '
+			'print("partial", file=sys.stderr); sys.stdin.buffer.read(1); '
+			'print(s[8:]+" "+s); print("error "+s, file=sys.stderr); '
 			'sys.stdin.buffer.read(); sys.stdout.write("tail "+s)'
 		]
 
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
-			with patch.object(a.Process, '_CHUNK_SIZE', 1):
-				process = a.Process('redaction', command, env=env, redact=pattern)
-				process.start()
+			process = a.Process('redaction', command, env=env, redact=pattern)
+			process.start()
 
-				try:
-					deadline = monotonic() + 10
-					expected = 'before [REDACTED] [REDACTED]\n'
+			try:
+				deadline = monotonic() + 10
 
-					while ''.join(text for _, text in process.stdout.read()) != expected and monotonic() < deadline:
-						sleep(0.01)
+				while ''.join(text for _, text in process.stderr.read()) != 'partial\n' and monotonic() < deadline:
+					sleep(0.01)
 
-					assert ''.join(text for _, text in process.stdout.read()) == expected
-					process.stdin.close()
-					assert process.wait(timeout=10) == 0
-					assert ''.join(text for _, text in process.stdout.read()) == expected + 'tail [REDACTED]'
-					assert ''.join(text for _, text in process.stderr.read()) == 'error [REDACTED]\n'
+				assert ''.join(text for _, text in process.stderr.read()) == 'partial\n'
+				assert process.stdout.read() == []
+				assert process.stdin.write(b'1') == 1
 
-					for stream in (process.stdout, process.stderr):
-						with open(stream.get_path(), 'rb') as file:
-							assert secret.encode() not in file.read()
-				finally:
-					process.stop()
-					process.wait(timeout=10)
+				deadline = monotonic() + 10
+				expected = 'before [REDACTED] [REDACTED]\n'
+
+				while ''.join(text for _, text in process.stdout.read()) != expected and monotonic() < deadline:
+					sleep(0.01)
+
+				assert ''.join(text for _, text in process.stdout.read()) == expected
+				process.stdin.close()
+				assert process.wait(timeout=10) == 0
+				assert ''.join(text for _, text in process.stdout.read()) == expected + 'tail [REDACTED]'
+				assert ''.join(text for _, text in process.stderr.read()) == 'partial\nerror [REDACTED]\n'
+
+				for stream in (process.stdout, process.stderr):
+					with open(stream.get_path(), 'rb') as file:
+						assert secret.encode() not in file.read()
+			finally:
+				process.stop()
+				process.wait(timeout=10)
+
+	# Preserve line and UTF-8 boundaries even across multiple native reads.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_redaction_long_line(cls):
+		secret  = 'é' * 10000
+		pattern = re.compile(re.escape(secret))
+		command = [sys.executable, '-u', '-c', 'import sys; sys.stdout.buffer.write(("x"+chr(233)*10000+"\\r\\n").encode())']
+
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			process = a.Process('redaction-long', command, redact=pattern)
+			process.start()
+
+			try:
+				assert process.wait(timeout=10) == 0
+				assert ''.join(text for _, text in process.stdout.read()) == 'x[REDACTED]\r\n'
+			finally:
+				process.stop()
 
 	# Reject non-text patterns before starting a child.
 	# ----------------------------------------------------------------------

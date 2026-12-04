@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 from functools import partial
+from io        import TextIOWrapper
 from threading import Lock, Thread, current_thread
 from typing    import BinaryIO
 
@@ -73,42 +74,26 @@ class Process:
 		self._directory.save('pending.json', {'status': status, 'returncode': returncode})
 		os.replace(self._directory.join('pending.json'), self._state.get_path())
 
-	# Drain each pipe independently, masking complete lines before persistence.
+	# Drain each pipe independently and mask secrets before writing output.
 	# ----------------------------------------------------------------------
 	def _capture(self, pipe, stream):
-		decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
-		pending = ''
-
 		try:
 			with pipe:
-				for data in iter(partial(pipe.read, self._CHUNK_SIZE), b''):
-					text = decoder.decode(data)
+				if self._redact is None:
+					texts = codecs.iterdecode(iter(partial(pipe.read, self._CHUNK_SIZE), b''), 'utf-8', errors='replace')
+				else:
+					texts = TextIOWrapper(pipe, encoding='utf-8', errors='replace', newline='\n')
 
+				for text in texts:
 					if self._redact is not None:
-						text, pending = self._mask_lines(pending + text)
+						line, newline, _ = text.partition('\n')
+						text = self._redact.sub('[REDACTED]', line) + newline
 
 					if text:
 						stream.write(text)
-
-				text = pending + decoder.decode(b'', final=True)
-
-				if text and self._redact is not None:
-					text = self._redact.sub('[REDACTED]', text)
-
-				if text:
-					stream.write(text)
 		except Exception as error:
 			self._errors.append(error)
 			self._process.kill()
-
-	# Retain incomplete lines so a secret split across reads cannot escape.
-	# ----------------------------------------------------------------------
-	def _mask_lines(self, text):
-		lines   = text.split('\n')
-		pending = lines.pop()
-		masked  = ''.join(self._redact.sub('[REDACTED]', line) + '\n' for line in lines)
-
-		return masked, pending
 
 	# Publish completion only after both output streams have reached EOF.
 	# ----------------------------------------------------------------------
