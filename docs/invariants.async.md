@@ -77,21 +77,22 @@ Approved public constants on `a.Future`:
 | `FAILURE` | An exception has been published. |
 | `CANCELLATION` | The result has been cancelled. |
 
-Approved public properties:
+Approved public observation API:
 
-- `status`: the current result status, one of the four constants.
-- `is_done`: whether the status is terminal, equivalent to
-  `status != a.Future.PENDING`.
+- `status`: a read-only property containing the current result status,
+  one of the four constants.
+- `is_done() -> bool`: a predicate returning whether the status is
+  terminal, equivalent to `status != a.Future.PENDING`.
 
-Both properties are read-only observations. `is_done` is derived from
-the authoritative outcome state, not maintained as independent state.
-Do not introduce separate predicates for each status.
+The predicate is derived from the authoritative outcome state, not
+maintained as independent state. Do not introduce separate predicates
+for each status.
 
 ```python
 if future.status == a.Future.SUCCESS:
 	value = future.get_result()
 
-if future.is_done:
+if future.is_done():
 	# The result has a terminal outcome, not necessarily a successful value.
 	...
 ```
