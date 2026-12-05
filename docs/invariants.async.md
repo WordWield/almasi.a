@@ -206,6 +206,26 @@ admission/cancellation distinction. This is a proposal, not an approved
 change to the lifecycle model. The source review is focused, not exhaustive;
 diagnostic and scheduling-observation use cases remain to be considered.
 
+### H7.2. Interpret status through the represented operation
+
+Owner observation: all lifecycle statuses describe the operation represented
+by the Future, not merely the Future as an isolated result container.
+EXECUTING should not be rejected solely because it describes the producer:
+the same objection would apply to the other operation lifecycle statuses.
+The meaningful distinction is between an operation awaiting start, an
+operation in progress, and an operation undergoing cancellation.
+
+A standalone Future remains a valid means of communicating an independently
+produced outcome (I1), such as a Bus reply. It need not own or know a local
+Task. Its producer may not expose the start or cancellation acknowledgment
+of the represented operation. Do not invent an execution to represent it.
+Whether standalone Futures need explicit lifecycle transitions beyond
+PENDING and terminal outcomes remains under discussion.
+
+The six-state model remains a candidate pending final owner approval.
+No additional status coordinate, public predicates, or runtime changes
+are introduced by this observation.
+
 ## Research procedure
 
 Record each newly accepted invariant and public API decision here as the
