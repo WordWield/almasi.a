@@ -136,3 +136,32 @@ class TestLogResource(a.Tester):
 					assert all(text == 'x' for _, text in future.result())
 
 			assert len(log.read()) == 101
+
+	# Transform every record on this carrier without affecting another log.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_filter(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'log_test')
+			log       = directory.touch('data.log')
+			other     = directory.touch('other.log')
+
+			log.filter = str.upper
+			log.write('first\nsecond')
+			log.write('third')
+			other.write('plain')
+
+			assert [text for _, text in log.read()] == ['FIRST\nSECOND', 'THIRD']
+			assert [text for _, text in other.read()] == ['plain']
+
+			log.filter = len
+			try:
+				log.write('invalid')
+			except TypeError:
+				assert len(log.read()) == 2
+			else:
+				assert False, 'A filter must return text'
+
+			log.filter = None
+			log.write('plain')
+			assert log.read()[-1][1] == 'plain'

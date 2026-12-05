@@ -29,6 +29,8 @@ from .lib.resource            import Resource
 from .lib.stream              import Stream
 from .lib.log                 import Log
 from .lib.process             import Process
+from .lib.future              import Future
+from .lib.thread              import Thread
 from .lib.filesystem_item     import FilesystemItem
 from .lib.file                import File
 from .lib.directory           import Directory
@@ -123,6 +125,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	ChangeQueue         = ChangeQueue
 	Logger              = Logger
 	Process             = Process
+	Future              = Future
+	Thread              = Thread
 	DataManager         = DataManager
 	Resource            = Resource
 	Stream              = Stream
