@@ -91,14 +91,10 @@ Future/Thread surface:
   preserve concurrency/throughput, context, and actual cleanup. No claim
   of forcibly cancelling a running provider call.
 - root/base/model.py has class-level asyncio.Semaphore(3) around provider
-  generation. This is a distinct bounded admission requirement, not
-  equivalent to await_all. Establish whether limit is shared by all
-  models or per provider, preserve existing effective policy and test
-  max three concurrent calls, fairness as required, cancellation while
-  queued, no leaked slots and loop/thread ownership. Consider natural
-  owner (Model/Llm admission) and existing facilities before proposing
-  any additional primitive. This is an explicit unresolved coverage gap
-  for the no-asyncio consumer rule.
+  generation. Preserve this process-local shared limit across Model
+  instances and inherited providers; do not introduce per-provider quotas
+  without approval. The bounded admission design below uses existing
+  Future and Thread contracts without expanding the Core API.
 - Preserve agent context propagation across execution boundaries,
   model retry/fallback, MCP session lifetime, SDK loop affinity,
   provider usage/error reporting and cancellation cleanup.
@@ -129,6 +125,83 @@ other applications and O for inherited Future and asyncio usages.
 Use coordinated review branches with pinned dependencies; no merge
 before integration checks and owner review. No compatibility aliases
 without separately justified approval.
+
+## 3.1. Bounded Model admission using existing Futures
+
+Decision: Model owns the provider admission policy. Code and its agents
+submit work without knowing the model concurrency limit. Preserve the
+current global class-level limit of three, within one process. This is
+not a provider requests-per-minute rate limit or a guarantee about
+remote execution after a local transport disconnect.
+
+Use the actual engaged Futures representing owned provider operations
+as the active set. Do not create a second completion signal, semaphore,
+pool, public admission API, or parallel counter. The set represents
+admission, not the number of waiting consumers. Share one short native
+lock (not an asyncio lock) over the same scope as the set and limit.
+
+Admission protocol (design, not runtime code):
+1. Under the shared lock discard terminal handles. If fewer than three
+   remain, admit the provider operation using Thread.run and retain its
+   Future before releasing the lock. Admission and insertion are one
+   serialized decision; if submission fails no place is consumed.
+2. Otherwise take a nonempty immutable snapshot of active handles,
+   release the lock, await a.await_first over the snapshot, and retry
+   admission. A completion between snapshot and waiting is observable
+   through the immutable terminal state. Never wait while holding the
+   lock. Do not assume notification reserves a place.
+3. After admission await the owned operation's aget_result. If its owner
+   abandons the request, explicitly request cancellation and arrange
+   cleanup; cancellation of an ordinary result observer is not itself
+   cancellation of execution. A cancelled queued caller has no admitted
+   operation. The active set retains any admitted operation until its
+   Future is terminal, regardless of caller lifetime. A repeated
+   cancellation during cleanup must not release its place prematurely.
+
+The existing execution destination must preserve provider loop affinity,
+request context and actual completion, including any underlying blocking
+SDK call. Do not move provider calls onto an arbitrary different loop.
+If blocking SDK work is offloaded, the provider operation must own and
+drain that work even on cancellation; merely cancelling an await on it
+does not stop the native call. Never wait for a dependency requiring
+the held admission place recursively. Implementation must resolve
+current-loop admission and ownership under I10/H9 without a new API.
+No promise of FIFO or starvation freedom follows from await_first;
+measure contention and preserve necessary fairness. If FIFO is required,
+prove the need for a private waiting order rather than change Core.
+Prune completed handles on admission and at shutdown, with bounded
+retention (at most three registered handles). Retry backoff is outside
+the admitted provider call.
+
+Abstract safety proof: let A be retained nonterminal admitted operations.
+Only the atomic admission decision adds an operation when |A| < 3.
+Completion removes membership only after actual owned completion (I5).
+Cancellation request and observer abandonment do not remove membership.
+Inductively |A| <= 3. Actual provider invocations are a subset of
+admitted operations, so concurrent local invocations cannot exceed three,
+assuming the provider lifetime is correctly represented.
+
+Executed finite abstract state exploration: five labelled requests,
+limit three, states waiting/running/cancelling/blocking-SDK-draining/done,
+atomic admission, arbitrary eligible transition ordering. Explored
+2072 reachable states and 12560 directed transitions, no limit violation.
+An early-release mutation allowing cancelled-but-still-running SDK work
+to lose its place produced a counterexample: admit 0, cancel 0, release
+0 early, admit 1, 2, 3; four actual calls with three registered places.
+This is a model check of safety only, not a real Future/Thread test,
+fairness proof, or validation of lock implementation. It assumes the
+approved terminal-completion contract, not the current runtime.
+
+Native integration acceptance: simultaneous last-place competition
+across multiple OS threads and loops; completion between snapshot and
+wait; cancellation before admission; admission failure; active
+cancellation with held cleanup barrier; noninterruptible SDK call;
+provider failure; repeated cancellation; retry without holding a place;
+shutdown and no leaks; mixed providers sharing the three places;
+contention/fairness and request context; compare throughput against the
+current semaphore. Use barriers and fake providers, not paid requests.
+Also audit mutable per-model usage reporting under concurrent calls;
+admission alone does not guarantee per-request usage identity.
 
 ## 4. Benchmarks and acceptance
 
