@@ -25,6 +25,7 @@ class Thread:
 	_main    = None     # Canonical destination for the process main thread.
 	_current = local()  # Canonical destination associated with each OS thread.
 
+	_owns_thread = None  # Whether shutdown must join a worker created here.
 	_loop       = None  # Owned event loop, allocated on demand.
 	_thread     = None  # Existing or created native OS thread.
 	_runner     = None  # Owns event loop creation and closure.
@@ -49,6 +50,7 @@ class Thread:
 	# Give created and adopted destinations the same execution lifecycle.
 	# ----------------------------------------------------------------------
 	def _initialize(self, thread):
+		self._owns_thread = thread is None
 		self._thread     = thread
 		self._runner     = asyncio.Runner(loop_factory=asyncio.new_event_loop)
 		self._lock       = Lock()
@@ -143,7 +145,7 @@ class Thread:
 	# Record the awaitable before delivering a concurrent cancellation request.
 	# ----------------------------------------------------------------------
 	def _adopt(self, future, value):
-		task = asyncio.ensure_future(value)
+		task = asyncio.ensure_future(value, loop=asyncio.get_running_loop())
 		with self._lock:
 			self._operations[future] = task
 			task.add_done_callback(partial(self._publish, future))
@@ -170,10 +172,11 @@ class Thread:
 				value = operation(*args, **kwargs)
 				if isawaitable(value):
 					self._adopt(future, value)
-				else:
-					self._finish(future, value)
 			except BaseException as error:
 				self._finish(future, error=error)
+			else:
+				if not isawaitable(value):
+					self._finish(future, value)
 
 	# Stop admission immediately; let the destination drain its owned work.
 	# ----------------------------------------------------------------------
@@ -346,7 +349,7 @@ class Thread:
 
 		if current_thread() is not self._thread:
 			self._finished.get_result()
-			if self._thread is not main_thread() and self._thread.is_alive():
+			if self._owns_thread and self._thread.is_alive():
 				self._thread.join()
 
 	# Request shutdown without blocking the calling event loop.
@@ -357,7 +360,7 @@ class Thread:
 		self._request_stop()
 		if current_thread() is not self._thread:
 			await self._finished.aget_result()
-			if self._thread is not main_thread() and self._thread.is_alive():
+			if self._owns_thread and self._thread.is_alive():
 				await asyncio.to_thread(self._thread.join)
 
 
