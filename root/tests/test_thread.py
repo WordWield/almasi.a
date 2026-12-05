@@ -36,8 +36,8 @@ class TestThread(a.Tester):
 	@staticmethod
 	async def _inside(thread):
 		identity    = get_ident()
-		destination = await thread.run(get_ident)
-		assert await thread.run(TestThread._identify) == destination
+		destination = await thread.run(get_ident).aget_result()
+		assert await thread.run(TestThread._identify).aget_result() == destination
 		return identity
 
 	# Prove cancellation completes asynchronous cleanup before shutdown returns.
@@ -93,9 +93,9 @@ class TestThread(a.Tester):
 		cleaned = asyncio.Event()
 		future  = thread.run(cls._wait, entered, cleaned)
 		await entered.wait()
-		assert future.cancel()
+		await future.acancel()
 		await cleaned.wait()
-		assert future.cancelled()
+		assert future.status == a.Future.CANCELLED
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -112,7 +112,7 @@ class TestThread(a.Tester):
 		thread.start()
 
 		try:
-			assert thread.run(a.Thread.get_current).result(timeout=5) is thread
+			assert thread.run(a.Thread.get_current).get_result(timeout=5) is thread
 		finally:
 			thread.stop()
 
@@ -131,8 +131,8 @@ class TestThread(a.Tester):
 		assert entered.wait(5)
 		thread = destinations[0]
 		try:
-			assert thread.run(get_ident).result(timeout=5) == native.ident
-			assert thread.run(a.Thread.get_current).result(timeout=5) is thread
+			assert thread.run(get_ident).get_result(timeout=5) == native.ident
+			assert thread.run(a.Thread.get_current).get_result(timeout=5) is thread
 		finally:
 			thread.stop()
 			native.join(timeout=5)
@@ -152,13 +152,13 @@ class TestThread(a.Tester):
 		second.start()
 
 		try:
-			left  = first.run(get_ident).result(timeout=5)
-			right = second.run(get_ident).result(timeout=5)
+			left  = first.run(get_ident).get_result(timeout=5)
+			right = second.run(get_ident).get_result(timeout=5)
 			assert left != right
 			assert left != get_ident()
-			assert first.run(cls._identify).result(timeout=5) == left
-			assert second.run(cls._inside, second).result(timeout=5) == right
-			assert first.run(cls._inside, second).result(timeout=5) == left
+			assert first.run(cls._identify).get_result(timeout=5) == left
+			assert second.run(cls._inside, second).get_result(timeout=5) == right
+			assert first.run(cls._inside, second).get_result(timeout=5) == left
 		finally:
 			first.stop()
 			second.stop()
@@ -173,12 +173,12 @@ class TestThread(a.Tester):
 		thread.start()
 
 		try:
-			assert thread.run(pow, 2, exp=3).result(timeout=5) == 8
+			assert thread.run(pow, 2, exp=3).get_result(timeout=5) == 8
 			start = monotonic()
-			assert thread.run(monotonic, delay=0.03).result(timeout=5) >= start + 0.025
+			assert thread.run(monotonic, delay=0.03).get_result(timeout=5) >= start + 0.025
 
 			try:
-				thread.run(int, 'invalid').result(timeout=5)
+				thread.run(int, 'invalid').get_result(timeout=5)
 			except ValueError:
 				assert True
 			else:
@@ -200,16 +200,16 @@ class TestThread(a.Tester):
 
 		try:
 			cancelled = thread.run(called.set, delay=60)
-			assert cancelled.cancel()
+			assert cancelled.cancel() is None
 			pending = thread.run(called.set, delay=60)
 			active  = thread.run(cls._wait, entered, cleaned)
 			assert entered.wait(5)
 		finally:
 			thread.stop()
 
-		assert active.cancelled()
-		assert pending.cancelled()
-		assert cancelled.cancelled()
+		assert active.status == a.Future.CANCELLED
+		assert pending.status == a.Future.CANCELLED
+		assert cancelled.status == a.Future.CANCELLED
 		assert cleaned.is_set()
 		assert not called.is_set()
 
@@ -225,13 +225,13 @@ class TestThread(a.Tester):
 		thread.start()
 
 		try:
-			thread.run(cls._cancel_inside, thread).result(timeout=5)
+			thread.run(cls._cancel_inside, thread).get_result(timeout=5)
 			future = thread.run(cls._wait, entered, cleaned)
 			assert entered.wait(5)
-			assert future.cancel()
-			assert future.done()
+			assert future.cancel() is None
+			assert future.is_done()
 			assert cleaned.wait(5)
-			assert future.cancelled()
+			assert future.status == a.Future.CANCELLED
 		finally:
 			thread.stop()
 
@@ -250,13 +250,15 @@ class TestThread(a.Tester):
 		try:
 			future = thread.run(cls._wait, entered, cleaned, cleaning)
 			assert entered.wait(5)
-			assert future.cancel()
+			canceller = NativeThread(target=future.cancel)
+			canceller.start()
 			assert cleaning.wait(5)
 		finally:
 			thread.stop()
+			canceller.join(timeout=5)
 
 		assert cleaned.is_set()
-		assert future.cancelled()
+		assert future.status == a.Future.CANCELLED
 
 	# Preserve accepted work and cancellation before the worker starts.
 	# ----------------------------------------------------------------------
@@ -274,12 +276,12 @@ class TestThread(a.Tester):
 		for caller in cancellers:
 			caller.join()
 
-		assert cancelled.done()
+		assert cancelled.is_done()
 		thread.start()
 
 		try:
-			assert future.result(timeout=5) == 8
-			assert cancelled.cancelled()
+			assert future.get_result(timeout=5) == 8
+			assert cancelled.status == a.Future.CANCELLED
 			assert not called.is_set()
 		finally:
 			thread.stop()
@@ -297,13 +299,17 @@ class TestThread(a.Tester):
 		thread.start()
 
 		try:
-			thread.run(cls._capture_errors, errors).result(timeout=5)
+			thread.run(cls._capture_errors, errors).get_result(timeout=5)
 			future = thread.run(cls._block, entered, released)
 			assert entered.wait(5)
-			assert future.cancel()
+			canceller = NativeThread(target=future.cancel)
+			canceller.start()
 			released.set()
-			assert thread.run(pow, 2, 3).result(timeout=5) == 8
-			assert future.cancelled()
+			canceller.join(timeout=5)
+			assert not canceller.is_alive()
+			assert thread.run(pow, 2, 3).get_result(timeout=5) == 8
+			assert future.status == a.Future.SUCCEEDED
+			assert future.get_result() == 42
 			assert not errors
 		finally:
 			released.set()
@@ -320,11 +326,11 @@ class TestThread(a.Tester):
 
 		try:
 			pending = thread.run(asyncio.Future)
-			assert thread.run(pow, 2, 3).result(timeout=5) == 8
+			assert thread.run(pow, 2, 3).get_result(timeout=5) == 8
 		finally:
 			thread.stop()
 
-		assert pending.cancelled()
+		assert pending.status == a.Future.CANCELLED
 
 	# Execute on the real main OS thread and preserve its identity.
 	# ----------------------------------------------------------------------
@@ -338,7 +344,7 @@ class TestThread(a.Tester):
 
 		try:
 			a.Thread(main_thread())
-		except ValueError:
+		except TypeError:
 			assert True
 		else:
 			assert False, 'A second main Thread was created'
