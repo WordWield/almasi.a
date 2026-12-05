@@ -5,16 +5,17 @@
 # Give synchronous and asynchronous operations one execution destination.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: One OS thread, its event loop, operation admission and shutdown.
-# Delegates: Coroutine execution and scheduling to asyncio; results to Future.
+# Owns: OS thread, event loop, operation admission, termination and shutdown.
+# Delegates: Native scheduling to asyncio and terminal outcomes to Future.
 # ==============================================================================
 
 import asyncio
-from functools          import partial
-from inspect            import isawaitable
-from math               import isfinite
-from threading          import Event, Lock, Thread as NativeThread, current_thread, local, main_thread
-from typing             import Callable
+
+from functools import partial
+from inspect   import isawaitable, iscoroutine, getcoroutinestate, CORO_CREATED
+from math      import isfinite
+from threading import Lock, Thread as NativeThread, current_thread, local, main_thread
+from typing    import Callable
 
 from .future import Future
 
@@ -22,39 +23,40 @@ from .future import Future
 class Thread:
 
 	_main    = None     # Canonical destination for the process main thread.
-	_current = local()  # Destination owned by each OS thread, without a shared registry.
+	_current = local()  # Canonical destination associated with each OS thread.
+
+	_loop       = None  # Owned event loop, allocated on demand.
+	_thread     = None  # Existing or created native OS thread.
+	_runner     = None  # Owns event loop creation and closure.
+	_lock       = None  # Serializes admission, withdrawal and execution claims.
+	_finished   = None  # Independent shutdown outcome for external observers.
+	_operations = None  # Admitted Future to queued Handle, running sync None or awaitable.
+	_state      = None  # Destination lifecycle, independent of operation outcomes.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Create a worker destination or bind the canonical main destination.
+	# Create an independent worker destination without launching it.
 	# ----------------------------------------------------------------------
-	def __init__(
-		self,
-		thread : NativeThread | None = None  # Existing main OS thread, for the canonical destination only.
-	):
-		if thread is None or (thread is main_thread() and self._main is None):
-			self._initialize(thread)
-		else:
-			raise ValueError('Only the canonical Thread can bind to the main OS thread')
+	def __init__(self):
+		self._initialize(None)
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Give created and adopted OS threads the same execution lifecycle.
+	# Give created and adopted destinations the same execution lifecycle.
 	# ----------------------------------------------------------------------
 	def _initialize(self, thread):
-		self._loop     = None
-		self._thread   = thread
-		self._runner   = asyncio.Runner(loop_factory=asyncio.new_event_loop)
-		self._lock     = Lock()
-		self._finished = Event() if thread is not None else None
-		self._tasks    = set()
-		self._state    = 'new'
+		self._thread     = thread
+		self._runner     = asyncio.Runner(loop_factory=asyncio.new_event_loop)
+		self._lock       = Lock()
+		self._finished   = Future()
+		self._operations = {}
+		self._state      = 'new'
 
-	# Run the event loop and finish every accepted operation before closing it.
+	# Run the loop and drain admitted work before closing it.
 	# ----------------------------------------------------------------------
 	def _serve(self):
 		self._current.thread = self
@@ -66,75 +68,196 @@ class Thread:
 				finally:
 					with self._lock:
 						self._state = 'stopping'
+						operations = tuple(self._operations)
 
-					tasks = asyncio.all_tasks(self._loop) | self._tasks
+					for future in operations:
+						future._request_cancel()
+
+					tasks = asyncio.all_tasks(self._loop)
+					with self._lock:
+						tasks.update(item for item in self._operations.values() if isinstance(item, asyncio.Future))
+
 					for task in tasks:
-						self._cancel(task)
+						self._cancel_native(task)
 
 					if tasks:
 						self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
 		finally:
-			if self._finished is not None:
-				self._finished.set()
+			with self._lock:
+				self._state = 'stopped'
 
-	# Deliver cancellation once on the operation's owning thread.
+			self._finished.set_result(None)
+
+	# Request cancellation only once on the native execution loop.
 	# ----------------------------------------------------------------------
-	def _cancel(self, task, future=None):
-		if future is None or future.cancelled():
-			if current_thread() is self._thread:
-				if not isinstance(task, asyncio.Task) or not task.cancelling():
-					task.cancel()
-			else:
-				with self._lock:
-					if self._state != 'stopping':
-						self._loop.call_soon_threadsafe(self._cancel, task)
+	@staticmethod
+	def _cancel_native(task):
+		if not task.done() and (not isinstance(task, asyncio.Task) or not task.cancelling()):
+			task.cancel()
 
-	# Transfer the outcome of a finished awaitable to its result.
+	# Withdraw queued work or deliver cancellation to the claimed execution.
+	# ----------------------------------------------------------------------
+	def _request_cancel(self, future):
+		with self._lock:
+			item = self._operations.get(future)
+
+			if isinstance(item, asyncio.Handle):
+				item.cancel()
+				del self._operations[future]
+				future.__finish_execution__(error=asyncio.CancelledError())
+			elif isinstance(item, asyncio.Future):
+				if current_thread() is self._thread:
+					self._cancel_native(item)
+				else:
+					item.get_loop().call_soon_threadsafe(self._cancel_native, item)
+
+	# Detect direct self-wait on the executing callable or task.
+	# ----------------------------------------------------------------------
+	def _is_current_execution(self, future):
+		result = False
+		if current_thread() is self._thread:
+			with self._lock:
+				if future in self._operations:
+					item = self._operations[future]
+					if item is None:
+						result = True
+					elif isinstance(item, asyncio.Task):
+						result = asyncio.current_task(loop=item.get_loop()) is item
+
+		return result
+
+	# Publish after the admitted execution has actually finished.
+	# ----------------------------------------------------------------------
+	def _finish(self, future, value=None, error=None):
+		with self._lock:
+			del self._operations[future]
+			future.__finish_execution__(value, error)
+
+	# Transfer a native awaitable's terminal outcome to its canonical handle.
 	# ----------------------------------------------------------------------
 	def _publish(self, future, task):
-		self._tasks.discard(task)
-
 		error = asyncio.CancelledError() if task.cancelled() else task.exception()
 		value = task.result() if error is None else None
+		self._finish(future, value, error)
 
-		future.__finish_execution__(value, error)
-
-	# Invoke delayed work and await its result on the destination.
+	# Record the awaitable before delivering a concurrent cancellation request.
 	# ----------------------------------------------------------------------
-	async def _run(self, future, deadline, operation, args, kwargs):
-		await asyncio.sleep(deadline - self._loop.time())
+	def _adopt(self, future, value):
+		task = asyncio.ensure_future(value)
+		with self._lock:
+			self._operations[future] = task
+			task.add_done_callback(partial(self._publish, future))
+			if future.status == Future.CANCELLING:
+				self._cancel_native(task)
 
-		if self._state != 'stopping' and not future.cancelled():
-			value = operation(*args, **kwargs)
-		else:
-			raise asyncio.CancelledError
-
-		return await value if isawaitable(value) else value
-
-	# Execute synchronous work directly and track only actual awaitables.
+	# Claim queued work exactly once, deferring invocation until its deadline.
 	# ----------------------------------------------------------------------
 	def _execute(self, future, operation, args, kwargs, deadline):
-		if self._state != 'stopping' and not future.cancelled():
-			try:
-				value = operation(*args, **kwargs) if deadline is None else self._run(future, deadline, operation, args, kwargs)
-
-				if isawaitable(value):
-					task = asyncio.ensure_future(value)
-					self._tasks.add(task)
-					task.add_done_callback(partial(self._publish, future))
-					future.add_done_callback(partial(self._cancel, task))
+		claimed = False
+		with self._lock:
+			if future in self._operations:
+				if self._state != 'started' or future.status == Future.CANCELLING:
+					del self._operations[future]
+					future.__finish_execution__(error=asyncio.CancelledError())
+				elif deadline is not None and deadline > self._loop.time():
+					self._operations[future] = self._loop.call_at(deadline, self._execute, future, operation, args, kwargs, None)
 				else:
-					future.__finish_execution__(value)
+					self._operations[future] = None
+					claimed = True
+
+		if claimed:
+			try:
+				value = operation(*args, **kwargs)
+				if isawaitable(value):
+					self._adopt(future, value)
+				else:
+					self._finish(future, value)
 			except BaseException as error:
-				future.__finish_execution__(error=error)
-		else:
-			future.__finish_execution__(error=asyncio.CancelledError())
+				self._finish(future, error=error)
+
+	# Stop admission immediately; let the destination drain its owned work.
+	# ----------------------------------------------------------------------
+	def _request_stop(self):
+		with self._lock:
+			if self._state in ('started', 'stopping', 'stopped'):
+				if self._state == 'started':
+					self._state = 'stopping'
+					self._loop.call_soon_threadsafe(self._loop.stop)
+			else:
+				raise RuntimeError('Thread has not started')
+
+	# Admit a fresh coroutine on the calling loop for group composition.
+	# ----------------------------------------------------------------------
+	def _admit_coroutine(self, coroutine):
+		future = Future()
+		future.__engage__(self)
+		with self._lock:
+			self._operations[future] = None
+
+		try:
+			self._adopt(future, coroutine)
+		except BaseException as error:
+			self._finish(future, error=error)
+
+		return future
+
+	# Observe a group without cancelling its pending operations or observers.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _wait_group(operations, wait_all):
+		loop     = asyncio.get_running_loop()
+		thread   = Thread.get_current()
+		observed = {}
+		unique   = tuple(dict.fromkeys(operations))
+
+		for operation in unique:
+			if isinstance(operation, Future):
+				operation._check_execution()
+			elif isinstance(operation, asyncio.Future) and operation.get_loop() is loop:
+				if operation is asyncio.current_task():
+					raise RuntimeError('An operation cannot wait for itself')
+			elif not (iscoroutine(operation) and getcoroutinestate(operation) == CORO_CREATED):
+				raise TypeError('Expected a Future or fresh coroutine on the current loop')
+
+		try:
+			for operation in unique:
+				if iscoroutine(operation):
+					operation = thread._admit_coroutine(operation)
+
+				waiter = operation._observe() if isinstance(operation, Future) else operation
+				observed[waiter] = operation
+
+			if observed:
+				await asyncio.wait(observed, return_when=asyncio.ALL_COMPLETED if wait_all else asyncio.FIRST_COMPLETED)
+				done = {item for item in observed.values() if isinstance(item, Future) and item.is_done()}
+				done.update(item for item in observed.values() if isinstance(item, asyncio.Future) and item.done())
+				result = done, set(observed.values()) - done
+			else:
+				result = set(), set()
+		finally:
+			for waiter, operation in observed.items():
+				if isinstance(operation, Future):
+					operation._unobserve(waiter)
+
+		return result
+
+	# Wait for every admitted or existing operation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _await_all(*operations):
+		return Thread._wait_group(operations, True)
+
+	# Wait for at least one admitted or existing operation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _await_first(*operations):
+		return Thread._wait_group(operations, False)
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Return the one execution destination bound to the process main thread.
+	# Return the canonical execution destination for the main OS thread.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def get_main(
@@ -142,7 +265,7 @@ class Thread:
 	) -> 'Thread':
 		return cls._main
 
-	# Return the destination of this OS thread, adopting an external thread lazily.
+	# Return the canonical destination for the calling OS thread.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def get_current(
@@ -159,7 +282,7 @@ class Thread:
 
 		return thread
 
-	# Launch a worker loop or run an adopted loop on its existing OS thread.
+	# Launch a worker loop or serve an adopted destination on its own thread.
 	# ----------------------------------------------------------------------
 	def start(
 		self
@@ -181,28 +304,27 @@ class Thread:
 		if current_thread() is self._thread:
 			self._serve()
 
-	# Schedule a callable and return its result without blocking the caller.
+	# Admit an operation and install cancellation authority before publication.
 	# ----------------------------------------------------------------------
 	def run(
 		self,
-		operation : Callable,   # Callable producing a value or an awaitable.
-		*args,                  # Positional arguments of the operation.
-		delay     : float = 0,  # Minimum delay before invocation.
-		**kwargs                # Keyword arguments of the operation.
+		operation : Callable,  # Callable producing a value or awaitable.
+		*args,                 # Positional operation arguments.
+		delay     : float = 0, # Minimum delay before invocation.
+		**kwargs               # Keyword operation arguments.
 	) -> Future:
 		if callable(operation):
 			if isfinite(delay) and delay >= 0:
 				with self._lock:
-					if self._state != 'stopping':
+					if self._state in ('new', 'started'):
 						if self._loop is None:
 							self._loop = self._runner.get_loop()
 
 						future = Future()
-						future.__track_execution__()
-
+						future.__engage__(self)
 						deadline = self._loop.time() + delay if delay else None
 						schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
-						schedule(self._execute, future, operation, args, kwargs, deadline)
+						self._operations[future] = schedule(self._execute, future, operation, args, kwargs, deadline)
 					else:
 						raise RuntimeError('Thread is stopping or stopped')
 			else:
@@ -212,26 +334,34 @@ class Thread:
 
 		return future
 
-	# Stop accepting work, cancel awaitables and wait for external cleanup.
+	# Request shutdown and wait externally for destination cleanup.
 	# ----------------------------------------------------------------------
 	def stop(
 		self
 	) -> None:
-		with self._lock:
-			if self._state in ('started', 'stopping'):
-				if self._state == 'started':
-					self._state = 'stopping'
-					self._loop.call_soon_threadsafe(self._loop.stop)
-			else:
-				raise RuntimeError('Thread has not started')
+		if current_thread() is not self._thread:
+			self._finished._check_blocking()
+
+		self._request_stop()
 
 		if current_thread() is not self._thread:
-			if self._finished is not None:
-				self._finished.wait()
-			else:
+			self._finished.get_result()
+			if self._thread is not main_thread() and self._thread.is_alive():
 				self._thread.join()
 
+	# Request shutdown without blocking the calling event loop.
+	# ----------------------------------------------------------------------
+	async def astop(
+		self
+	) -> None:
+		self._request_stop()
+		if current_thread() is not self._thread:
+			await self._finished.aget_result()
+			if self._thread is not main_thread() and self._thread.is_alive():
+				await asyncio.to_thread(self._thread.join)
 
-# Establish the main destination once without allocating an event loop.
+
+# Establish the canonical main destination without allocating an event loop.
 # ------------------------------------------------------------------------------
-Thread._main = Thread(main_thread())
+Thread._main = object.__new__(Thread)
+Thread._main._initialize(main_thread())
