@@ -178,6 +178,18 @@ The exact returned handle representation, coroutine execution ownership,
 abandoned group lifetime and duplicate handling are specified as a proposal
 in H9, pending owner approval.
 
+### I9. Result values are independent of their types
+
+The owner rejected public `set_exception()`. The producer publishes an
+ordinary successful value through `set_result(value)`, including when
+that value is an exception object. The value's type does not determine
+the lifecycle status. Explicit cancellation uses the cancellation API,
+which may carry a reason; an actual exception raised by owned execution
+is published internally by its execution owner as FAILED. No public
+failure-publication method or exception keyword on set_result is required.
+The exact cancellation signature, reason semantics and publication
+authority for engaged Futures remain to be finalized.
+
 ## Research history and open decisions
 
 H6 and H7 through H7.5 preserve the derivation of I4-I6. Earlier candidate
