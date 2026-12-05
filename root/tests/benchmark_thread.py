@@ -41,17 +41,22 @@ class BenchmarkThread(a.Tester):
 	@classmethod
 	async def _measure_local(cls, thread, operation):
 		started = perf_counter_ns()
-		for _ in range(cls._count):
-			assert await thread.run(operation) == 1
+		if hasattr(a.Future, 'aget_result'):
+			for _ in range(cls._count):
+				assert await thread.run(operation).aget_result() == 1
+		else:
+			for _ in range(cls._count):
+				assert await thread.run(operation) == 1
 		return (perf_counter_ns() - started) / cls._count / 1000
 
 	# Measure result delivery to a synchronous caller on another thread.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _measure_remote(cls, thread, operation):
+		get_result = getattr(a.Future, 'get_result', None) or a.Future.result
 		started = perf_counter_ns()
 		for _ in range(cls._count):
-			assert thread.run(operation).result(timeout=5) == 1
+			assert get_result(thread.run(operation), timeout=5) == 1
 		return (perf_counter_ns() - started) / cls._count / 1000
 
 	# ======================================================================
@@ -68,10 +73,11 @@ class BenchmarkThread(a.Tester):
 		thread.start()
 
 		try:
+			get_result = getattr(a.Future, 'get_result', None) or a.Future.result
 			values = {}
 			for name, operation in (('sync', cls._value), ('async', cls._await_value)):
-				thread.run(operation).result(timeout=5)
-				values['local ' + name]  = thread.run(cls._measure_local, thread, operation).result(timeout=30)
+				get_result(thread.run(operation), timeout=5)
+				values['local ' + name]  = get_result(thread.run(cls._measure_local, thread, operation), timeout=30)
 				values['remote ' + name] = cls._measure_remote(thread, operation)
 		finally:
 			thread.stop()
