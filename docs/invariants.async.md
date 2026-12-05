@@ -190,6 +190,55 @@ failure-publication method or exception keyword on set_result is required.
 The exact cancellation signature, reason semantics and publication
 authority for engaged Futures remain to be finalized.
 
+### I10. Approved minimal public API
+
+The owner approved the complete target surface below. This decision
+supersedes earlier candidate signatures and pending API decisions in I6-I9
+and the research history, but does not approve unspecified implementation
+details.
+
+Future:
+- `Future()`: independent FREE result.
+- `status`: read-only lifecycle coordinate with the six I4 constants.
+- `is_done()`: derived terminal predicate.
+- `set_result(value)`: publish a successful value of any type (I9).
+- `get_result(timeout=None)`, `aget_result(timeout=None)`: equivalent
+  synchronous/asynchronous result retrieval (I2-I3).
+- `cancel(exception=None)`, `acancel(exception=None)`: request cancellation
+  and wait for actual terminal outcome, return None. The optional exception
+  is a cancellation reason, not arbitrary exception injection into execution.
+  No timeout parameter. Status reports actual outcome, not intent.
+
+Thread:
+- `Thread()`: independent execution destination.
+- `get_main()`, `get_current()`: class methods returning canonical main
+  and current destinations respectively.
+- `start()`: single-use start, preserving worker and adopted-thread behavior.
+- `run(operation, *args, delay=0, **kwargs)`: admit callable and return
+  its Future, preserving pre-start admission, finite nonnegative delay,
+  thread affinity, and direct synchronous execution.
+- `stop()`, `astop()`: request shutdown and wait for completion externally;
+  when invoked on the destination itself, request shutdown and return,
+  because an operation cannot await its own termination.
+
+Group operations: `a.await_all(*operations)`, `a.await_first(*operations)`
+accept Futures and coroutines (I8). Preserve the done/pending result shape.
+H9 remains the detailed normalization proposal; native handle interoperability
+requires consumer audit. Group cancellation uses await_all over acancel
+coroutines, not a new group cancellation method.
+
+No public on_cancel constructor parameter, engage, add_done_callback,
+set_exception, exception, running, cancelled, done, or native protocol aliases.
+Producer-only completion of engaged executions must be enforced internally.
+No public asyncio dependency in Almasi consumers; Future and Thread own
+asyncio mechanisms. Existing uses must be migrated rather than concealed.
+
+The precise cancellation exception retrieval behavior, cancellation races,
+self-cancellation wait behavior, coroutine admission on foreign loops and
+native task alias identity remain implementation-contract questions.
+Resolve before coding the affected path; obtain owner approval for any
+additional public capability or changed public semantics.
+
 ## Research history and open decisions
 
 H6 and H7 through H7.5 preserve the derivation of I4-I6. Earlier candidate
