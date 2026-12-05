@@ -62,48 +62,107 @@ Future. This is a known mismatch with the accepted target invariant.
 The migration must address all result-waiting paths and verify the effect
 on existing callers that rely on cancellation propagation.
 
-### I4. One result status, four possible values
+### I4. One lifecycle status, six possible values
 
-A Future has exactly one result status, initially `PENDING`. It can
-transition once to one of three immutable terminal outcomes. Execution
-state (including running and cleanup) is independent of result status.
+A Future has exactly one authoritative public lifecycle status, initially
+FREE. The status describes its associated execution commitment, not
+the scheduler's internal phases.
 
 Approved public constants on `a.Future`:
 
 | Constant | Meaning |
 | --- | --- |
-| `PENDING` | No terminal outcome yet. |
-| `SUCCESS` | A value has been published. |
-| `FAILURE` | An exception has been published. |
-| `CANCELLATION` | The result has been cancelled. |
+| `FREE` | No execution commitment is associated with the Future. |
+| `ENGAGED` | An execution commitment has been accepted, whether queued, delayed, running or suspended. |
+| `CANCELLING` | Cancellation has been requested and its outcome is not yet terminal. |
+| `CANCELLED` | Terminal cancellation. |
+| `FAILED` | Terminal failure. |
+| `SUCCEEDED` | Terminal success. |
 
 Approved public observation API:
 
-- `status`: a read-only property containing the current result status,
-  one of the four constants.
-- `is_done() -> bool`: a predicate returning whether the status is
-  terminal, equivalent to `status != a.Future.PENDING`.
+- `status`: a read-only property containing one of the six constants.
+- `is_done() -> bool`: true exactly for CANCELLED, FAILED and SUCCEEDED.
 
-The predicate is derived from the authoritative outcome state, not
-maintained as independent state. Do not introduce separate predicates
-for each status.
+The predicate is derived from the authoritative lifecycle status, not
+maintained independently. Terminal outcomes are immutable. No separate
+public execution status or per-status predicates are required.
+ENGAGED deliberately unifies scheduled and executing work; Thread still
+owns and distinguishes its internal scheduling phases when necessary.
 
 ```python
-if future.status == a.Future.SUCCESS:
+if future.status == a.Future.SUCCEEDED:
 	value = future.get_result()
-
-if future.is_done():
-	# The result has a terminal outcome, not necessarily a successful value.
-	...
 ```
 
-The existing outcome-producing operations are `set_result(value)`,
-`set_exception(error)` and `cancel()`. Their detailed target contracts
-remain to be established. Constant representation and migration of inherited
-native methods remain implementation questions; no compatibility aliases or
-additional public predicates are approved by this decision.
+The approved states supersede the earlier four-state result-only model.
+The diagram reproduces the owner's reference diagram in editable Mermaid.
+Solid arrows represent principal paths; dashed arrows are additional
+candidate paths. The exact cancellation transitions are not yet exhaustive
+or fully approved.
 
-## Under discussion
+```mermaid
+flowchart TD
+    FREE["FREE"] -->|Accept commitment| ENGAGED["ENGAGED"]
+    ENGAGED -->|Request cancellation| CANCELLING["CANCELLING"]
+    ENGAGED --> SUCCEEDED["SUCCEEDED"]
+    ENGAGED --> FAILED["FAILED"]
+    CANCELLING --> CANCELLED["CANCELLED"]
+    FREE -.-> SUCCEEDED
+    FREE -.-> CANCELLED
+    FREE -.-> FAILED
+    CANCELLING -.-> FAILED
+    classDef free fill:#e9edf2,stroke:#64748b,color:#18212d
+    classDef engaged fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef cancelling fill:#ffedd5,stroke:#d97706,color:#431407
+    classDef succeeded fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef failed fill:#fee2e2,stroke:#dc2626,color:#450a0a
+    class FREE,CANCELLED free
+    class ENGAGED engaged
+    class CANCELLING cancelling
+    class SUCCEEDED succeeded
+    class FAILED failed
+```
+
+### I5. Terminal outcome implies actual completion
+
+For a Future representing an admitted execution, a terminal outcome is
+published only after that execution and its owned cleanup have ended, or
+after admission has been irrevocably withdrawn before execution begins.
+CANCELLING is nonterminal. An independent Future with no associated
+execution may resolve directly.
+
+Individual and group completion observers can observe the same terminal
+event. A separate completion notification is not required by this
+contract. A wait timeout remains independent of cancellation (I3).
+
+### I6. Cancellation of an engaged Future is cancellation of its execution
+
+An engaged Future cannot be cancelled independently of the execution it
+represents. Explicit cancellation must request termination of the associated
+execution through its owner, without requiring the consumer to know that
+owner. CANCELLED may only be published once cancellation is confirmed and
+the execution has ended, including its owned cleanup, or has been
+irrevocably prevented from starting. A standalone FREE Future has no
+associated execution to cancel and may be cancelled directly.
+
+The Future transports cancellation intent; its producer owns execution and
+its termination. Engagement must establish a reliable cancellation route
+before exposing ENGAGED. No cancellation request can be lost in the interval
+between admission and native Task creation.
+
+This does not imply that arbitrary running synchronous code can be forcibly
+interrupted or that every cancellation request necessarily succeeds. The
+outcome of cancellation suppression, concurrent success and cleanup failure
+remains to be established. No new public transition method or signature
+is approved yet.
+
+## Research history and open decisions
+
+H6 and H7 through H7.5 preserve the derivation of I4-I6. Earlier candidate
+status names and statements of pending state-model approval are historical
+and superseded by the accepted invariants. Unresolved transition and
+implementation questions remain open.
 
 ### H5. Future as the canonical bidirectional operation reference
 
@@ -305,6 +364,38 @@ transitions, including cancellation suppression, cleanup errors and
 withdrawal before start, are not yet approved. The six-state model is
 a candidate, not a replacement of accepted I4 until owner approval.
 No runtime changes have been made.
+
+### H8. FREE to ENGAGED: accepting the producer commitment
+
+Thread.run currently constructs a Future, marks it tracked, and schedules
+the callable. The native cancellation callback is attached later, when
+the awaitable is adopted. The accepted contract requires a cancellation
+route from admission onward, even before a native Task exists.
+
+The transition must establish the producer commitment and its cancellation
+route atomically with respect to cancellation and outcome publication.
+The producer retains responsibility for scheduling, withdrawal, cancellation
+delivery and terminal publication. A Future must not need a Thread or
+native Task reference specifically.
+
+Candidate minimal mechanism: the producer supplies a cancellation callable
+at engagement; Future delivers cancellation intent through that callable.
+Thread.run could perform engagement internally. The callable must address
+the admitted operation even before the operation starts and be released
+when no longer needed. Do not add a second execution registry or separate
+Execution class without demonstrated necessity. This is a candidate
+mechanism, not an approved API.
+
+Bus demonstrates the boundary: the local request exchange scheduled by
+Thread can have an engaged Future. The standalone reply Future currently
+does not have a remote cancellation protocol. It must not claim to control
+remote execution until the corresponding cancellation capability exists.
+The current reply timeout merely stops waiting for the remote result.
+
+Open question: whether engagement should be exposed as a general producer
+operation for external producers, or remain an internal Thread operation
+until such producers need it. Establish publication authority and the
+precise cancellation API before implementation.
 
 ## Research procedure
 
