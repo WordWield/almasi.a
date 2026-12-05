@@ -267,6 +267,45 @@ retaining both states is coherent and avoids calling an unassigned Future
 scheduled. No separate status coordinate is required. Whether the public
 distinction is necessary remains for owner approval.
 
+### H7.5. FREE and ENGAGED: lifecycle of the commitment
+
+Owner proposal: FREE replaces CREATED, and ENGAGED unifies SCHEDULED
+and EXECUTING. This models the commitment to produce an outcome instead
+of exposing the scheduler's internal phases.
+
+Candidate statuses:
+
+| Status | Meaning |
+| --- | --- |
+| FREE | No execution commitment is associated with the Future. |
+| ENGAGED | An execution commitment has been accepted, whether queued, delayed, running or suspended. |
+| CANCELLING | Cancellation has been requested/accepted and its outcome is not yet terminal. |
+| CANCELLED | Terminal cancellation. |
+| FAILED | Terminal failure. |
+| SUCCEEDED | Terminal success. |
+
+A standalone Future can initially be FREE and transition directly to a
+terminal outcome. A Future returned by Thread.run is engaged upon
+admission unless it has already reached a subsequent state. FREE does not
+assert that an external producer is idle. Whether an external producer
+can explicitly engage a standalone Future, and which component owns that
+transition, remain open questions.
+
+The existing source review (H7.1, H7.4) established no concrete consumer
+requirement for a public distinction between queued and started execution.
+Thread must still preserve the internal admission/start distinction to
+prevent cancelled work from starting, deliver cancellation to active
+awaitables, and avoid treating noninterruptible synchronous work as
+finished. Delays and pre-start scheduling remain supported.
+
+This removes a public lifecycle distinction without removing the
+underlying capability. Keep one authoritative public status and derive
+is_done() from the three terminal states. The exact cancellation
+transitions, including cancellation suppression, cleanup errors and
+withdrawal before start, are not yet approved. The six-state model is
+a candidate, not a replacement of accepted I4 until owner approval.
+No runtime changes have been made.
+
 ## Research procedure
 
 Record each newly accepted invariant and public API decision here as the
