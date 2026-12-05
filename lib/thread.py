@@ -214,8 +214,9 @@ class Thread:
 	@staticmethod
 	async def _wait_group(operations, wait_all):
 		loop     = asyncio.get_running_loop()
-		thread   = Thread.get_current()
 		observed = {}
+		handles  = set()
+		ready    = set()
 		unique   = tuple(dict.fromkeys(operations))
 
 		for operation in unique:
@@ -230,18 +231,20 @@ class Thread:
 		try:
 			for operation in unique:
 				if iscoroutine(operation):
-					operation = thread._admit_coroutine(operation)
+					operation = Thread.get_current()._admit_coroutine(operation)
 
-				waiter = operation.__observe__() if isinstance(operation, Future) else operation
-				observed[waiter] = operation
+				handles.add(operation)
+				if (operation.is_done() if isinstance(operation, Future) else operation.done()):
+					ready.add(operation)
+				else:
+					waiter = operation.__observe__() if isinstance(operation, Future) else operation
+					observed[waiter] = operation
 
-			if observed:
+			if observed and (wait_all or not ready):
 				await asyncio.wait(observed, return_when=asyncio.ALL_COMPLETED if wait_all else asyncio.FIRST_COMPLETED)
-				done = {item for item in observed.values() if isinstance(item, Future) and item.is_done()}
-				done.update(item for item in observed.values() if isinstance(item, asyncio.Future) and item.done())
-				result = done, set(observed.values()) - done
-			else:
-				result = set(), set()
+
+			done = {item for item in handles if (item.is_done() if isinstance(item, Future) else item.done())}
+			result = done, handles - done
 		finally:
 			for waiter, operation in observed.items():
 				if isinstance(operation, Future):

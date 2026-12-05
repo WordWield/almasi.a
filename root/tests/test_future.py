@@ -297,3 +297,30 @@ class TestFuture(a.Tester):
 	@classmethod
 	def test_mixed(cls):
 		asyncio.run(cls._mixed())
+
+	# Keep synchronous waiters and independent asynchronous timeouts on one outcome.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _independent_timeout():
+		future = a.Future()
+
+		try:
+			await future.aget_result(timeout=0)
+		except TimeoutError:
+			assert future.status == a.Future.FREE
+		else:
+			assert False, 'Unresolved Future returned an asynchronous result'
+
+		value = a.Future()
+		value.set_result(None)
+		assert await a.await_first(value, future) == ({value}, {future})
+		assert not future.is_done()
+		future.set_result(17)
+		assert await future.aget_result(timeout=0) == 17
+		assert await a.await_all(value, future) == ({value, future}, set())
+
+	# Exercise ready groups and abandoned bounded observations.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_independent_timeout(cls):
+		asyncio.run(cls._independent_timeout())

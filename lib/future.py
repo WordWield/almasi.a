@@ -25,7 +25,8 @@ class Future:
 
 	_terminal = frozenset((CANCELLED, FAILED, SUCCEEDED))  # Immutable outcome states.
 
-	_condition = None  # Synchronizes lifecycle publication and synchronous observers.
+	_lock      = None  # Serializes lifecycle publication and observer registration.
+	_condition = None  # Allocated only when a synchronous consumer must wait.
 	_status    = None  # Sole authoritative lifecycle status.
 	_value     = None  # Successful value or terminal exception.
 	_reason    = None  # Reason supplied by the first cancellation request.
@@ -39,8 +40,8 @@ class Future:
 	# Create an independent unresolved outcome.
 	# ----------------------------------------------------------------------
 	def __init__(self):
-		self._condition = Condition(Lock())
-		self._status    = self.FREE
+		self._lock   = Lock()
+		self._status = self.FREE
 
 	# Bind the execution owner before exposing an admitted Future.
 	# ----------------------------------------------------------------------
@@ -51,7 +52,7 @@ class Future:
 	# Publish the actual outcome only after owned execution has ended.
 	# ----------------------------------------------------------------------
 	def __finish_execution__(self, value=None, error=None):
-		with self._condition:
+		with self._lock:
 			if self._status in (self.ENGAGED, self.CANCELLING):
 				if error is None:
 					self._publish(self.SUCCEEDED, value)
@@ -70,34 +71,29 @@ class Future:
 	# ----------------------------------------------------------------------
 	def _publish(self, status, value):
 		self._value   = value
-		self._status  = status
 		self._owner   = None
 		self._reason  = None
 		waiters       = self._waiters
 		self._waiters = None
+		self._status  = status
 
-		self._condition.notify_all()
+		if self._condition is not None:
+			self._condition.notify_all()
 		if waiters:
 			try:
 				loop = asyncio.get_running_loop()
 			except RuntimeError:
 				loop = None
 			for waiter in waiters:
-				self._notify_waiter(waiter, loop)
-
-	# Notify directly on the calling loop and marshal only cross-loop observation.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def _notify_waiter(waiter, current_loop):
-		loop = waiter.get_loop()
-		if loop is current_loop:
-			Future._notify(waiter)
-		else:
-			try:
-				loop.call_soon_threadsafe(Future._notify, waiter)
-			except RuntimeError:
-				if not loop.is_closed():
-					raise
+				owner = waiter.get_loop()
+				if owner is loop:
+					self._notify(waiter)
+				else:
+					try:
+						owner.call_soon_threadsafe(self._notify, waiter)
+					except RuntimeError:
+						if not owner.is_closed():
+							raise
 
 	# Wake an observer only if its own wait has not been abandoned.
 	# ----------------------------------------------------------------------
@@ -111,7 +107,7 @@ class Future:
 	def __observe__(self):
 		waiter = asyncio.get_running_loop().create_future()
 
-		with self._condition:
+		with self._lock:
 			if self._status in self._terminal:
 				waiter.set_result(None)
 			else:
@@ -124,7 +120,7 @@ class Future:
 	# Remove an abandoned or satisfied observation.
 	# ----------------------------------------------------------------------
 	def __unobserve__(self, waiter):
-		with self._condition:
+		with self._lock:
 			if self._waiters is not None:
 				self._waiters.discard(waiter)
 
@@ -150,14 +146,17 @@ class Future:
 	# Wait for publication without consuming or changing the outcome.
 	# ----------------------------------------------------------------------
 	def _wait(self, timeout=None):
-		with self._condition:
-			if not self._condition.wait_for(self.is_done, timeout):
-				raise TimeoutError('Future result is not ready')
+		with self._lock:
+			if not self.is_done():
+				if self._condition is None:
+					self._condition = Condition(self._lock)
+
+				if not self._condition.wait_for(self.is_done, timeout):
+					raise TimeoutError('Future result is not ready')
 
 	# Wait independently from other consumers and the underlying execution.
 	# ----------------------------------------------------------------------
 	async def _await(self, timeout=None):
-		self.__check_execution__()
 		waiter = self.__observe__()
 
 		try:
@@ -183,7 +182,7 @@ class Future:
 	def __request_cancel__(self, exception=None):
 		if exception is None or isinstance(exception, BaseException):
 			owner = None
-			with self._condition:
+			with self._lock:
 				if self._status == self.FREE:
 					self._publish(self.CANCELLED, exception if exception is not None else asyncio.CancelledError())
 				elif self._status == self.ENGAGED:
@@ -215,7 +214,7 @@ class Future:
 		self,
 		value  # Any successful value.
 	) -> None:
-		with self._condition:
+		with self._lock:
 			if self._status == self.FREE:
 				self._publish(self.SUCCEEDED, value)
 			else:
@@ -241,6 +240,7 @@ class Future:
 		timeout=None  # Maximum wait in seconds, or None.
 	):
 		if not self.is_done():
+			self.__check_execution__()
 			await self._await(timeout)
 
 		return self._get_outcome()
