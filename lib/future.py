@@ -11,7 +11,7 @@
 
 import asyncio
 
-from threading import Condition
+from threading import Condition, Lock
 
 
 class Future:
@@ -39,18 +39,14 @@ class Future:
 	# Create an independent unresolved outcome.
 	# ----------------------------------------------------------------------
 	def __init__(self):
-		self._condition = Condition()
+		self._condition = Condition(Lock())
 		self._status    = self.FREE
 
 	# Bind the execution owner before exposing an admitted Future.
 	# ----------------------------------------------------------------------
 	def __engage__(self, owner):
-		with self._condition:
-			if self._status == self.FREE:
-				self._owner  = owner
-				self._status = self.ENGAGED
-			else:
-				raise RuntimeError('Future is not free')
+		self._owner  = owner
+		self._status = self.ENGAGED
 
 	# Publish the actual outcome only after owned execution has ended.
 	# ----------------------------------------------------------------------
@@ -81,10 +77,24 @@ class Future:
 		self._waiters = None
 
 		self._condition.notify_all()
-		for waiter in waiters or ():
-			loop = waiter.get_loop()
+		if waiters:
 			try:
-				loop.call_soon_threadsafe(self._notify, waiter)
+				loop = asyncio.get_running_loop()
+			except RuntimeError:
+				loop = None
+			for waiter in waiters:
+				self._notify_waiter(waiter, loop)
+
+	# Notify directly on the calling loop and marshal only cross-loop observation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _notify_waiter(waiter, current_loop):
+		loop = waiter.get_loop()
+		if loop is current_loop:
+			Future._notify(waiter)
+		else:
+			try:
+				loop.call_soon_threadsafe(Future._notify, waiter)
 			except RuntimeError:
 				if not loop.is_closed():
 					raise
@@ -151,7 +161,10 @@ class Future:
 		waiter = self._observe()
 
 		try:
-			await asyncio.wait_for(waiter, timeout)
+			if timeout is None:
+				await waiter
+			else:
+				await asyncio.wait_for(waiter, timeout)
 		finally:
 			self._unobserve(waiter)
 
@@ -214,10 +227,11 @@ class Future:
 		self,
 		timeout=None  # Maximum wait in seconds, or None.
 	):
-		if timeout != 0:
-			self._check_blocking()
+		if not self.is_done():
+			if timeout != 0:
+				self._check_blocking()
 
-		self._wait(timeout)
+			self._wait(timeout)
 		return self._get_outcome()
 
 	# Obtain the same outcome without blocking the calling event loop.
@@ -237,11 +251,12 @@ class Future:
 		self,
 		exception=None  # Optional cancellation reason, not exception injection.
 	) -> None:
-		if self._status != self.FREE:
+		if self._status != self.FREE and not self.is_done():
 			self._check_blocking()
 
 		self._request_cancel(exception)
-		self._wait()
+		if not self.is_done():
+			self._wait()
 
 	# Request cancellation and wait without blocking the calling event loop.
 	# ----------------------------------------------------------------------
