@@ -83,8 +83,29 @@ not forwarding functions. Each returns the shared private completion coroutine.
 - The execution completion guarantee covers the submitted operation, not
   arbitrary detached child tasks it may spawn. The operation owns its children.
 - Only unfinished executions observed by a completion waiter allocate a separate
-  completion notification. The owner Thread's existing lock protects its
-  allocation and release. No Task is created for immediate synchronous work.
+  completion notification. Future owns the synchronization of installation and
+  release; its shared lock is acquired only when observers need a notification.
+  Thread's admission lock is never used by Future. No Task is created for
+  immediate synchronous work.
+
+Thread marks a scheduled result with the protected
+`future.__track_execution__()` before exposing or scheduling it. At the end of
+the operation, it calls `future.__finish_execution__(value, error)` exactly once
+to publish its outcome and release any completion observers. Thread only
+extracts the result of a native awaitable; Future owns result publication,
+cancellation tolerance and completion notification.
+
+The execution marker becomes false before result publication. A new observer
+can then wait on the result itself: its operation has already ended, including
+cleanup. An observer installing a completion notification rechecks the marker
+after installation, while holding Future's shared completion lock. If the
+publisher has already passed the notification slot, the observer discards its
+unpublished notification and uses the result. Otherwise the publisher observes
+the notification, detaches it under the same lock and signals it outside the
+lock. Existing observers retain their notification until it is signalled.
+The handoff uses ordinary reference reads and writes on supported CPython
+builds; the normal synchronous path acquires no additional lock.
+No private implementation attributes of the native Future are accessed.
 
 ```python
 from almasi import a
@@ -127,9 +148,12 @@ default executor shutdown.
 The Future adds asynchronous result and execution-completion waiting; result
 state and cancellation belong to the native Future.
 Every accepted operation has one result publisher. Its direct native Future
-completion tolerates `InvalidStateError` when concurrent cancellation wins;
-there is no extra running-state transition or publication lock. The shared
-native `suppress` context is reentrant and stores no per-operation state.
+completion tolerates `InvalidStateError` when concurrent cancellation wins.
+The shared native `suppress` context is reentrant and stores no per-operation
+state. Immediate synchronous operations publish directly through Future,
+without passing through the native awaitable publisher. The execution marker
+does not change the native result state; no additional lock is acquired for
+completion without observers.
 Cancellation is delivered directly on the owning thread and scheduled only
 across threads.
 

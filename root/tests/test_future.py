@@ -11,7 +11,7 @@
 
 import asyncio
 
-from threading import Event
+from threading import Barrier, Event, Thread as NativeThread
 
 from almasi import a
 
@@ -164,6 +164,22 @@ class TestFuture(a.Tester):
 		assert future.cancelled()
 		assert await asyncio.wait_for(a.await_all(future), 5) == ({future}, set())
 
+	# Register and release an observer concurrently with another event loop.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _observe_race(future, barrier):
+		barrier.wait(timeout=5)
+		assert await asyncio.wait_for(a.await_all(future), 5) == ({future}, set())
+
+	# Exercise concurrent registration, cancellation and completion repeatedly.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _run_observer(cls, future, barrier, errors):
+		try:
+			asyncio.run(cls._observe_race(future, barrier))
+		except BaseException as error:
+			errors.append(error)
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -204,5 +220,42 @@ class TestFuture(a.Tester):
 
 		try:
 			asyncio.run(cls._shutdown(thread))
+		finally:
+			thread.stop()
+
+	# Ensure a completion notification cannot be lost when publication races registration.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_observer_race(
+		cls
+	):
+		thread = a.Thread()
+		thread.start()
+
+		try:
+			for _ in range(100):
+				entered = Event()
+				release = Event()
+				barrier = Barrier(3)
+				errors  = []
+				future  = thread.run(cls._block, entered, release)
+
+				try:
+					assert entered.wait(5)
+					assert future.cancel()
+					observers = [NativeThread(target=cls._run_observer, args=(future, barrier, errors)) for _ in range(2)]
+
+					for observer in observers:
+						observer.start()
+
+					barrier.wait(timeout=5)
+				finally:
+					release.set()
+
+				for observer in observers:
+					observer.join(timeout=6)
+					assert not observer.is_alive()
+
+				assert not errors
 		finally:
 			thread.stop()

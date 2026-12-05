@@ -11,13 +11,18 @@
 
 import asyncio
 
-from concurrent.futures import Future as NativeFuture
+from concurrent.futures import Future as NativeFuture, InvalidStateError
+from contextlib         import suppress
+from threading          import Lock
 
 
 class Future(NativeFuture):
 
-	_execution_lock = None  # Owner's lock protecting unfinished execution.
-	_completion     = None  # Lazy notification of actual execution completion.
+	_is_executing = False  # Whether a scheduled operation still owns this result.
+	_completion   = None   # Lazy notification for observers of unfinished execution.
+
+	_completion_lock = Lock()                       # Serialize installation and release of completion notifications.
+	_publication     = suppress(InvalidStateError)  # Tolerate cancellation winning before result publication.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -28,6 +33,39 @@ class Future(NativeFuture):
 	def __await__(self):
 		return asyncio.wrap_future(self).__await__()
 
+	# Mark a scheduled result before exposing it to any caller.
+	# ----------------------------------------------------------------------
+	def __track_execution__(
+		self
+	) -> None:
+		self._is_executing = True
+
+	# Publish the outcome and release observers after the operation has ended.
+	# ----------------------------------------------------------------------
+	def __finish_execution__(
+		self,
+		value = None,  # Value returned by the finished operation.
+		error = None   # Exception raised by the finished operation.
+	) -> None:
+		self._is_executing = False
+
+		try:
+			with self._publication:
+				if error is None:
+					self.set_result(value)
+				elif isinstance(error, asyncio.CancelledError):
+					self.cancel()
+				else:
+					self.set_exception(error)
+		finally:
+			if self._completion is not None:
+				with self._completion_lock:
+					completion       = self._completion
+					self._completion = None
+
+				if completion is not None:
+					completion.set_result(None)
+
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
@@ -35,16 +73,20 @@ class Future(NativeFuture):
 	# Observe execution independently of result cancellation.
 	# ----------------------------------------------------------------------
 	def _get_completion(self):
-		lock   = self._execution_lock
 		result = self
 
-		if lock is not None:
-			with lock:
-				if self._execution_lock is not None:
+		if self._is_executing:
+			with self._completion_lock:
+				if self._is_executing:
 					if self._completion is None:
 						self._completion = NativeFuture()
 
-					result = self._completion
+						# If publication overtook installation, observe the result instead.
+						if not self._is_executing:
+							self._completion = None
+
+					if self._completion is not None:
+						result = self._completion
 
 		return result
 
@@ -87,7 +129,6 @@ class Future(NativeFuture):
 
 		return result
 
-
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -107,27 +148,3 @@ class Future(NativeFuture):
 		*futures : 'Future | asyncio.Future'  # Existing executions to observe.
 	):
 		return Future._wait(futures, False)
-
-
-# Bind a result to its owner without allocating another Future.
-# ------------------------------------------------------------------------------
-def _execution_future(lock):
-	future = Future()
-	future._execution_lock = lock
-
-	return future
-
-
-# Publish execution completion only after the operation and its cleanup end.
-# ------------------------------------------------------------------------------
-def _finish_execution(future):
-	lock = future._execution_lock
-
-	with lock:
-		completion = future._completion
-
-		future._execution_lock = None
-		future._completion     = None
-
-	if completion is not None:
-		completion.set_result(None)
