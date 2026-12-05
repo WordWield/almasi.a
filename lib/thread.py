@@ -43,6 +43,53 @@ class Thread:
 	def __init__(self):
 		self._initialize(None)
 
+	# Withdraw queued work or deliver cancellation to the claimed execution.
+	# ----------------------------------------------------------------------
+	def __request_cancel__(self, future):
+		with self._lock:
+			item = self._operations.get(future)
+
+			if isinstance(item, asyncio.Handle):
+				if self._state == 'new' or current_thread() is self._thread:
+					item.cancel()
+				else:
+					self._loop.call_soon_threadsafe(item.cancel)
+
+				del self._operations[future]
+				future.__finish_execution__(error=asyncio.CancelledError())
+			elif isinstance(item, asyncio.Future):
+				if current_thread() is self._thread:
+					self._cancel_native(item)
+				else:
+					item.get_loop().call_soon_threadsafe(self._cancel_native, item)
+
+	# Detect direct self-wait on the executing callable or task.
+	# ----------------------------------------------------------------------
+	def __is_current_execution__(self, future):
+		result = False
+		if current_thread() is self._thread:
+			with self._lock:
+				if future in self._operations:
+					item = self._operations[future]
+					if item is None:
+						result = True
+					elif isinstance(item, asyncio.Task):
+						result = asyncio.current_task(loop=item.get_loop()) is item
+
+		return result
+
+	# Wait for every admitted or existing operation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def __await_all__(*operations):
+		return Thread._wait_group(operations, True)
+
+	# Wait for at least one admitted or existing operation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def __await_first__(*operations):
+		return Thread._wait_group(operations, False)
+
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
@@ -96,41 +143,6 @@ class Thread:
 	def _cancel_native(task):
 		if not task.done() and (not isinstance(task, asyncio.Task) or not task.cancelling()):
 			task.cancel()
-
-	# Withdraw queued work or deliver cancellation to the claimed execution.
-	# ----------------------------------------------------------------------
-	def __request_cancel__(self, future):
-		with self._lock:
-			item = self._operations.get(future)
-
-			if isinstance(item, asyncio.Handle):
-				if self._state == 'new' or current_thread() is self._thread:
-					item.cancel()
-				else:
-					self._loop.call_soon_threadsafe(item.cancel)
-
-				del self._operations[future]
-				future.__finish_execution__(error=asyncio.CancelledError())
-			elif isinstance(item, asyncio.Future):
-				if current_thread() is self._thread:
-					self._cancel_native(item)
-				else:
-					item.get_loop().call_soon_threadsafe(self._cancel_native, item)
-
-	# Detect direct self-wait on the executing callable or task.
-	# ----------------------------------------------------------------------
-	def __is_current_execution__(self, future):
-		result = False
-		if current_thread() is self._thread:
-			with self._lock:
-				if future in self._operations:
-					item = self._operations[future]
-					if item is None:
-						result = True
-					elif isinstance(item, asyncio.Task):
-						result = asyncio.current_task(loop=item.get_loop()) is item
-
-		return result
 
 	# Publish after the admitted execution has actually finished.
 	# ----------------------------------------------------------------------
@@ -209,15 +221,18 @@ class Thread:
 
 		return future
 
+	# Observe the terminal state of either supported handle representation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _is_terminal(item):
+		return item.is_done() if isinstance(item, Future) else item.done()
+
 	# Observe a group without cancelling its pending operations or observers.
 	# ----------------------------------------------------------------------
 	@staticmethod
 	async def _wait_group(operations, wait_all):
-		loop     = asyncio.get_running_loop()
-		observed = {}
-		handles  = set()
-		ready    = set()
-		unique   = tuple(dict.fromkeys(operations))
+		loop   = asyncio.get_running_loop()
+		unique = dict.fromkeys(operations)
 
 		for operation in unique:
 			if isinstance(operation, Future):
@@ -228,41 +243,23 @@ class Thread:
 			elif not (iscoroutine(operation) and getcoroutinestate(operation) == CORO_CREATED):
 				raise TypeError('Expected a Future or fresh coroutine on the current loop')
 
-		try:
-			for operation in unique:
-				if iscoroutine(operation):
-					operation = Thread.get_current()._admit_coroutine(operation)
+		handles = {Thread.get_current()._admit_coroutine(item) if iscoroutine(item) else item for item in unique}
+		pending = {item for item in handles if not Thread._is_terminal(item)}
 
-				handles.add(operation)
-				if (operation.is_done() if isinstance(operation, Future) else operation.done()):
-					ready.add(operation)
-				else:
-					waiter = operation.__observe__() if isinstance(operation, Future) else operation
-					observed[waiter] = operation
+		if pending and (wait_all or len(pending) == len(handles)):
+			observed = {}
+			try:
+				for item in pending:
+					observed[item] = item.__observe__() if isinstance(item, Future) else item
 
-			if observed and (wait_all or not ready):
-				await asyncio.wait(observed, return_when=asyncio.ALL_COMPLETED if wait_all else asyncio.FIRST_COMPLETED)
+				await asyncio.wait(observed.values(), return_when=asyncio.ALL_COMPLETED if wait_all else asyncio.FIRST_COMPLETED)
+			finally:
+				for item, waiter in observed.items():
+					if isinstance(item, Future):
+						item.__unobserve__(waiter)
 
-			done = {item for item in handles if (item.is_done() if isinstance(item, Future) else item.done())}
-			result = done, handles - done
-		finally:
-			for waiter, operation in observed.items():
-				if isinstance(operation, Future):
-					operation.__unobserve__(waiter)
-
-		return result
-
-	# Wait for every admitted or existing operation.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def __await_all__(*operations):
-		return Thread._wait_group(operations, True)
-
-	# Wait for at least one admitted or existing operation.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def __await_first__(*operations):
-		return Thread._wait_group(operations, False)
+		done = {item for item in handles if Thread._is_terminal(item)}
+		return done, handles - done
 
 	# ======================================================================
 	# PUBLIC METHODS

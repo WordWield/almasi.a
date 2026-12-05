@@ -28,8 +28,7 @@ class Future:
 	_lock      = None  # Serializes lifecycle publication and observer registration.
 	_condition = None  # Allocated only when a synchronous consumer must wait.
 	_status    = None  # Sole authoritative lifecycle status.
-	_value     = None  # Successful value or terminal exception.
-	_reason    = None  # Reason supplied by the first cancellation request.
+	_value     = None  # Terminal outcome or, while cancelling, the first cancellation reason.
 	_owner     = None  # Execution owner until terminal publication.
 	_waiters   = None  # Independent asynchronous terminal observers, allocated on demand.
 
@@ -57,11 +56,71 @@ class Future:
 				if error is None:
 					self._publish(self.SUCCEEDED, value)
 				elif isinstance(error, asyncio.CancelledError):
-					self._publish(self.CANCELLED, self._reason if self._reason is not None else error)
+					self._publish(self.CANCELLED, self._value if self._value is not None else error)
 				else:
 					self._publish(self.FAILED, error)
 			else:
 				raise RuntimeError('Future has no unfinished execution')
+
+	# Observe terminal publication without giving the observer cancellation authority.
+	# ----------------------------------------------------------------------
+	def __observe__(self):
+		waiter = asyncio.get_running_loop().create_future()
+
+		with self._lock:
+			if self._status in self._terminal:
+				waiter.set_result(None)
+			else:
+				if self._waiters is None:
+					self._waiters = set()
+				self._waiters.add(waiter)
+
+		return waiter
+
+	# Remove an abandoned or satisfied observation.
+	# ----------------------------------------------------------------------
+	def __unobserve__(self, waiter):
+		if self._waiters is not None:
+			with self._lock:
+				if self._waiters is not None:
+					self._waiters.discard(waiter)
+
+	# Reject waiting on the operation that must itself publish the outcome.
+	# ----------------------------------------------------------------------
+	def __check_execution__(self):
+		owner = self._owner
+		if owner is not None and owner.__is_current_execution__(self):
+			raise RuntimeError('An operation cannot wait for its own completion')
+
+	# Prevent a pending synchronous wait from blocking its event loop.
+	# ----------------------------------------------------------------------
+	def __check_blocking__(self):
+		self.__check_execution__()
+		try:
+			loop = asyncio.get_running_loop()
+		except RuntimeError:
+			loop = None
+
+		if loop is not None and not self.is_done():
+			raise RuntimeError('Use asynchronous waiting inside an event loop')
+
+	# Request cancellation once without holding the Future lock across ownership.
+	# ----------------------------------------------------------------------
+	def __request_cancel__(self, exception=None):
+		if exception is None or isinstance(exception, BaseException):
+			owner = None
+			with self._lock:
+				if self._status == self.FREE:
+					self._publish(self.CANCELLED, exception if exception is not None else asyncio.CancelledError())
+				elif self._status == self.ENGAGED:
+					self._value  = exception
+					self._status = self.CANCELLING
+					owner = self._owner
+
+			if owner is not None:
+				owner.__request_cancel__(self)
+		else:
+			raise TypeError('Cancellation reason must be an exception or None')
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -72,13 +131,13 @@ class Future:
 	def _publish(self, status, value):
 		self._value   = value
 		self._owner   = None
-		self._reason  = None
 		waiters       = self._waiters
 		self._waiters = None
 		self._status  = status
 
 		if self._condition is not None:
 			self._condition.notify_all()
+			self._condition = None
 		if waiters:
 			try:
 				loop = asyncio.get_running_loop()
@@ -101,47 +160,6 @@ class Future:
 	def _notify(waiter):
 		if not waiter.done():
 			waiter.set_result(None)
-
-	# Observe terminal publication without giving the observer cancellation authority.
-	# ----------------------------------------------------------------------
-	def __observe__(self):
-		waiter = asyncio.get_running_loop().create_future()
-
-		with self._lock:
-			if self._status in self._terminal:
-				waiter.set_result(None)
-			else:
-				if self._waiters is None:
-					self._waiters = set()
-				self._waiters.add(waiter)
-
-		return waiter
-
-	# Remove an abandoned or satisfied observation.
-	# ----------------------------------------------------------------------
-	def __unobserve__(self, waiter):
-		with self._lock:
-			if self._waiters is not None:
-				self._waiters.discard(waiter)
-
-	# Reject waiting on the operation that must itself publish the outcome.
-	# ----------------------------------------------------------------------
-	def __check_execution__(self):
-		owner = self._owner
-		if owner is not None and owner.__is_current_execution__(self):
-			raise RuntimeError('An operation cannot wait for its own completion')
-
-	# Prevent a pending synchronous wait from blocking its event loop.
-	# ----------------------------------------------------------------------
-	def __check_blocking__(self):
-		self.__check_execution__()
-		try:
-			loop = asyncio.get_running_loop()
-		except RuntimeError:
-			loop = None
-
-		if loop is not None and not self.is_done():
-			raise RuntimeError('Use asynchronous waiting inside an event loop')
 
 	# Wait for publication without consuming or changing the outcome.
 	# ----------------------------------------------------------------------
@@ -176,24 +194,6 @@ class Future:
 			raise self._value
 
 		return result
-
-	# Request cancellation once without holding the Future lock across ownership.
-	# ----------------------------------------------------------------------
-	def __request_cancel__(self, exception=None):
-		if exception is None or isinstance(exception, BaseException):
-			owner = None
-			with self._lock:
-				if self._status == self.FREE:
-					self._publish(self.CANCELLED, exception if exception is not None else asyncio.CancelledError())
-				elif self._status == self.ENGAGED:
-					self._reason = exception
-					self._status = self.CANCELLING
-					owner = self._owner
-
-			if owner is not None:
-				owner.__request_cancel__(self)
-		else:
-			raise TypeError('Cancellation reason must be an exception or None')
 
 	# ======================================================================
 	# PUBLIC METHODS
