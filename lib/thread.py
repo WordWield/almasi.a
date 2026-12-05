@@ -18,7 +18,7 @@ from math               import isfinite
 from threading          import Event, Lock, Thread as NativeThread, current_thread, local, main_thread
 from typing             import Callable
 
-from .future import Future
+from .future import Future, _execution_future, _finish_execution
 
 
 class Thread:
@@ -96,20 +96,26 @@ class Thread:
 	# Publish a direct result or the outcome of an awaitable.
 	# ----------------------------------------------------------------------
 	def _publish(self, future, value, error=None):
-		if isinstance(value, asyncio.Future):
-			self._tasks.discard(value)
+		try:
+			if isinstance(value, asyncio.Future):
+				self._tasks.discard(value)
 
-			if value.cancelled():
+				if value.cancelled():
+					error = asyncio.CancelledError()
+				else:
+					error = value.exception()
+					value = value.result() if error is None else None
+
+			if isinstance(error, asyncio.CancelledError):
 				future.cancel()
 			else:
-				error = value.exception()
-				value = value.result() if error is None else None
-
-		with self._publication:
-			if error is None:
-				future.set_result(value)
-			else:
-				future.set_exception(error)
+				with self._publication:
+					if error is None:
+						future.set_result(value)
+					else:
+						future.set_exception(error)
+		finally:
+			_finish_execution(future)
 
 	# Invoke delayed work and await its result on the destination.
 	# ----------------------------------------------------------------------
@@ -137,12 +143,10 @@ class Thread:
 					future.add_done_callback(partial(self._cancel, task))
 				else:
 					self._publish(future, value)
-			except asyncio.CancelledError:
-				future.cancel()
 			except BaseException as error:
 				self._publish(future, None, error)
 		else:
-			future.cancel()
+			self._publish(future, None, asyncio.CancelledError())
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -211,7 +215,7 @@ class Thread:
 						if self._loop is None:
 							self._loop = self._runner.get_loop()
 
-						future   = Future()
+						future   = _execution_future(self._lock)
 						deadline = self._loop.time() + delay if delay else None
 						schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
 						schedule(self._execute, future, operation, args, kwargs, deadline)

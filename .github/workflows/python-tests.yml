@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       scope:
@@ -16,12 +17,14 @@ on:
         type: string
         default: ''
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   tests:
+    if: github.event.action != 'labeled' || github.event.label.name == 'benchmark-thread'
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.python-version }}
+      cancel-in-progress: true
+    env:
+      THREAD_BASELINE: ${{ inputs.baseline_ref || (contains(github.event.pull_request.labels.*.name, 'benchmark-thread') && github.event.pull_request.base.sha) || '' }}
     name: 'almasi.a: ${{ inputs.scope == ''thread'' && ''Thread tests'' || ''Core tests'' }} (Python ${{ matrix.python-version }})'
     runs-on: self-hosted
     strategy:
@@ -39,9 +42,9 @@ jobs:
           ref: master
           path: loader
       - uses: actions/checkout@v4
-        if: inputs.baseline_ref != ''
+        if: env.THREAD_BASELINE != ''
         with:
-          ref: ${{ inputs.baseline_ref }}
+          ref: ${{ env.THREAD_BASELINE }}
           path: baseline
       - name: Prepare isolated local Python
         run: |
@@ -74,7 +77,7 @@ jobs:
           PY
 
       - name: Compare Thread execution with the selected baseline
-        if: inputs.scope == 'thread' && inputs.baseline_ref != ''
+        if: env.THREAD_BASELINE != ''
         env:
           ALMASI_PATH: ${{ env.CI_ROOT }}
         run: |
