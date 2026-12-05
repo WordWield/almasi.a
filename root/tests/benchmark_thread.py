@@ -66,9 +66,7 @@ class BenchmarkThread(a.Tester):
 	# Compare all four paths using identical values and completion requirements.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_execution(
-		cls
-	):
+	def test_execution(cls):
 		thread = a.Thread()
 		thread.start()
 

@@ -192,18 +192,14 @@ class TestFuture(a.Tester):
 	# Observe both waiting modes and native terminal states.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_partition(
-		cls
-	):
+	def test_partition(cls):
 		asyncio.run(cls._partition())
 		asyncio.run(cls._cancel_waiter())
 
 	# Preserve the lifetime of cancelled async and synchronous executions.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_execution(
-		cls
-	):
+	def test_execution(cls):
 		thread = a.Thread()
 		thread.start()
 
@@ -216,9 +212,7 @@ class TestFuture(a.Tester):
 	# Preserve completion of pre-start and delayed cancelled operations.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_shutdown(
-		cls
-	):
+	def test_shutdown(cls):
 		asyncio.run(cls._queued())
 		thread = a.Thread()
 		thread.start()
@@ -231,9 +225,7 @@ class TestFuture(a.Tester):
 	# Ensure a completion notification cannot be lost when publication races registration.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_observer_race(
-		cls
-	):
+	def test_observer_race(cls):
 		thread = a.Thread()
 		thread.start()
 
@@ -267,9 +259,7 @@ class TestFuture(a.Tester):
 	# Preserve exception objects as successful values and isolate wait timeouts.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_values(
-		cls
-	):
+	def test_values(cls):
 		future = a.Future()
 		error  = ValueError('ordinary value')
 
@@ -305,7 +295,5 @@ class TestFuture(a.Tester):
 	# Check coroutine admission and identity preservation.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_mixed(
-		cls
-	):
+	def test_mixed(cls):
 		asyncio.run(cls._mixed())

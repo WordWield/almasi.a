@@ -268,17 +268,13 @@ class Thread:
 	# Return the canonical execution destination for the main OS thread.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def get_main(
-		cls
-	) -> 'Thread':
+	def get_main(cls) -> 'Thread':
 		return cls._main
 
 	# Return the canonical destination for the calling OS thread.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def get_current(
-		cls
-	) -> 'Thread':
+	def get_current(cls) -> 'Thread':
 		if current_thread() is main_thread():
 			thread = cls._main
 		else:
@@ -292,9 +288,7 @@ class Thread:
 
 	# Launch a worker loop or serve an adopted destination on its own thread.
 	# ----------------------------------------------------------------------
-	def start(
-		self
-	) -> None:
+	def start(self) -> None:
 		with self._lock:
 			if self._state == 'new':
 				if self._thread is None or current_thread() is self._thread:
@@ -344,9 +338,7 @@ class Thread:
 
 	# Request shutdown and wait externally for destination cleanup.
 	# ----------------------------------------------------------------------
-	def stop(
-		self
-	) -> None:
+	def stop(self) -> None:
 		if current_thread() is not self._thread:
 			self._finished.__check_blocking__()
 
@@ -359,9 +351,7 @@ class Thread:
 
 	# Request shutdown without blocking the calling event loop.
 	# ----------------------------------------------------------------------
-	async def astop(
-		self
-	) -> None:
+	async def astop(self) -> None:
 		self._request_stop()
 		if current_thread() is not self._thread:
 			await self._finished.aget_result()

@@ -104,9 +104,7 @@ class TestThread(a.Tester):
 	# Resolve current destinations without creating another OS thread.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_current(
-		cls
-	):
+	def test_current(cls):
 		assert a.Thread.get_current() is a.Thread.get_main()
 		thread = a.Thread()
 		thread.start()
@@ -119,9 +117,7 @@ class TestThread(a.Tester):
 	# Serve and stop an existing Python thread through its canonical wrapper.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_adopted(
-		cls
-	):
+	def test_adopted(cls):
 		destinations = []
 		entered      = Event()
 		returned     = Event()
@@ -143,9 +139,7 @@ class TestThread(a.Tester):
 	# Exercise sync and async operations across independent event loops.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_execution(
-		cls
-	):
+	def test_execution(cls):
 		first  = a.Thread()
 		second = a.Thread()
 		first.start()
@@ -166,9 +160,7 @@ class TestThread(a.Tester):
 	# Preserve deadlines, arguments and exceptions across the thread boundary.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_results(
-		cls
-	):
+	def test_results(cls):
 		thread = a.Thread()
 		thread.start()
 
@@ -189,9 +181,7 @@ class TestThread(a.Tester):
 	# Cancel delayed and active operations and wait for cleanup.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_shutdown(
-		cls
-	):
+	def test_shutdown(cls):
 		thread  = a.Thread()
 		entered = Event()
 		cleaned = Event()
@@ -216,9 +206,7 @@ class TestThread(a.Tester):
 	# Cancel an active operation while allowing its cleanup to finish.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_cancel(
-		cls
-	):
+	def test_cancel(cls):
 		thread  = a.Thread()
 		entered = Event()
 		cleaned = Event()
@@ -238,9 +226,7 @@ class TestThread(a.Tester):
 	# Do not interrupt an already running cancellation cleanup during shutdown.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_stop_during_cleanup(
-		cls
-	):
+	def test_stop_during_cleanup(cls):
 		thread   = a.Thread()
 		entered  = Event()
 		cleaning = Event()
@@ -263,9 +249,7 @@ class TestThread(a.Tester):
 	# Preserve accepted work and cancellation before the worker starts.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_before_start(
-		cls
-	):
+	def test_before_start(cls):
 		thread     = a.Thread()
 		called     = Event()
 		future     = thread.run(pow, 2, 3)
@@ -289,9 +273,7 @@ class TestThread(a.Tester):
 	# Preserve cancellation when an executing synchronous operation returns.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_cancel_during_execution(
-		cls
-	):
+	def test_cancel_during_execution(cls):
 		thread   = a.Thread()
 		entered  = Event()
 		released = Event()
@@ -318,9 +300,7 @@ class TestThread(a.Tester):
 	# Cancel a returned native Future without assuming every awaitable is a Task.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_native_future(
-		cls
-	):
+	def test_native_future(cls):
 		thread = a.Thread()
 		thread.start()
 
@@ -335,9 +315,7 @@ class TestThread(a.Tester):
 	# Execute on the real main OS thread and preserve its identity.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_main(
-		cls
-	):
+	def test_main(cls):
 		thread  = a.Thread.get_main()
 		stopper = NativeThread(target=thread.stop)
 		assert thread is a.Thread.get_main()
