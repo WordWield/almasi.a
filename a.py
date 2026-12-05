@@ -118,42 +118,43 @@ class AMeta(type):
 
 
 class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
-	ReflectionMeta      = ReflectionMeta
-	Reflection          = Reflection
-	ModuleMeta          = ModuleMeta
-	Module              = Module
-	ChangeQueue         = ChangeQueue
-	Logger              = Logger
-	Process             = Process
-	Future              = Future
-	await_all           = staticmethod(Future.await_all)    # Direct alias for collective completion.
-	await_first         = staticmethod(Future.await_first)  # Direct alias for first completion.
-	Thread              = Thread
-	DataManager         = DataManager
-	Resource            = Resource
-	Stream              = Stream
-	Log                 = Log
-	FilesystemItem      = FilesystemItem
-	File                = File
-	Directory           = Directory
-	View                = View
-	ModuleView          = ModuleView
-	Plugin              = Plugin
-	Singleton           = Singleton
-	Reloadable          = Reloadable
-	ReloadableModule    = ReloadableModule
-	ReloadableSingleton = ReloadableSingleton
-	Imports             = Imports
-	Undefined           = Undefined
-	String              = String
-	Timer               = Timer
-	Progress            = Progress
+	ReflectionMeta      = ReflectionMeta       # Metaclass for shared declaration inspection and reflection.
+	Reflection          = Reflection           # Declaration inspection for discovering signatures and metadata.
+	ModuleMeta          = ModuleMeta           # Metaclass enforcing the native module construction contract.
+	Module              = Module               # Base class for library-owned components.
+	ChangeQueue         = ChangeQueue          # Batched change delivery for observable resources.
+	Logger              = Logger               # Logging interface for reporting runtime events.
+	Process             = Process              # Managed child execution with state and output.
+	Future              = Future               # Operation results and execution completion waiting.
+	Thread              = Thread               # Execution destination owning an OS thread and event loop.
+	DataManager         = DataManager          # Shared data operations for resource implementations.
+	Resource            = Resource             # Observable resource interface for tracking changes.
+	Stream              = Stream               # Persistent byte stream for incremental reads and writes.
+	Log                 = Log                  # Persistent log for recording ordered events.
+	FilesystemItem      = FilesystemItem       # Shared filesystem identity and operations for carriers.
+	File                = File                 # File carrier for loading and accessing stored content.
+	Directory           = Directory            # Directory carrier for resolving namespace children.
+	View                = View                 # Observable collection for tracking membership changes.
+	ModuleView          = ModuleView           # Live module collection for discovering component changes.
+	Plugin              = Plugin               # Extension base for interpreting and resolving resources.
+	Singleton           = Singleton            # Base class for one canonical instance per component.
+	Reloadable          = Reloadable           # Shared reload behavior for live components.
+	ReloadableModule    = ReloadableModule     # Module base supporting live replacement.
+	ReloadableSingleton = ReloadableSingleton  # Singleton base supporting live replacement.
+	Imports             = Imports              # Module loading with preserved library ownership.
+	Undefined           = Undefined            # Sentinel type for distinguishing missing values.
+	String              = String               # Shared string transformations for naming and text.
+	Timer               = Timer                # Accumulated timing measurements for performance analysis.
+	Progress            = Progress             # Progress reporting for visible operation status.
 
-	__app__      = None
-	__fallback__ = None
+	await_all   = staticmethod(Future.await_all)    # Direct alias for collective execution completion.
+	await_first = staticmethod(Future.await_first)  # Direct alias for first execution completion.
 
-	dual_method   = DualMethod
-	dual_property = DualProperty
+	__app__      = None  # Active application selected by the entry module.
+	__fallback__ = None  # Optional namespace for unresolved public attributes.
+
+	dual_method   = DualMethod    # Descriptor for methods usable on classes and instances.
+	dual_property = DualProperty  # Descriptor for properties usable on classes and instances.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
