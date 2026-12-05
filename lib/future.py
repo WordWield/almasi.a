@@ -2,149 +2,255 @@
 # FUTURE
 # ==============================================================================
 # PURPOSE:
-# Expose operation results and actual execution completion to callers.
+# Represent one eventual outcome and the cancellation of its owned execution.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Result and execution completion waiting.
-# Delegates: Result state, cancellation and synchronous waiting to Future.
+# Owns: Outcome, lifecycle transitions and independent result observation.
+# Delegates: Execution admission, termination and cleanup to its owner.
 # ==============================================================================
 
 import asyncio
 
-from concurrent.futures import Future as NativeFuture, InvalidStateError
-from contextlib         import suppress
-from threading          import Lock
+from threading import Condition
 
 
-class Future(NativeFuture):
+class Future:
 
-	_is_executing = False  # Whether a scheduled operation still owns this result.
-	_completion   = None   # Lazy notification for observers of unfinished execution.
+	FREE       = 'FREE'        # Independent result without an execution commitment.
+	ENGAGED    = 'ENGAGED'     # Accepted execution whose outcome is not terminal.
+	CANCELLING = 'CANCELLING'  # Cancellation requested but not yet confirmed.
+	CANCELLED  = 'CANCELLED'   # Execution withdrawn or ended by cancellation.
+	FAILED     = 'FAILED'      # Execution ended by raising an exception.
+	SUCCEEDED  = 'SUCCEEDED'   # Successfully published result.
 
-	_completion_lock = Lock()                       # Serialize installation and release of completion notifications.
-	_publication     = suppress(InvalidStateError)  # Tolerate cancellation winning before result publication.
+	_terminal = frozenset((CANCELLED, FAILED, SUCCEEDED))  # Immutable outcome states.
+
+	_condition = None  # Synchronizes lifecycle publication and synchronous observers.
+	_status    = None  # Sole authoritative lifecycle status.
+	_value     = None  # Successful value or terminal exception.
+	_reason    = None  # Reason supplied by the first cancellation request.
+	_owner     = None  # Execution owner until terminal publication.
+	_waiters   = None  # Independent asynchronous terminal observers, allocated on demand.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Wait without blocking the event loop of an asynchronous caller.
+	# Create an independent unresolved outcome.
 	# ----------------------------------------------------------------------
-	def __await__(self):
-		return asyncio.wrap_future(self).__await__()
+	def __init__(self):
+		self._condition = Condition()
+		self._status    = self.FREE
 
-	# Mark a scheduled result before exposing it to any caller.
+	# Bind the execution owner before exposing an admitted Future.
 	# ----------------------------------------------------------------------
-	def __track_execution__(
-		self
-	) -> None:
-		self._is_executing = True
+	def __engage__(self, owner):
+		with self._condition:
+			if self._status == self.FREE:
+				self._owner  = owner
+				self._status = self.ENGAGED
+			else:
+				raise RuntimeError('Future is not free')
 
-	# Publish the outcome and release observers after the operation has ended.
+	# Publish the actual outcome only after owned execution has ended.
 	# ----------------------------------------------------------------------
-	def __finish_execution__(
-		self,
-		value = None,  # Value returned by the finished operation.
-		error = None   # Exception raised by the finished operation.
-	) -> None:
-		self._is_executing = False
-
-		try:
-			with self._publication:
+	def __finish_execution__(self, value=None, error=None):
+		with self._condition:
+			if self._status in (self.ENGAGED, self.CANCELLING):
 				if error is None:
-					self.set_result(value)
+					self._publish(self.SUCCEEDED, value)
 				elif isinstance(error, asyncio.CancelledError):
-					self.cancel()
+					self._publish(self.CANCELLED, self._reason if self._reason is not None else error)
 				else:
-					self.set_exception(error)
-		finally:
-			if self._completion is not None:
-				with self._completion_lock:
-					completion       = self._completion
-					self._completion = None
-
-				if completion is not None:
-					completion.set_result(None)
+					self._publish(self.FAILED, error)
+			else:
+				raise RuntimeError('Future has no unfinished execution')
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Observe execution independently of result cancellation.
+	# Publish once under the condition and notify each independent observer.
 	# ----------------------------------------------------------------------
-	def _get_completion(self):
-		result = self
+	def _publish(self, status, value):
+		self._value   = value
+		self._status  = status
+		self._owner   = None
+		self._reason  = None
+		waiters       = self._waiters
+		self._waiters = None
 
-		if self._is_executing:
-			with self._completion_lock:
-				if self._is_executing:
-					if self._completion is None:
-						self._completion = NativeFuture()
+		self._condition.notify_all()
+		for waiter in waiters or ():
+			loop = waiter.get_loop()
+			try:
+				loop.call_soon_threadsafe(self._notify, waiter)
+			except RuntimeError:
+				if not loop.is_closed():
+					raise
 
-						# If publication overtook installation, observe the result instead.
-						if not self._is_executing:
-							self._completion = None
-
-					if self._completion is not None:
-						result = self._completion
-
-		return result
-
-	# Retrieve bridge exceptions without changing the underlying result.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def _consume_error(future):
-		if not future.cancelled():
-			future.exception()
-
-	# Observe executions without cancelling them or raising their result errors.
+	# Wake an observer only if its own wait has not been abandoned.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def _wait(futures, await_all):
-		loop     = asyncio.get_running_loop()
-		observed = {}
+	def _notify(waiter):
+		if not waiter.done():
+			waiter.set_result(None)
 
-		for future in set(futures):
-			if isinstance(future, Future):
-				waiter = asyncio.wrap_future(future._get_completion())
-				waiter.add_done_callback(Future._consume_error)
-			elif isinstance(future, asyncio.Future) and future.get_loop() is loop:
-				waiter = future
+	# Observe terminal publication without giving the observer cancellation authority.
+	# ----------------------------------------------------------------------
+	def _observe(self):
+		waiter = asyncio.get_running_loop().create_future()
+
+		with self._condition:
+			if self._status in self._terminal:
+				waiter.set_result(None)
 			else:
-				raise TypeError('Expected an Almasi Future or a native Future on the current loop')
+				if self._waiters is None:
+					self._waiters = set()
+				self._waiters.add(waiter)
 
-			observed[waiter] = future
+		return waiter
 
-		if observed:
-			done, pending = await asyncio.wait(
-				observed,
-				return_when=asyncio.ALL_COMPLETED if await_all else asyncio.FIRST_COMPLETED
-			)
-			result = (
-				{observed[item] for item in done},
-				{observed[item] for item in pending}
-			)
+	# Remove an abandoned or satisfied observation.
+	# ----------------------------------------------------------------------
+	def _unobserve(self, waiter):
+		with self._condition:
+			if self._waiters is not None:
+				self._waiters.discard(waiter)
+
+	# Reject waiting on the operation that must itself publish the outcome.
+	# ----------------------------------------------------------------------
+	def _check_execution(self):
+		owner = self._owner
+		if owner is not None and owner._is_current_execution(self):
+			raise RuntimeError('An operation cannot wait for its own completion')
+
+	# Prevent a pending synchronous wait from blocking its event loop.
+	# ----------------------------------------------------------------------
+	def _check_blocking(self):
+		self._check_execution()
+		try:
+			loop = asyncio.get_running_loop()
+		except RuntimeError:
+			loop = None
+
+		if loop is not None and not self.is_done():
+			raise RuntimeError('Use asynchronous waiting inside an event loop')
+
+	# Wait for publication without consuming or changing the outcome.
+	# ----------------------------------------------------------------------
+	def _wait(self, timeout=None):
+		with self._condition:
+			if not self._condition.wait_for(self.is_done, timeout):
+				raise TimeoutError('Future result is not ready')
+
+	# Wait independently from other consumers and the underlying execution.
+	# ----------------------------------------------------------------------
+	async def _await(self, timeout=None):
+		self._check_execution()
+		waiter = self._observe()
+
+		try:
+			await asyncio.wait_for(waiter, timeout)
+		finally:
+			self._unobserve(waiter)
+
+	# Return a successful value or propagate the terminal exception.
+	# ----------------------------------------------------------------------
+	def _get_outcome(self):
+		if self._status == self.SUCCEEDED:
+			result = self._value
 		else:
-			result = set(), set()
+			raise self._value
 
 		return result
+
+	# Request cancellation once without holding the Future lock across ownership.
+	# ----------------------------------------------------------------------
+	def _request_cancel(self, exception=None):
+		if exception is None or isinstance(exception, BaseException):
+			owner = None
+			with self._condition:
+				if self._status == self.FREE:
+					self._publish(self.CANCELLED, exception if exception is not None else asyncio.CancelledError())
+				elif self._status == self.ENGAGED:
+					self._reason = exception
+					self._status = self.CANCELLING
+					owner = self._owner
+
+			if owner is not None:
+				owner._request_cancel(self)
+		else:
+			raise TypeError('Cancellation reason must be an exception or None')
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Wait until every supplied execution has finished.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def await_all(
-		*futures : 'Future | asyncio.Future'  # Existing executions to observe.
-	):
-		return Future._wait(futures, True)
+	@property
+	def status(self):
+		return self._status
 
-	# Wait until at least one supplied execution has finished.
+	# Report whether actual terminal publication has occurred.
 	# ----------------------------------------------------------------------
-	@staticmethod
-	def await_first(
-		*futures : 'Future | asyncio.Future'  # Existing executions to observe.
+	def is_done(self) -> bool:
+		return self._status in self._terminal
+
+	# Publish a successful independent result, including exception objects.
+	# ----------------------------------------------------------------------
+	def set_result(
+		self,
+		value  # Any successful value.
+	) -> None:
+		with self._condition:
+			if self._status == self.FREE:
+				self._publish(self.SUCCEEDED, value)
+			else:
+				raise RuntimeError('Only a free Future accepts a public result')
+
+	# Obtain the outcome without changing it.
+	# ----------------------------------------------------------------------
+	def get_result(
+		self,
+		timeout=None  # Maximum wait in seconds, or None.
 	):
-		return Future._wait(futures, False)
+		if timeout != 0:
+			self._check_blocking()
+
+		self._wait(timeout)
+		return self._get_outcome()
+
+	# Obtain the same outcome without blocking the calling event loop.
+	# ----------------------------------------------------------------------
+	async def aget_result(
+		self,
+		timeout=None  # Maximum wait in seconds, or None.
+	):
+		if not self.is_done():
+			await self._await(timeout)
+
+		return self._get_outcome()
+
+	# Request cancellation and wait for the execution owner's actual outcome.
+	# ----------------------------------------------------------------------
+	def cancel(
+		self,
+		exception=None  # Optional cancellation reason, not exception injection.
+	) -> None:
+		if self._status != self.FREE:
+			self._check_blocking()
+
+		self._request_cancel(exception)
+		self._wait()
+
+	# Request cancellation and wait without blocking the calling event loop.
+	# ----------------------------------------------------------------------
+	async def acancel(
+		self,
+		exception=None  # Optional cancellation reason, not exception injection.
+	) -> None:
+		self._check_execution()
+		self._request_cancel(exception)
+
+		if not self.is_done():
+			await self._await()
