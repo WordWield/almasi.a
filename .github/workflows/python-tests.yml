@@ -2,8 +2,16 @@ name: Core Python tests
 
 on:
   push:
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.mdx'
+      - 'docs/**'
     branches: [master]
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.mdx'
+      - 'docs/**'
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
