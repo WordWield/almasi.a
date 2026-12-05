@@ -185,6 +185,27 @@ implying completed cleanup. Resolve cancellation races, cleanup failures,
 and the effect of cancellation suppression before finalizing transitions.
 No runtime changes have been made.
 
+### H7.1. Necessity of public EXECUTING
+
+A standalone Future starts in PENDING and never enters EXECUTING.
+PENDING therefore necessarily means awaiting an outcome, not exclusively
+awaiting execution start. A standalone Future without a cancellation
+acknowledgment obligation may also cancel directly to CANCELLED.
+
+Source review of Core Thread, Bus Request/Response, HTTP StreamResponse,
+MCP SDK, Server/Uvicorn and Do Runner/Agent/Flow did not establish a
+consumer requirement to distinguish queued from started operations.
+Application readiness is distinct from execution start and cannot be
+represented by EXECUTING. Scheduler admission still requires internal
+knowledge of whether execution has started.
+
+Candidate simplification: omit public EXECUTING and let PENDING represent
+every unresolved outcome before cancellation is accepted, regardless of
+whether the operation has started. Preserve the necessary internal
+admission/cancellation distinction. This is a proposal, not an approved
+change to the lifecycle model. The source review is focused, not exhaustive;
+diagnostic and scheduling-observation use cases remain to be considered.
+
 ## Research procedure
 
 Record each newly accepted invariant and public API decision here as the
