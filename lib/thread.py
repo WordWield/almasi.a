@@ -73,7 +73,7 @@ class Thread:
 						operations = tuple(self._operations)
 
 					for future in operations:
-						future._request_cancel()
+						future.__request_cancel__()
 
 					tasks = asyncio.all_tasks(self._loop)
 					with self._lock:
@@ -99,7 +99,7 @@ class Thread:
 
 	# Withdraw queued work or deliver cancellation to the claimed execution.
 	# ----------------------------------------------------------------------
-	def _request_cancel(self, future):
+	def __request_cancel__(self, future):
 		with self._lock:
 			item = self._operations.get(future)
 
@@ -119,7 +119,7 @@ class Thread:
 
 	# Detect direct self-wait on the executing callable or task.
 	# ----------------------------------------------------------------------
-	def _is_current_execution(self, future):
+	def __is_current_execution__(self, future):
 		result = False
 		if current_thread() is self._thread:
 			with self._lock:
@@ -220,7 +220,7 @@ class Thread:
 
 		for operation in unique:
 			if isinstance(operation, Future):
-				operation._check_execution()
+				operation.__check_execution__()
 			elif isinstance(operation, asyncio.Future) and operation.get_loop() is loop:
 				if operation is asyncio.current_task():
 					raise RuntimeError('An operation cannot wait for itself')
@@ -232,7 +232,7 @@ class Thread:
 				if iscoroutine(operation):
 					operation = thread._admit_coroutine(operation)
 
-				waiter = operation._observe() if isinstance(operation, Future) else operation
+				waiter = operation.__observe__() if isinstance(operation, Future) else operation
 				observed[waiter] = operation
 
 			if observed:
@@ -245,20 +245,20 @@ class Thread:
 		finally:
 			for waiter, operation in observed.items():
 				if isinstance(operation, Future):
-					operation._unobserve(waiter)
+					operation.__unobserve__(waiter)
 
 		return result
 
 	# Wait for every admitted or existing operation.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def _await_all(*operations):
+	def __await_all__(*operations):
 		return Thread._wait_group(operations, True)
 
 	# Wait for at least one admitted or existing operation.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def _await_first(*operations):
+	def __await_first__(*operations):
 		return Thread._wait_group(operations, False)
 
 	# ======================================================================
@@ -348,7 +348,7 @@ class Thread:
 		self
 	) -> None:
 		if current_thread() is not self._thread:
-			self._finished._check_blocking()
+			self._finished.__check_blocking__()
 
 		self._request_stop()
 

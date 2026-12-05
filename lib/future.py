@@ -108,7 +108,7 @@ class Future:
 
 	# Observe terminal publication without giving the observer cancellation authority.
 	# ----------------------------------------------------------------------
-	def _observe(self):
+	def __observe__(self):
 		waiter = asyncio.get_running_loop().create_future()
 
 		with self._condition:
@@ -123,22 +123,22 @@ class Future:
 
 	# Remove an abandoned or satisfied observation.
 	# ----------------------------------------------------------------------
-	def _unobserve(self, waiter):
+	def __unobserve__(self, waiter):
 		with self._condition:
 			if self._waiters is not None:
 				self._waiters.discard(waiter)
 
 	# Reject waiting on the operation that must itself publish the outcome.
 	# ----------------------------------------------------------------------
-	def _check_execution(self):
+	def __check_execution__(self):
 		owner = self._owner
-		if owner is not None and owner._is_current_execution(self):
+		if owner is not None and owner.__is_current_execution__(self):
 			raise RuntimeError('An operation cannot wait for its own completion')
 
 	# Prevent a pending synchronous wait from blocking its event loop.
 	# ----------------------------------------------------------------------
-	def _check_blocking(self):
-		self._check_execution()
+	def __check_blocking__(self):
+		self.__check_execution__()
 		try:
 			loop = asyncio.get_running_loop()
 		except RuntimeError:
@@ -157,8 +157,8 @@ class Future:
 	# Wait independently from other consumers and the underlying execution.
 	# ----------------------------------------------------------------------
 	async def _await(self, timeout=None):
-		self._check_execution()
-		waiter = self._observe()
+		self.__check_execution__()
+		waiter = self.__observe__()
 
 		try:
 			if timeout is None:
@@ -166,7 +166,7 @@ class Future:
 			else:
 				await asyncio.wait_for(waiter, timeout)
 		finally:
-			self._unobserve(waiter)
+			self.__unobserve__(waiter)
 
 	# Return a successful value or propagate the terminal exception.
 	# ----------------------------------------------------------------------
@@ -180,7 +180,7 @@ class Future:
 
 	# Request cancellation once without holding the Future lock across ownership.
 	# ----------------------------------------------------------------------
-	def _request_cancel(self, exception=None):
+	def __request_cancel__(self, exception=None):
 		if exception is None or isinstance(exception, BaseException):
 			owner = None
 			with self._condition:
@@ -192,7 +192,7 @@ class Future:
 					owner = self._owner
 
 			if owner is not None:
-				owner._request_cancel(self)
+				owner.__request_cancel__(self)
 		else:
 			raise TypeError('Cancellation reason must be an exception or None')
 
@@ -229,7 +229,7 @@ class Future:
 	):
 		if not self.is_done():
 			if timeout != 0:
-				self._check_blocking()
+				self.__check_blocking__()
 
 			self._wait(timeout)
 		return self._get_outcome()
@@ -252,9 +252,9 @@ class Future:
 		exception=None  # Optional cancellation reason, not exception injection.
 	) -> None:
 		if self._status != self.FREE and not self.is_done():
-			self._check_blocking()
+			self.__check_blocking__()
 
-		self._request_cancel(exception)
+		self.__request_cancel__(exception)
 		if not self.is_done():
 			self._wait()
 
@@ -264,8 +264,8 @@ class Future:
 		self,
 		exception=None  # Optional cancellation reason, not exception injection.
 	) -> None:
-		self._check_execution()
-		self._request_cancel(exception)
+		self.__check_execution__()
+		self.__request_cancel__(exception)
 
 		if not self.is_done():
 			await self._await()

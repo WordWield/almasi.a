@@ -147,8 +147,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	Timer               = Timer                # Accumulated timing measurements for performance analysis.
 	Progress            = Progress             # Progress reporting for visible operation status.
 
-	await_all   = staticmethod(Thread._await_all)    # Direct alias for collective execution completion.
-	await_first = staticmethod(Thread._await_first)  # Direct alias for first execution completion.
+	await_all   = staticmethod(Thread.__await_all__)    # Direct alias for collective execution completion.
+	await_first = staticmethod(Thread.__await_first__)  # Direct alias for first execution completion.
 
 	__app__      = None  # Active application selected by the entry module.
 	__fallback__ = None  # Optional namespace for unresolved public attributes.
