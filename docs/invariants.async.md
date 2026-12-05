@@ -62,27 +62,45 @@ Future. This is a known mismatch with the accepted target invariant.
 The migration must address all result-waiting paths and verify the effect
 on existing callers that rely on cancellation propagation.
 
-## Under discussion
+### I4. One result status, four possible values
 
-### I4. Terminal outcomes and state
+A Future has exactly one result status, initially `PENDING`. It can
+transition once to one of three immutable terminal outcomes. Execution
+state (including running and cleanup) is independent of result status.
 
-Proposed: a Future is pending until it acquires one of three immutable
-terminal outcomes:
+Approved public constants on `a.Future`:
 
-- succeeded: a value;
-- failed: an exception;
-- cancelled: cancellation.
+| Constant | Meaning |
+| --- | --- |
+| `PENDING` | No terminal outcome yet. |
+| `SUCCESS` | A value has been published. |
+| `FAILURE` | An exception has been published. |
+| `CANCELLATION` | The result has been cancelled. |
 
-A terminal outcome cannot subsequently change. Multiple consumers can read
-the same outcome. Running is an execution state, not a result state; a Future
-can exist without an execution (I1).
+Approved public properties:
 
-The proposed state-changing operations are `set_result(value)`,
-`set_exception(error)` and `cancel()`. Candidate predicates are
-`is_pending()`, `is_succeeded()`, `is_failed()`, `is_cancelled()` and
-`is_done()`. Their individual necessity has not been established, and no
-new predicate API is approved yet. The invariant itself awaits explicit
-owner acceptance.
+- `status`: the current result status, one of the four constants.
+- `is_done`: whether the status is terminal, equivalent to
+  `status != a.Future.PENDING`.
+
+Both properties are read-only observations. `is_done` is derived from
+the authoritative outcome state, not maintained as independent state.
+Do not introduce separate predicates for each status.
+
+```python
+if future.status == a.Future.SUCCESS:
+	value = future.get_result()
+
+if future.is_done:
+	# The result has a terminal outcome, not necessarily a successful value.
+	...
+```
+
+The existing outcome-producing operations are `set_result(value)`,
+`set_exception(error)` and `cancel()`. Their detailed target contracts
+remain to be established. Constant representation and migration of inherited
+native methods remain implementation questions; no compatibility aliases or
+additional public predicates are approved by this decision.
 
 ## Research procedure
 
