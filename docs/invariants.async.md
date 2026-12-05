@@ -226,6 +226,22 @@ The six-state model remains a candidate pending final owner approval.
 No additional status coordinate, public predicates, or runtime changes
 are introduced by this observation.
 
+### H7.3. Distinguish creation from scheduling
+
+Owner observation: PENDING is misleading for a newly constructed standalone
+Future when no execution has been assigned or scheduled.
+
+Candidate names: CREATED for a Future without an assigned execution,
+SCHEDULED for an operation accepted for future execution but not yet
+started, and EXECUTING for an operation that has started. Retain CANCELLING
+and the terminal outcomes CANCELLED, FAILED and SUCCEEDED.
+
+Whether CREATED and SCHEDULED both require public representation remains
+open. A standalone Future may be awaiting an external result even without
+a local Task; creation does not imply that an external producer is idle.
+Do not infer an unobserved producer's execution state. These names and the
+seven-state model are proposals, not approved changes to I4.
+
 ## Research procedure
 
 Record each newly accepted invariant and public API decision here as the
