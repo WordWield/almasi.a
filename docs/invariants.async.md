@@ -153,6 +153,38 @@ synchronous operations; cancellation before a Thread starts; and migration
 of existing callers. No new public methods or semantic changes are approved
 by this hypothesis.
 
+### H7. Unified lifecycle status
+
+Owner proposal following H6: use one public status coordinate to express
+the lifecycle of a Future and its associated execution, rather than only
+the presence of a terminal result.
+
+Candidate constants:
+
+| Status | Meaning |
+| --- | --- |
+| PENDING | Awaiting execution admission/start or a standalone outcome. |
+| EXECUTING | Associated operation is executing, including suspended awaits. |
+| CANCELLING | Cancellation has been accepted/requested; termination is not yet confirmed. |
+| CANCELLED | Cancellation is the terminal outcome and owned execution has ended or been irrevocably withdrawn. |
+| FAILED | Terminal failure. |
+| SUCCEEDED | Terminal successful outcome. |
+
+Retain the single read-only status property and is_done() predicate.
+The latter is true exactly for CANCELLED, FAILED and SUCCEEDED.
+A standalone Future can transition directly from PENDING to a terminal
+outcome without an execution. A queued operation may be cancelled before
+it starts. No separate public execution-state predicates are proposed.
+
+This proposal would supersede the result-only status model of I4 if
+accepted together with H6. EXECUTING must justify its public necessity:
+does a real consumer need to distinguish queued from active operations,
+or is that distinction only needed by the internal scheduler?
+CANCELLING likewise exposes the accepted cancellation request without
+implying completed cleanup. Resolve cancellation races, cleanup failures,
+and the effect of cancellation suppression before finalizing transitions.
+No runtime changes have been made.
+
 ## Research procedure
 
 Record each newly accepted invariant and public API decision here as the
