@@ -109,7 +109,7 @@ jobs:
           shutil.copyfile(os.path.join(workspace, 'core/root/tests/benchmark_thread.py'), os.path.join(before, 'almasi.a/root/tests/benchmark_thread.py'))
 
           samples = {'before': [], 'after': []}
-          for round_index in range(4):
+          for round_index in range(5):
               order = ('before', 'after') if round_index % 2 == 0 else ('after', 'before')
               for revision in order:
                   environment = dict(os.environ, ALMASI_PATH=before if revision == 'before' else root)
