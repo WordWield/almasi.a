@@ -103,6 +103,56 @@ remain to be established. Constant representation and migration of inherited
 native methods remain implementation questions; no compatibility aliases or
 additional public predicates are approved by this decision.
 
+## Under discussion
+
+### H5. Future as the canonical bidirectional operation reference
+
+A Future returned by Thread.run should allow the consumer to request
+cancellation without knowing the Thread or the native execution mechanism.
+Thread retains ownership of scheduling and execution. Future communicates
+the outcome to consumers and cancellation intent to the producer. A standalone
+Future has no necessarily associated scheduled execution (I1).
+
+Prefer one canonical Future for the final outcome of each independently
+scheduled operation, shared by any number of consumers. Independent
+intermediate or external results may require their own standalone Futures.
+The exact cancellation API, publication authority and handling of an already
+existing native Task returned by several operations remain under discussion.
+
+### H6. Unify terminal outcome with actual execution completion
+
+Proposed: for an operation scheduled through Thread.run, the Future becomes
+terminal only after the operation has ended, including its owned cleanup,
+or its admission has been irrevocably withdrawn before it begins.
+A cancellation request is not itself a terminal outcome. While cancellation
+and cleanup are in progress the result remains PENDING. Standalone Futures
+without an associated execution can be resolved directly.
+
+If accepted, this would remove the need for a second execution-completion
+notification, its lazy allocation and synchronization, and the result-versus-
+completion selection mechanism in the current Future implementation.
+A cancellation request still needs an internal representation and reliable
+delivery, including cancellation before start and concurrent cancellation
+and publication. Group waiting (all/first) remains a necessary capability;
+it can observe the same terminal outcome signal as individual waiting.
+
+Source review: current Core tests explicitly require immediate result
+cancellation even while cleanup continues and before Thread.start. These
+are existing contract tests, not proof that early terminal publication is
+an essential application requirement. Bus needs cleanup before releasing
+its communication state; Server needs actual transport completion; HTTP
+needs completion of the delivery/disconnect race; MCP requires completion
+of its owned lifetime. No independent application requirement for premature
+terminal publication was established in the inspected code. The search is
+not exhaustive across all repositories or unmerged branches.
+
+Open decisions: nonblocking cancellation request versus blocking/async
+cancellation that waits for confirmation; cancellation that loses a race
+with successful completion; exceptions during cleanup; noninterruptible
+synchronous operations; cancellation before a Thread starts; and migration
+of existing callers. No new public methods or semantic changes are approved
+by this hypothesis.
+
 ## Research procedure
 
 Record each newly accepted invariant and public API decision here as the
