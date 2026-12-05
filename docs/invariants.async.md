@@ -157,6 +157,13 @@ outcome of cancellation suppression, concurrent success and cleanup failure
 remains to be established. No new public transition method or signature
 is approved yet.
 
+### I7. Cancellation has no wait timeout parameter
+
+The owner approved removal of `timeout` from the cancellation API.
+Timeout remains a parameter of result retrieval under I2. The cancellation
+exception parameter, return value, blocking semantics, asynchronous form
+and group cancellation contract are not finalized by this decision.
+
 ## Research history and open decisions
 
 H6 and H7 through H7.5 preserve the derivation of I4-I6. Earlier candidate
