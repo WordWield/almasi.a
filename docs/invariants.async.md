@@ -242,6 +242,31 @@ a local Task; creation does not imply that an external producer is idle.
 Do not infer an unobserved producer's execution state. These names and the
 seven-state model are proposals, not approved changes to I4.
 
+### H7.4. Necessity of CREATED versus SCHEDULED
+
+Thread.run accepts an operation before Thread.start and supports delayed
+execution. Therefore admission and actual invocation are independently
+observable lifecycle facts. A newly constructed standalone Future has no
+such admission commitment, while a scheduled Future does. The distinction
+also identifies whether cancellation must withdraw an admitted operation
+or merely resolve a standalone outcome. Cancellation of a queued operation
+may reach CANCELLED directly if admission has been irrevocably withdrawn.
+
+SCHEDULED describes admission to an execution destination, not creation
+of the Future or the native Task used to implement a delay. EXECUTING
+begins when the represented operation actually starts, not when its
+delay wrapper starts. CREATED describes only the absence of an associated
+scheduling commitment known to the Future; it does not assert that an
+external producer is idle.
+
+The existing Thread contract establishes that these facts differ. No
+current consumer requiring a public distinction between CREATED and
+SCHEDULED was established in the focused source review. If the target
+status is intended to faithfully communicate the represented lifecycle,
+retaining both states is coherent and avoids calling an unassigned Future
+scheduled. No separate status coordinate is required. Whether the public
+distinction is necessary remains for owner approval.
+
 ## Research procedure
 
 Record each newly accepted invariant and public API decision here as the
