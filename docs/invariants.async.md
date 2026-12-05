@@ -164,6 +164,20 @@ Timeout remains a parameter of result retrieval under I2. The cancellation
 exception parameter, return value, blocking semantics, asynchronous form
 and group cancellation contract are not finalized by this decision.
 
+### I8. Unified group waiting
+
+The owner approved extending `a.await_all(*operations)` and
+`a.await_first(*operations)` to accept existing Futures and coroutine
+objects, including mixed inputs and coroutine calls such as
+`future.acancel()`. No separate group cancellation API is needed.
+Asyncio is an implementation dependency of Future and Thread, not an API
+that Almasi consumers must use. Existing native Future/Task interoperability
+is not removed by this decision. Waiting must preserve I3 and I5.
+
+The exact returned handle representation, coroutine execution ownership,
+abandoned group lifetime and duplicate handling are specified as a proposal
+in H9, pending owner approval.
+
 ## Research history and open decisions
 
 H6 and H7 through H7.5 preserve the derivation of I4-I6. Earlier candidate
@@ -403,6 +417,40 @@ Open question: whether engagement should be exposed as a general producer
 operation for external producers, or remain an internal Thread operation
 until such producers need it. Establish publication authority and the
 precise cancellation API before implementation.
+
+### H9. Normalize coroutine inputs to canonical Future handles
+
+Candidate: group waiting returns the existing pair (done, pending) of
+sets of Almasi Future handles. An existing Almasi Future is preserved by
+identity; a coroutine is admitted once on the calling execution loop and
+represented by one engaged Future. Repeated references to the same coroutine
+within one call are normalized once; a coroutine already consumed elsewhere
+cannot be submitted again. Existing native handles remain accepted on their
+own loop; preserving their identity in the returned sets is the preferred
+compatibility rule, so those sets may also contain native handles when
+explicitly supplied. No coroutine is returned as a result handle.
+
+Both functions share normalization and terminal observation. All waits for
+all; first waits for at least one, and returns every handle terminal at the
+partition observation point. Empty input returns two empty sets. Neither
+raises an individual operation's outcome error nor implicitly cancels
+pending work. Outcomes are retrieved from the returned handles. The group
+wait's cancellation does not cancel admitted operations; the execution
+destination retains them until terminal publication, even if the group
+waiter disappears. This requires an explicit owner for coroutine admission
+on the calling loop, including foreign-loop interoperability; do not
+silently run them on a different thread or invent a registry before
+examining existing ownership. Validate the whole input group before
+admitting work where possible. A caller needing handles after abandoning
+a group wait should submit operations explicitly with Thread.run first.
+
+Open implementation questions: native handle adoption and duplicate
+execution identity across groups, loop shutdown, callback errors, and
+avoiding additional tasks for existing Future observation. No new public
+class or API is proposed. The proposal preserves existing done/pending
+shape rather than adopting gather-style ordered result lists. The exact
+cancellation API, publication authority and constructor engagement remain
+separate decisions. No runtime changes have been made.
 
 ## Research procedure
 
