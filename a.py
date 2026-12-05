@@ -126,6 +126,8 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	Logger              = Logger
 	Process             = Process
 	Future              = Future
+	await_all           = staticmethod(Future.await_all)    # Direct alias for collective completion.
+	await_first         = staticmethod(Future.await_first)  # Direct alias for first completion.
 	Thread              = Thread
 	DataManager         = DataManager
 	Resource            = Resource
@@ -331,22 +333,6 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
-
-	# Wait for every execution before releasing dependent resources.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def await_all(
-		*futures  # Existing executions to await.
-	):
-		return Future.wait(*futures, await_all=True)
-
-	# Wait for the first completed execution without cancelling the rest.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def await_first(
-		*futures  # Existing executions to await.
-	):
-		return Future.wait(*futures, await_all=False)
 
 	# Make Core's data source available before subscriptions and tracking.
 	# ----------------------------------------------------------------------

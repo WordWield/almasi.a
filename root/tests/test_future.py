@@ -42,6 +42,8 @@ class TestFuture(a.Tester):
 		pending = a.Future()
 		native  = asyncio.get_running_loop().create_future()
 
+		assert a.await_all is a.Future.await_all
+		assert a.await_first is a.Future.await_first
 		ready.set_result(7)
 		done, remaining = await a.await_first(ready, ready, pending, native)
 		assert done == {ready}
@@ -50,7 +52,7 @@ class TestFuture(a.Tester):
 
 		pending.set_exception(ValueError('failure'))
 		native.cancel()
-		done, remaining = await a.Future.wait(ready, pending, native)
+		done, remaining = await a.Future.await_all(ready, pending, native)
 		assert done == {ready, pending, native}
 		assert not remaining
 		assert ready.result() == 7

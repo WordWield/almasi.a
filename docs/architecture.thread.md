@@ -58,10 +58,11 @@ whether the callable is executing.
 
 ## Completion waiting
 
-`await a.Future.wait(*futures, await_all=True)` returns two sets
+`await a.Future.await_all(*futures)` and
+`await a.Future.await_first(*futures)` return two sets
 `(done, pending)` of the original handles, partitioned by execution completion.
-`a.await_all(*futures)` and `a.await_first(*futures)` are direct forwarding
-functions returning the same awaitable with the corresponding mode selected.
+`a.await_all` and `a.await_first` are direct aliases of these static methods,
+not forwarding functions. Each returns the shared private completion coroutine.
 
 - All mode waits until every supplied execution has ended; first mode returns
   once at least one has ended and can report several completed handles.

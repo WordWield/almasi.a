@@ -55,17 +55,10 @@ class Future(NativeFuture):
 		if not future.cancelled():
 			future.exception()
 
-	# ======================================================================
-	# PUBLIC METHODS
-	# ======================================================================
-
 	# Observe executions without cancelling them or raising their result errors.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def wait(
-		*futures  : 'Future | asyncio.Future',  # Existing executions to observe.
-		await_all : bool = True                 # Wait for all rather than the first completion.
-	) -> tuple[set, set]:
+	async def _wait(futures, await_all):
 		loop     = asyncio.get_running_loop()
 		observed = {}
 
@@ -93,6 +86,27 @@ class Future(NativeFuture):
 			result = set(), set()
 
 		return result
+
+
+	# ======================================================================
+	# PUBLIC METHODS
+	# ======================================================================
+
+	# Wait until every supplied execution has finished.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def await_all(
+		*futures : 'Future | asyncio.Future'  # Existing executions to observe.
+	):
+		return Future._wait(futures, True)
+
+	# Wait until at least one supplied execution has finished.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def await_first(
+		*futures : 'Future | asyncio.Future'  # Existing executions to observe.
+	):
+		return Future._wait(futures, False)
 
 
 # Bind a result to its owner without allocating another Future.
