@@ -158,7 +158,7 @@ class TestFuture(a.Tester):
 			assert await asyncio.wait_for(waiter, 5) == ({future}, set())
 			assert not called.is_set()
 		finally:
-			thread.stop()
+			await thread.astop()
 
 	# Observe completion of delayed work after Thread shutdown.
 	# ----------------------------------------------------------------------
