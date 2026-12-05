@@ -10,8 +10,6 @@
 # ==============================================================================
 
 import asyncio
-from concurrent.futures import InvalidStateError
-from contextlib         import suppress
 from functools          import partial
 from inspect            import isawaitable
 from math               import isfinite
@@ -25,8 +23,6 @@ class Thread:
 
 	_main    = None     # Canonical destination for the process main thread.
 	_current = local()  # Destination owned by each OS thread, without a shared registry.
-
-	_publication = suppress(InvalidStateError)  # Reentrant native context for a result cancelled before publication.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -93,23 +89,15 @@ class Thread:
 					if self._state != 'stopping':
 						self._loop.call_soon_threadsafe(self._cancel, task)
 
-	# Publish a direct result or the outcome of an awaitable.
+	# Transfer the outcome of a finished awaitable to its result.
 	# ----------------------------------------------------------------------
-	def _publish(self, future, value, error=None):
-		if isinstance(value, asyncio.Future):
-			self._tasks.discard(value)
+	def _publish(self, future, task):
+		self._tasks.discard(task)
 
-			if value.cancelled():
-				future.cancel()
-			else:
-				error = value.exception()
-				value = value.result() if error is None else None
+		error = asyncio.CancelledError() if task.cancelled() else task.exception()
+		value = task.result() if error is None else None
 
-		with self._publication:
-			if error is None:
-				future.set_result(value)
-			else:
-				future.set_exception(error)
+		future.__finish_execution__(value, error)
 
 	# Invoke delayed work and await its result on the destination.
 	# ----------------------------------------------------------------------
@@ -136,13 +124,11 @@ class Thread:
 					task.add_done_callback(partial(self._publish, future))
 					future.add_done_callback(partial(self._cancel, task))
 				else:
-					self._publish(future, value)
-			except asyncio.CancelledError:
-				future.cancel()
+					future.__finish_execution__(value)
 			except BaseException as error:
-				self._publish(future, None, error)
+				future.__finish_execution__(error=error)
 		else:
-			future.cancel()
+			future.__finish_execution__(error=asyncio.CancelledError())
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -211,7 +197,9 @@ class Thread:
 						if self._loop is None:
 							self._loop = self._runner.get_loop()
 
-						future   = Future()
+						future = Future()
+						future.__track_execution__()
+
 						deadline = self._loop.time() + delay if delay else None
 						schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
 						schedule(self._execute, future, operation, args, kwargs, deadline)

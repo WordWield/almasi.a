@@ -51,10 +51,71 @@ Cancellation marks the result cancelled immediately, requests cancellation
 of any underlying asynchronous operation, and prevents a pending callable
 from starting. It does not interrupt an already executing synchronous
 callable. Cancellation of the result does not prove cleanup has finished;
-external stop waits for cleanup. A coroutine must cooperate with cancellation
+external stop and the explicit completion-waiting operations below wait for cleanup. A coroutine must cooperate with cancellation
 and must not indefinitely suppress it. The Future represents the result,
 not the callable's execution state; its inherited running() does not indicate
 whether the callable is executing.
+
+## Completion waiting
+
+`await a.Future.await_all(*futures)` and
+`await a.Future.await_first(*futures)` return two sets
+`(done, pending)` of the original handles, partitioned by execution completion.
+`a.await_all` and `a.await_first` are direct aliases of these static methods,
+not forwarding functions. Each returns the shared private completion coroutine.
+
+- All mode waits until every supplied execution has ended; first mode returns
+  once at least one has ended and can report several completed handles.
+  Duplicate handles are observed once; empty input returns two empty sets.
+- Accepts Almasi Future instances from any Thread and native asyncio Future/Task
+  instances bound to the calling event loop. Raw coroutines are not accepted.
+- For a Thread.run result, completion means the operation returned or raised,
+  its coroutine cleanup finished, or a cancelled queued operation was skipped
+  by its owner. An operation queued before start requires that Thread to start
+  before its execution can be observed as finished, even if its result was
+  cancelled. A running synchronous operation must return before it completes.
+- For a standalone Future or a native Future/Task, completion is its own native
+  terminal state. The caller owns the contract of a manually resolved result.
+- Waiting does not cancel operations, including when the waiter is cancelled,
+  and does not raise their result exceptions. Read results or exceptions from
+  the original handles using their existing APIs. Do not wait on the current
+  operation itself or on a dependency that cannot finish until the waiter exits.
+- The execution completion guarantee covers the submitted operation, not
+  arbitrary detached child tasks it may spawn. The operation owns its children.
+- Only unfinished executions observed by a completion waiter allocate a separate
+  completion notification. Future owns the synchronization of installation and
+  release; its shared lock is acquired only when observers need a notification.
+  Thread's admission lock is never used by Future. No Task is created for
+  immediate synchronous work.
+
+Thread marks a scheduled result with the protected
+`future.__track_execution__()` before exposing or scheduling it. At the end of
+the operation, it calls `future.__finish_execution__(value, error)` exactly once
+to publish its outcome and release any completion observers. Thread only
+extracts the result of a native awaitable; Future owns result publication,
+cancellation tolerance and completion notification.
+
+The execution marker becomes false before result publication. A new observer
+can then wait on the result itself: its operation has already ended, including
+cleanup. An observer installing a completion notification rechecks the marker
+after installation, while holding Future's shared completion lock. If the
+publisher has already passed the notification slot, the observer discards its
+unpublished notification and uses the result. Otherwise the publisher observes
+the notification, detaches it under the same lock and signals it outside the
+lock. Existing observers retain their notification until it is signalled.
+The handoff uses ordinary reference reads and writes on supported CPython
+builds; the normal synchronous path acquires no additional lock.
+No private implementation attributes of the native Future are accessed.
+
+```python
+from almasi import a
+
+async def finish_requests(futures):
+    for future in futures:
+        future.cancel()
+    await a.await_all(*futures)
+    # Every submitted operation has now finished, including its finally blocks.
+```
 
 The main destination owns its event loop. Do not nest start inside another
 running event loop on the same OS thread or run its loop externally.
@@ -84,12 +145,15 @@ retains strong references to unfinished awaitables because asyncio keeps
 weak references, and uses native task discovery to include child tasks during
 shutdown. There is no operation-to-handle registry. `asyncio.Runner` owns loop closure, asynchronous generator cleanup and
 default executor shutdown.
-The Future adds only asynchronous waiting; result state and cancellation
-belong to the native Future.
+The Future adds asynchronous result and execution-completion waiting; result
+state and cancellation belong to the native Future.
 Every accepted operation has one result publisher. Its direct native Future
-completion tolerates `InvalidStateError` when concurrent cancellation wins;
-there is no extra running-state transition or publication lock. The shared
-native `suppress` context is reentrant and stores no per-operation state.
+completion tolerates `InvalidStateError` when concurrent cancellation wins.
+The shared native `suppress` context is reentrant and stores no per-operation
+state. Immediate synchronous operations publish directly through Future,
+without passing through the native awaitable publisher. The execution marker
+does not change the native result state; no additional lock is acquired for
+completion without observers.
 Cancellation is delivered directly on the owning thread and scheduled only
 across threads.
 
