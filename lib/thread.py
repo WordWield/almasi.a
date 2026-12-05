@@ -104,7 +104,11 @@ class Thread:
 			item = self._operations.get(future)
 
 			if isinstance(item, asyncio.Handle):
-				item.cancel()
+				if self._state == 'new' or current_thread() is self._thread:
+					item.cancel()
+				else:
+					self._loop.call_soon_threadsafe(item.cancel)
+
 				del self._operations[future]
 				future.__finish_execution__(error=asyncio.CancelledError())
 			elif isinstance(item, asyncio.Future):
@@ -170,12 +174,13 @@ class Thread:
 		if claimed:
 			try:
 				value = operation(*args, **kwargs)
-				if isawaitable(value):
+				awaitable = isawaitable(value)
+				if awaitable:
 					self._adopt(future, value)
 			except BaseException as error:
 				self._finish(future, error=error)
 			else:
-				if not isawaitable(value):
+				if not awaitable:
 					self._finish(future, value)
 
 	# Stop admission immediately; let the destination drain its owned work.
