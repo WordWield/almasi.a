@@ -163,6 +163,18 @@ class TestModule(a.Tester):
 			def wrong(self) -> int:
 				return 'wrong'
 
+			def cast_result(self) -> int:
+				return '42'
+
+			def identity(self, value: list[int]) -> list[int]:
+				return value
+
+			def nullable(self, value: int = None) -> int | None:
+				return value
+
+			def nested(self) -> int:
+				return self.call('bad')
+
 			@classmethod
 			def name(cls) -> str:
 				return cls.__name__
@@ -202,23 +214,37 @@ class TestModule(a.Tester):
 		assert inspect.iscoroutinefunction(example.read)
 		assert example.calls == 2
 
-		for target, arguments in (
-			(example.call, ('3',)),
-			(example.read, (['3'],)),
-			(example.wrong, ()),
-			(example.total, ('3',))
+		assert example.call('3') == 4
+		assert asyncio.run(example.read(['3', None])) == {'count': 2}
+		assert example.total('1', '2', last='3') == 6
+		assert example.cast_result() == 42
+
+		values = [1, 2]
+		assert example.identity(values) is values
+		assert example.identity(['1', '2']) == values
+		assert example.nullable() is None
+		assert example.nullable('3') == 3
+
+		for target, arguments, error_type in (
+			(example.call, ('bad',), a.exceptions.StrictInputError),
+			(example.call, (), a.exceptions.StrictInputError),
+			(example.read, (['bad'],), a.exceptions.StrictInputError),
+			(example.wrong, (), a.exceptions.StrictOutputError),
+			(example.total, ('bad',), a.exceptions.StrictInputError),
+			(example.nested, (), a.exceptions.StrictInputError)
 		):
 			try:
 				result = target(*arguments)
 
 				if inspect.isawaitable(result):
 					asyncio.run(result)
-			except TypeError:
-				assert True
+			except error_type as error:
+				assert isinstance(error, TypeError)
+				assert error.__cause__ is not None
 			else:
 				assert False, 'Invalid typed call accepted'
 
-		assert example.calls == 2
+		assert example.calls == 3
 
 	# Ensure reflection is reusable without creating a library-bound Module.
 	# ----------------------------------------------------------------------

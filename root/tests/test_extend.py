@@ -82,6 +82,96 @@ extend_child = extend_parent.extend('extend_child')
 			assert parent.api.Shared is child.api.Shared
 			assert sys.modules[type(child.api.Shared).__module__].__lib__ is parent
 
+	# Publish inherited decorator classes through the same native namespace.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_decorator_namespace(cls):
+		# Keep canonical Core modules outside the disposable library scope.
+		# --------------------------------------------------------------
+		annotation = a.Annotation
+		strict     = a.base.Strict
+		decorator  = a.base.Decorator
+
+		with cls._runtime() as root:
+			parent_dir = cls._source(root, 'decorator_parent', '''from almasi import a
+
+decorator_parent = a.extend('decorator_parent')
+''')
+			child_dir = cls._source(root, 'decorator_child', '''import decorator_parent
+
+decorator_child = decorator_parent.extend('decorator_child')
+''')
+			parent_decorators = os.path.join(parent_dir, 'root', 'decorators')
+			child_decorators  = os.path.join(child_dir, 'root', 'decorators')
+
+			os.makedirs(parent_decorators)
+			os.makedirs(child_decorators)
+
+			with open(os.path.join(parent_decorators, 'mark.py'), 'w') as source:
+				source.write('''from almasi import a
+
+class Mark(a.base.Decorator):
+
+	def __init__(self, label='default'):
+		self._label = label
+
+	def __call__(self, method):
+		method.label = self._label
+		return method
+''')
+
+			with open(os.path.join(child_decorators, 'local_mark.py'), 'w') as source:
+				source.write('''from almasi import a
+
+class LocalMark(a.base.Decorator):
+
+	def __call__(self, method):
+		method.label = 'local'
+		return method
+''')
+
+			with open(os.path.join(parent_decorators, 'ordinary.py'), 'w') as source:
+				source.write('from almasi import a\n\nclass Ordinary(a.Module):\n\tpass\n')
+
+			sys.path[:0] = [child_dir, parent_dir]
+			child  = importlib.import_module('decorator_child')
+			parent = importlib.import_module('decorator_parent')
+
+			assert parent.Annotation is annotation
+			assert issubclass(parent.mark, decorator)
+			assert parent.mark is parent.decorators.Mark
+			assert child.mark is child.decorators.Mark is parent.mark
+			assert child.local_mark is child.decorators.LocalMark
+			assert not hasattr(parent, 'local_mark')
+			assert not hasattr(parent, 'ordinary')
+
+			class Example(strict):
+
+				@child.mark
+				def bare(self, value: int) -> int:
+					return value
+
+				@child.mark('configured')
+				def configured(self, value: int) -> int:
+					return value
+
+				@child.local_mark
+				async def local(self, value: int) -> int:
+					return value
+
+			example = Example()
+
+			assert example.bare.label == 'default'
+			assert example.configured.label == 'configured'
+			assert example.local.label == 'local'
+			assert example.bare('7') == 7
+			assert example.__get_method__('configured', label='configured') is not None
+			assert example.__get_method_signature__('local')['is_async']
+
+			child.save('mark.json', 12)
+			assert child.mark == 12
+			assert child.decorators.Mark is parent.mark
+
 	# Resolve a local Annotation even after the Core implementation is cached.
 	# ----------------------------------------------------------------------
 	@classmethod
