@@ -55,8 +55,7 @@ class Thread:
 				else:
 					self._loop.call_soon_threadsafe(item.cancel)
 
-				del self._operations[future]
-				future.__finish_execution__(error=asyncio.CancelledError())
+				self._finish(future, error=asyncio.CancelledError())
 			elif isinstance(item, asyncio.Future):
 				if current_thread() is self._thread:
 					self._cancel_native(item)
@@ -132,9 +131,6 @@ class Thread:
 					if tasks:
 						self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
 		finally:
-			with self._lock:
-				self._state = 'stopped'
-
 			self._finished.set_result(None)
 
 	# Request cancellation only once on the native execution loop.
@@ -144,29 +140,37 @@ class Thread:
 		if not task.done() and (not isinstance(task, asyncio.Task) or not task.cancelling()):
 			task.cancel()
 
-	# Publish after the admitted execution has actually finished.
+	# Retire an admitted operation and publish its outcome under the destination lock.
 	# ----------------------------------------------------------------------
 	def _finish(self, future, value=None, error=None):
-		with self._lock:
-			del self._operations[future]
-			future.__finish_execution__(value, error)
+		del self._operations[future]
+		future.__finish_execution__(value, error)
 
 	# Transfer a native awaitable's terminal outcome to its canonical handle.
 	# ----------------------------------------------------------------------
 	def _publish(self, future, task):
 		error = asyncio.CancelledError() if task.cancelled() else task.exception()
 		value = task.result() if error is None else None
-		self._finish(future, value, error)
+		with self._lock:
+			self._finish(future, value, error)
 
 	# Record the awaitable before delivering a concurrent cancellation request.
 	# ----------------------------------------------------------------------
 	def _adopt(self, future, value):
-		task = asyncio.ensure_future(value, loop=asyncio.get_running_loop())
-		with self._lock:
-			self._operations[future] = task
-			task.add_done_callback(partial(self._publish, future))
-			if future.status == Future.CANCELLING:
-				self._cancel_native(task)
+		try:
+			task = asyncio.ensure_future(value, loop=asyncio.get_running_loop())
+		except BaseException as error:
+			if iscoroutine(value):
+				value.close()
+
+			with self._lock:
+				self._finish(future, error=error)
+		else:
+			with self._lock:
+				self._operations[future] = task
+				task.add_done_callback(partial(self._publish, future))
+				if future.status == Future.CANCELLING:
+					self._cancel_native(task)
 
 	# Claim queued work exactly once, deferring invocation until its deadline.
 	# ----------------------------------------------------------------------
@@ -175,8 +179,7 @@ class Thread:
 		with self._lock:
 			if future in self._operations:
 				if self._state != 'started' or future.status == Future.CANCELLING:
-					del self._operations[future]
-					future.__finish_execution__(error=asyncio.CancelledError())
+					self._finish(future, error=asyncio.CancelledError())
 				elif deadline is not None and deadline > self._loop.time():
 					self._operations[future] = self._loop.call_at(deadline, self._execute, future, operation, args, kwargs, None)
 				else:
@@ -184,22 +187,23 @@ class Thread:
 					claimed = True
 
 		if claimed:
+			value = error = None
 			try:
 				value = operation(*args, **kwargs)
-				awaitable = isawaitable(value)
-				if awaitable:
-					self._adopt(future, value)
-			except BaseException as error:
-				self._finish(future, error=error)
+			except BaseException as failure:
+				error = failure
+
+			if error is None and isawaitable(value):
+				self._adopt(future, value)
 			else:
-				if not awaitable:
-					self._finish(future, value)
+				with self._lock:
+					self._finish(future, value, error)
 
 	# Stop admission immediately; let the destination drain its owned work.
 	# ----------------------------------------------------------------------
 	def _request_stop(self):
 		with self._lock:
-			if self._state in ('started', 'stopping', 'stopped'):
+			if self._state != 'new':
 				if self._state == 'started':
 					self._state = 'stopping'
 					self._loop.call_soon_threadsafe(self._loop.stop)
@@ -209,16 +213,11 @@ class Thread:
 	# Admit a fresh coroutine on the calling loop for group composition.
 	# ----------------------------------------------------------------------
 	def _admit_coroutine(self, coroutine):
-		future = Future()
-		future.__engage__(self)
+		future = Future.__create_engaged__(self)
 		with self._lock:
 			self._operations[future] = None
 
-		try:
-			self._adopt(future, coroutine)
-		except BaseException as error:
-			self._finish(future, error=error)
-
+		self._adopt(future, coroutine)
 		return future
 
 	# Observe the terminal state of either supported handle representation.
@@ -322,8 +321,7 @@ class Thread:
 						if self._loop is None:
 							self._loop = self._runner.get_loop()
 
-						future = Future()
-						future.__engage__(self)
+						future = Future.__create_engaged__(self)
 						deadline = self._loop.time() + delay if delay else None
 						schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
 						self._operations[future] = schedule(self._execute, future, operation, args, kwargs, deadline)

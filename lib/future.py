@@ -42,11 +42,14 @@ class Future:
 		self._lock   = Lock()
 		self._status = self.FREE
 
-	# Bind the execution owner before exposing an admitted Future.
+	# Create an admitted result with its owner before exposing it.
 	# ----------------------------------------------------------------------
-	def __engage__(self, owner):
-		self._owner  = owner
-		self._status = self.ENGAGED
+	@classmethod
+	def __create_engaged__(cls, owner):
+		future = cls()
+		future._owner  = owner
+		future._status = cls.ENGAGED
+		return future
 
 	# Publish the actual outcome only after owned execution has ended.
 	# ----------------------------------------------------------------------
@@ -95,7 +98,6 @@ class Future:
 	# Prevent a pending synchronous wait from blocking its event loop.
 	# ----------------------------------------------------------------------
 	def __check_blocking__(self):
-		self.__check_execution__()
 		try:
 			loop = asyncio.get_running_loop()
 		except RuntimeError:
@@ -126,7 +128,7 @@ class Future:
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Publish once under the condition and notify each independent observer.
+	# Publish once under the lifecycle lock and notify each independent observer.
 	# ----------------------------------------------------------------------
 	def _publish(self, status, value):
 		self._value   = value

@@ -324,3 +324,50 @@ class TestFuture(a.Tester):
 	@classmethod
 	def test_independent_timeout(cls):
 		asyncio.run(cls._independent_timeout())
+
+	# Preserve the actual outcome when a coroutine suppresses cancellation or cleanup fails.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _cancel_outcome(entered, error):
+		try:
+			entered.set_result(None)
+			await a.Future().aget_result()
+		except asyncio.CancelledError:
+			if error is not None:
+				raise error
+
+		return 42
+
+	# Exercise cancellation races through the actual execution owner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _check_cancel_outcomes(cls, thread):
+		for error in (None, ValueError('cleanup failed')):
+			entered = a.Future()
+			future  = thread.run(cls._cancel_outcome, entered, error)
+			await entered.aget_result(timeout=5)
+			assert await future.acancel() is None
+
+			if error is None:
+				assert future.status == a.Future.SUCCEEDED
+				assert future.get_result() == 42
+			else:
+				assert future.status == a.Future.FAILED
+				try:
+					future.get_result()
+				except ValueError as failure:
+					assert failure is error
+				else:
+					assert False, 'Cleanup failure was lost'
+
+	# Preserve success and failure as distinct outcomes of cancellation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_cancel_outcomes(cls):
+		thread = a.Thread()
+		thread.start()
+
+		try:
+			asyncio.run(cls._check_cancel_outcomes(thread))
+		finally:
+			thread.stop()
