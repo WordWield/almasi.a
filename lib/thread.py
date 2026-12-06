@@ -43,24 +43,23 @@ class Thread:
 	def __init__(self):
 		self._initialize(None)
 
-	# Withdraw queued work or deliver cancellation to the claimed execution.
+	# Withdraw queued work or request native cancellation under the shared lock.
 	# ----------------------------------------------------------------------
 	def __request_cancel__(self, future):
-		with self._lock:
-			item = self._operations.get(future)
+		item = self._operations[future]
 
-			if isinstance(item, asyncio.Handle):
-				if self._state == 'new' or current_thread() is self._thread:
-					item.cancel()
-				else:
-					self._loop.call_soon_threadsafe(item.cancel)
+		if isinstance(item, asyncio.Handle):
+			if self._state == 'new' or current_thread() is self._thread:
+				item.cancel()
+			else:
+				self._loop.call_soon_threadsafe(item.cancel)
 
-				self._finish(future, error=asyncio.CancelledError())
-			elif isinstance(item, asyncio.Future):
-				if current_thread() is self._thread:
-					self._cancel_native(item)
-				else:
-					item.get_loop().call_soon_threadsafe(self._cancel_native, item)
+			self._finish(future, error=asyncio.CancelledError())
+		elif isinstance(item, asyncio.Future):
+			if current_thread() is self._thread:
+				self._cancel_native(item)
+			else:
+				item.get_loop().call_soon_threadsafe(self._cancel_native, item)
 
 	# Detect direct self-wait on the executing callable or task.
 	# ----------------------------------------------------------------------
@@ -178,7 +177,7 @@ class Thread:
 		claimed = False
 		with self._lock:
 			if future in self._operations:
-				if self._state != 'started' or future.status == Future.CANCELLING:
+				if self._state != 'started':
 					self._finish(future, error=asyncio.CancelledError())
 				elif deadline is not None and deadline > self._loop.time():
 					self._operations[future] = self._loop.call_at(deadline, self._execute, future, operation, args, kwargs, None)

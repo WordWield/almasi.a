@@ -106,22 +106,18 @@ class Future:
 		if loop is not None and not self.is_done():
 			raise RuntimeError('Use asynchronous waiting inside an event loop')
 
-	# Request cancellation once without holding the Future lock across ownership.
+	# Request cancellation once, atomically with withdrawal or delivery by the owner.
 	# ----------------------------------------------------------------------
 	def __request_cancel__(self, exception=None):
 		if exception is None or isinstance(exception, BaseException):
 			if not self.is_done():
-				owner = None
 				with self._lock:
 					if self._status == self.FREE:
 						self._publish(self.CANCELLED, exception if exception is not None else asyncio.CancelledError())
 					elif self._status == self.ENGAGED:
 						self._value  = exception
 						self._status = self.CANCELLING
-						owner        = self._owner
-
-				if owner is not None:
-					owner.__request_cancel__(self)
+						self._owner.__request_cancel__(self)
 		else:
 			raise TypeError('Cancellation reason must be an exception or None')
 
