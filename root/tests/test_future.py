@@ -2,7 +2,7 @@
 # TEST FUTURE
 # ==============================================================================
 # PURPOSE:
-# Verify completion waiting independently of result cancellation.
+# Verify independent observation and terminal execution outcomes.
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Cross-thread execution and completion assertions.
@@ -31,7 +31,7 @@ class TestFuture(a.Tester):
 			await asyncio.Future()
 		finally:
 			cleaning.set()
-			await release
+			await release.aget_result()
 			cleaned.set()
 
 	# Exercise normal and cancelled result handles alongside native tasks.
@@ -42,21 +42,19 @@ class TestFuture(a.Tester):
 		pending = a.Future()
 		native  = asyncio.get_running_loop().create_future()
 
-		assert a.await_all is a.Future.await_all
-		assert a.await_first is a.Future.await_first
 		ready.set_result(7)
 		done, remaining = await a.await_first(ready, ready, pending, native)
 		assert done == {ready}
 		assert remaining == {pending, native}
-		assert not pending.done() and not native.done()
+		assert not pending.is_done() and not native.done()
 
-		pending.set_exception(ValueError('failure'))
+		await pending.acancel(ValueError('failure'))
 		native.cancel()
-		done, remaining = await a.Future.await_all(ready, pending, native)
+		done, remaining = await a.await_all(ready, pending, native)
 		assert done == {ready, pending, native}
 		assert not remaining
-		assert ready.result() == 7
-		assert isinstance(pending.exception(), ValueError)
+		assert ready.get_result() == 7
+		assert pending.status == a.Future.CANCELLED
 		assert native.cancelled()
 		assert await a.await_all() == (set(), set())
 		assert await a.await_first() == (set(), set())
@@ -72,10 +70,10 @@ class TestFuture(a.Tester):
 
 		await asyncio.gather(waiter, return_exceptions=True)
 		assert waiter.cancelled()
-		assert not future.done()
+		assert not future.is_done()
 
 		future.set_result(9)
-		assert await future == 9
+		assert await future.aget_result() == 9
 		assert await a.await_all(future) == ({future}, set())
 
 	# Hold synchronous work after cancellation until its owner releases it.
@@ -98,9 +96,10 @@ class TestFuture(a.Tester):
 
 		try:
 			assert await asyncio.to_thread(entered.wait, 5)
-			assert future.cancel()
-			assert future.done() and future.cancelled()
+			cancellation = asyncio.create_task(future.acancel())
 			assert await asyncio.to_thread(cleaning.wait, 5)
+			assert future.status == a.Future.CANCELLING
+			assert not cancellation.done()
 
 			waiter = asyncio.create_task(a.await_all(future))
 			await asyncio.sleep(0)
@@ -110,8 +109,10 @@ class TestFuture(a.Tester):
 			release.set_result(None)
 			assert await asyncio.wait_for(waiter, 5) == ({future}, set())
 			assert cleaned.is_set()
+			await cancellation
+			assert future.status == a.Future.CANCELLED
 		finally:
-			if not release.done():
+			if not release.is_done():
 				release.set_result(None)
 
 	# Verify result cancellation during noninterruptible synchronous execution.
@@ -124,7 +125,9 @@ class TestFuture(a.Tester):
 
 		try:
 			assert await asyncio.to_thread(entered.wait, 5)
-			assert future.cancel()
+			cancellation = asyncio.create_task(future.acancel())
+			await asyncio.sleep(0)
+			assert future.status == a.Future.CANCELLING
 
 			waiter = asyncio.create_task(a.await_all(future))
 			await asyncio.sleep(0)
@@ -132,6 +135,9 @@ class TestFuture(a.Tester):
 
 			release.set()
 			assert await asyncio.wait_for(waiter, 5) == ({future}, set())
+			await cancellation
+			assert future.status == a.Future.SUCCEEDED
+			assert future.get_result() == 42
 		finally:
 			release.set()
 
@@ -142,26 +148,25 @@ class TestFuture(a.Tester):
 		thread = a.Thread()
 		called = Event()
 		future = thread.run(called.set)
-		assert future.cancel()
-
+		await future.acancel()
+		assert future.status == a.Future.CANCELLED
+		assert await a.await_all(future) == ({future}, set())
 		waiter = asyncio.create_task(a.await_all(future))
-		await asyncio.sleep(0)
-		assert not waiter.done()
 
 		thread.start()
 		try:
 			assert await asyncio.wait_for(waiter, 5) == ({future}, set())
 			assert not called.is_set()
 		finally:
-			thread.stop()
+			await thread.astop()
 
 	# Observe completion of delayed work after Thread shutdown.
 	# ----------------------------------------------------------------------
 	@staticmethod
 	async def _shutdown(thread):
 		future = thread.run(pow, 2, 3, delay=60)
-		await asyncio.to_thread(thread.stop)
-		assert future.cancelled()
+		await thread.astop()
+		assert future.status == a.Future.CANCELLED
 		assert await asyncio.wait_for(a.await_all(future), 5) == ({future}, set())
 
 	# Register and release an observer concurrently with another event loop.
@@ -187,18 +192,14 @@ class TestFuture(a.Tester):
 	# Observe both waiting modes and native terminal states.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_partition(
-		cls
-	):
+	def test_partition(cls):
 		asyncio.run(cls._partition())
 		asyncio.run(cls._cancel_waiter())
 
 	# Preserve the lifetime of cancelled async and synchronous executions.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_execution(
-		cls
-	):
+	def test_execution(cls):
 		thread = a.Thread()
 		thread.start()
 
@@ -211,9 +212,7 @@ class TestFuture(a.Tester):
 	# Preserve completion of pre-start and delayed cancelled operations.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_shutdown(
-		cls
-	):
+	def test_shutdown(cls):
 		asyncio.run(cls._queued())
 		thread = a.Thread()
 		thread.start()
@@ -226,9 +225,7 @@ class TestFuture(a.Tester):
 	# Ensure a completion notification cannot be lost when publication races registration.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_observer_race(
-		cls
-	):
+	def test_observer_race(cls):
 		thread = a.Thread()
 		thread.start()
 
@@ -242,7 +239,6 @@ class TestFuture(a.Tester):
 
 				try:
 					assert entered.wait(5)
-					assert future.cancel()
 					observers = [NativeThread(target=cls._run_observer, args=(future, barrier, errors)) for _ in range(2)]
 
 					for observer in observers:
@@ -257,5 +253,273 @@ class TestFuture(a.Tester):
 					assert not observer.is_alive()
 
 				assert not errors
+		finally:
+			thread.stop()
+
+	# Preserve exception objects as successful values and isolate wait timeouts.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_values(cls):
+		future = a.Future()
+		error  = ValueError('ordinary value')
+
+		try:
+			future.get_result(timeout=0)
+		except TimeoutError:
+			assert future.status == a.Future.FREE
+		else:
+			assert False, 'Unresolved Future returned a result'
+
+		future.set_result(error)
+		assert future.status == a.Future.SUCCEEDED
+		assert future.get_result() is error
+		assert not hasattr(future, 'set_exception')
+		assert not hasattr(future, 'add_done_callback')
+
+	# Compose an existing Future with fresh coroutine operations.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _mixed():
+		value = a.Future()
+		value.set_result(7)
+		pending = a.Future()
+		coroutine = pending.acancel()
+
+		done, remaining = await a.await_all(value, coroutine, coroutine)
+		assert len(done) == 2
+		assert not remaining
+		assert value in done
+		assert all(item.is_done() for item in done)
+		assert pending.status == a.Future.CANCELLED
+
+	# Check coroutine admission and identity preservation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_mixed(cls):
+		asyncio.run(cls._mixed())
+
+	# Keep synchronous waiters and independent asynchronous timeouts on one outcome.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _independent_timeout():
+		future = a.Future()
+
+		try:
+			await future.aget_result(timeout=0)
+		except TimeoutError:
+			assert future.status == a.Future.FREE
+		else:
+			assert False, 'Unresolved Future returned an asynchronous result'
+
+		value = a.Future()
+		value.set_result(None)
+		assert await a.await_first(value, future) == ({value}, {future})
+		assert not future.is_done()
+		future.set_result(17)
+		assert await future.aget_result(timeout=0) == 17
+		assert await a.await_all(value, future) == ({value, future}, set())
+
+	# Exercise ready groups and abandoned bounded observations.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_independent_timeout(cls):
+		asyncio.run(cls._independent_timeout())
+
+	# Preserve the actual outcome when a coroutine suppresses cancellation or cleanup fails.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _cancel_outcome(entered, error):
+		try:
+			entered.set_result(None)
+			await a.Future().aget_result()
+		except asyncio.CancelledError:
+			if error is not None:
+				raise error
+
+		return 42
+
+	# Exercise cancellation races through the actual execution owner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _check_cancel_outcomes(cls, thread):
+		for error in (None, ValueError('cleanup failed')):
+			entered = a.Future()
+			future  = thread.run(cls._cancel_outcome, entered, error)
+			await entered.aget_result(timeout=5)
+			assert await future.acancel() is None
+
+			if error is None:
+				assert future.status == a.Future.SUCCEEDED
+				assert future.get_result() == 42
+			else:
+				assert future.status == a.Future.FAILED
+				try:
+					future.get_result()
+				except ValueError as failure:
+					assert failure is error
+				else:
+					assert False, 'Cleanup failure was lost'
+
+	# Preserve success and failure as distinct outcomes of cancellation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_cancel_outcomes(cls):
+		thread = a.Thread()
+		thread.start()
+
+		try:
+			asyncio.run(cls._check_cancel_outcomes(thread))
+		finally:
+			thread.stop()
+
+	# Verify independent synchronous observers on the same execution destination.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_shared_admission_lock(cls):
+		thread  = a.Thread()
+		release = Event()
+		entered = Event()
+		thread.start()
+
+		try:
+			future = thread.run(cls._block, entered, release)
+			assert entered.wait(5)
+			barrier = Barrier(3)
+			errors  = []
+			observers = [NativeThread(target=cls._run_observer, args=(future, barrier, errors)) for _ in range(2)]
+
+			for observer in observers:
+				observer.start()
+
+			barrier.wait(timeout=5)
+			try:
+				future.get_result(timeout=0.001)
+			except TimeoutError:
+				assert future.status == a.Future.ENGAGED
+			else:
+				assert False, 'Unfinished execution returned early'
+			finally:
+				release.set()
+
+			for observer in observers:
+				observer.join(timeout=5)
+				assert not observer.is_alive()
+
+			assert not errors
+			assert future.get_result(timeout=5) == 42
+		finally:
+			release.set()
+			thread.stop()
+
+	# Keep ownership of a coroutine even before its first scheduled step.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _group_ownership():
+		ready   = a.Future()
+		release = a.Future()
+		ready.set_result(None)
+		coroutine = release.aget_result()
+
+		done, pending = await a.await_first(ready, coroutine)
+		assert done == {ready}
+		assert len(pending) == 1
+		future = next(iter(pending))
+
+		try:
+			await a.await_all(coroutine)
+		except TypeError:
+			assert not future.is_done()
+		else:
+			assert False, 'An already admitted coroutine was submitted again'
+		finally:
+			release.set_result(17)
+
+		assert await future.aget_result(timeout=5) == 17
+
+	# Verify a borrowed loop retains the coroutine after its group observer returns.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_group_ownership(cls):
+		asyncio.run(cls._group_ownership())
+
+	# Check the cancellation reason and immutable independent outcomes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_terminal_contract(cls):
+		future = a.Future()
+		reason = ValueError('cancel reason')
+		assert future.status == a.Future.FREE
+		assert future.cancel(reason) is None
+		assert future.status == a.Future.CANCELLED
+		assert future.cancel(RuntimeError('later reason')) is None
+
+		try:
+			future.get_result()
+		except ValueError as error:
+			assert error is reason
+		else:
+			assert False, 'Cancellation reason was lost'
+
+		try:
+			future.set_result(1)
+		except RuntimeError:
+			assert future.status == a.Future.CANCELLED
+		else:
+			assert False, 'Terminal outcome changed'
+
+		try:
+			future.status = a.Future.FREE
+		except AttributeError:
+			assert future.is_done()
+		else:
+			assert False, 'Status is writable'
+
+	# Verify cancellation of individual waiting leaves the producer alive.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _individual_observer():
+		future = a.Future()
+		first  = asyncio.create_task(future.aget_result())
+		second = asyncio.create_task(future.aget_result())
+		await asyncio.sleep(0)
+		first.cancel()
+		await asyncio.gather(first, return_exceptions=True)
+		assert future.status == a.Future.FREE
+		future.set_result(25)
+		assert await second == 25
+
+	# Preserve independent result observation on the same event loop.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_individual_observer(cls):
+		asyncio.run(cls._individual_observer())
+
+	# Reject direct waiting on or cancelling one's own execution.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _self_wait(holder):
+		future = await holder.aget_result()
+		for operation in (future.aget_result(), future.acancel()):
+			try:
+				await operation
+			except RuntimeError:
+				assert future.status == a.Future.ENGAGED
+			else:
+				assert False, 'Operation waited on its own completion'
+
+		return 33
+
+	# Preserve execution after a direct self-wait is rejected.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_self_wait(cls):
+		thread = a.Thread()
+		holder = a.Future()
+		thread.start()
+
+		try:
+			future = thread.run(cls._self_wait, holder)
+			holder.set_result(future)
+			assert future.get_result(timeout=5) == 33
 		finally:
 			thread.stop()

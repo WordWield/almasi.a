@@ -11,9 +11,10 @@
 
 import asyncio
 
-from functools import partial
-from threading import Event, Thread as NativeThread, get_ident, main_thread
-from time      import monotonic
+from concurrent.futures import ThreadPoolExecutor
+from functools          import partial
+from threading          import Event, Thread as NativeThread, get_ident, main_thread
+from time               import monotonic
 
 from almasi import a
 
@@ -36,8 +37,8 @@ class TestThread(a.Tester):
 	@staticmethod
 	async def _inside(thread):
 		identity    = get_ident()
-		destination = await thread.run(get_ident)
-		assert await thread.run(TestThread._identify) == destination
+		destination = await thread.run(get_ident).aget_result()
+		assert await thread.run(TestThread._identify).aget_result() == destination
 		return identity
 
 	# Prove cancellation completes asynchronous cleanup before shutdown returns.
@@ -93,9 +94,9 @@ class TestThread(a.Tester):
 		cleaned = asyncio.Event()
 		future  = thread.run(cls._wait, entered, cleaned)
 		await entered.wait()
-		assert future.cancel()
+		await future.acancel()
 		await cleaned.wait()
-		assert future.cancelled()
+		assert future.status == a.Future.CANCELLED
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -104,24 +105,20 @@ class TestThread(a.Tester):
 	# Resolve current destinations without creating another OS thread.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_current(
-		cls
-	):
+	def test_current(cls):
 		assert a.Thread.get_current() is a.Thread.get_main()
 		thread = a.Thread()
 		thread.start()
 
 		try:
-			assert thread.run(a.Thread.get_current).result(timeout=5) is thread
+			assert thread.run(a.Thread.get_current).get_result(timeout=5) is thread
 		finally:
 			thread.stop()
 
 	# Serve and stop an existing Python thread through its canonical wrapper.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_adopted(
-		cls
-	):
+	def test_adopted(cls):
 		destinations = []
 		entered      = Event()
 		returned     = Event()
@@ -131,8 +128,8 @@ class TestThread(a.Tester):
 		assert entered.wait(5)
 		thread = destinations[0]
 		try:
-			assert thread.run(get_ident).result(timeout=5) == native.ident
-			assert thread.run(a.Thread.get_current).result(timeout=5) is thread
+			assert thread.run(get_ident).get_result(timeout=5) == native.ident
+			assert thread.run(a.Thread.get_current).get_result(timeout=5) is thread
 		finally:
 			thread.stop()
 			native.join(timeout=5)
@@ -143,22 +140,20 @@ class TestThread(a.Tester):
 	# Exercise sync and async operations across independent event loops.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_execution(
-		cls
-	):
+	def test_execution(cls):
 		first  = a.Thread()
 		second = a.Thread()
 		first.start()
 		second.start()
 
 		try:
-			left  = first.run(get_ident).result(timeout=5)
-			right = second.run(get_ident).result(timeout=5)
+			left  = first.run(get_ident).get_result(timeout=5)
+			right = second.run(get_ident).get_result(timeout=5)
 			assert left != right
 			assert left != get_ident()
-			assert first.run(cls._identify).result(timeout=5) == left
-			assert second.run(cls._inside, second).result(timeout=5) == right
-			assert first.run(cls._inside, second).result(timeout=5) == left
+			assert first.run(cls._identify).get_result(timeout=5) == left
+			assert second.run(cls._inside, second).get_result(timeout=5) == right
+			assert first.run(cls._inside, second).get_result(timeout=5) == left
 		finally:
 			first.stop()
 			second.stop()
@@ -166,19 +161,17 @@ class TestThread(a.Tester):
 	# Preserve deadlines, arguments and exceptions across the thread boundary.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_results(
-		cls
-	):
+	def test_results(cls):
 		thread = a.Thread()
 		thread.start()
 
 		try:
-			assert thread.run(pow, 2, exp=3).result(timeout=5) == 8
+			assert thread.run(pow, 2, exp=3).get_result(timeout=5) == 8
 			start = monotonic()
-			assert thread.run(monotonic, delay=0.03).result(timeout=5) >= start + 0.025
+			assert thread.run(monotonic, delay=0.03).get_result(timeout=5) >= start + 0.025
 
 			try:
-				thread.run(int, 'invalid').result(timeout=5)
+				thread.run(int, 'invalid').get_result(timeout=5)
 			except ValueError:
 				assert True
 			else:
@@ -189,9 +182,7 @@ class TestThread(a.Tester):
 	# Cancel delayed and active operations and wait for cleanup.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_shutdown(
-		cls
-	):
+	def test_shutdown(cls):
 		thread  = a.Thread()
 		entered = Event()
 		cleaned = Event()
@@ -200,47 +191,43 @@ class TestThread(a.Tester):
 
 		try:
 			cancelled = thread.run(called.set, delay=60)
-			assert cancelled.cancel()
+			assert cancelled.cancel() is None
 			pending = thread.run(called.set, delay=60)
 			active  = thread.run(cls._wait, entered, cleaned)
 			assert entered.wait(5)
 		finally:
 			thread.stop()
 
-		assert active.cancelled()
-		assert pending.cancelled()
-		assert cancelled.cancelled()
+		assert active.status == a.Future.CANCELLED
+		assert pending.status == a.Future.CANCELLED
+		assert cancelled.status == a.Future.CANCELLED
 		assert cleaned.is_set()
 		assert not called.is_set()
 
 	# Cancel an active operation while allowing its cleanup to finish.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_cancel(
-		cls
-	):
+	def test_cancel(cls):
 		thread  = a.Thread()
 		entered = Event()
 		cleaned = Event()
 		thread.start()
 
 		try:
-			thread.run(cls._cancel_inside, thread).result(timeout=5)
+			thread.run(cls._cancel_inside, thread).get_result(timeout=5)
 			future = thread.run(cls._wait, entered, cleaned)
 			assert entered.wait(5)
-			assert future.cancel()
-			assert future.done()
+			assert future.cancel() is None
+			assert future.is_done()
 			assert cleaned.wait(5)
-			assert future.cancelled()
+			assert future.status == a.Future.CANCELLED
 		finally:
 			thread.stop()
 
 	# Do not interrupt an already running cancellation cleanup during shutdown.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_stop_during_cleanup(
-		cls
-	):
+	def test_stop_during_cleanup(cls):
 		thread   = a.Thread()
 		entered  = Event()
 		cleaning = Event()
@@ -250,20 +237,20 @@ class TestThread(a.Tester):
 		try:
 			future = thread.run(cls._wait, entered, cleaned, cleaning)
 			assert entered.wait(5)
-			assert future.cancel()
+			canceller = NativeThread(target=future.cancel)
+			canceller.start()
 			assert cleaning.wait(5)
 		finally:
 			thread.stop()
+			canceller.join(timeout=5)
 
 		assert cleaned.is_set()
-		assert future.cancelled()
+		assert future.status == a.Future.CANCELLED
 
 	# Preserve accepted work and cancellation before the worker starts.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_before_start(
-		cls
-	):
+	def test_before_start(cls):
 		thread     = a.Thread()
 		called     = Event()
 		future     = thread.run(pow, 2, 3)
@@ -274,12 +261,12 @@ class TestThread(a.Tester):
 		for caller in cancellers:
 			caller.join()
 
-		assert cancelled.done()
+		assert cancelled.is_done()
 		thread.start()
 
 		try:
-			assert future.result(timeout=5) == 8
-			assert cancelled.cancelled()
+			assert future.get_result(timeout=5) == 8
+			assert cancelled.status == a.Future.CANCELLED
 			assert not called.is_set()
 		finally:
 			thread.stop()
@@ -287,9 +274,7 @@ class TestThread(a.Tester):
 	# Preserve cancellation when an executing synchronous operation returns.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_cancel_during_execution(
-		cls
-	):
+	def test_cancel_during_execution(cls):
 		thread   = a.Thread()
 		entered  = Event()
 		released = Event()
@@ -297,13 +282,17 @@ class TestThread(a.Tester):
 		thread.start()
 
 		try:
-			thread.run(cls._capture_errors, errors).result(timeout=5)
+			thread.run(cls._capture_errors, errors).get_result(timeout=5)
 			future = thread.run(cls._block, entered, released)
 			assert entered.wait(5)
-			assert future.cancel()
+			canceller = NativeThread(target=future.cancel)
+			canceller.start()
 			released.set()
-			assert thread.run(pow, 2, 3).result(timeout=5) == 8
-			assert future.cancelled()
+			canceller.join(timeout=5)
+			assert not canceller.is_alive()
+			assert thread.run(pow, 2, 3).get_result(timeout=5) == 8
+			assert future.status == a.Future.SUCCEEDED
+			assert future.get_result() == 42
 			assert not errors
 		finally:
 			released.set()
@@ -312,33 +301,29 @@ class TestThread(a.Tester):
 	# Cancel a returned native Future without assuming every awaitable is a Task.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_native_future(
-		cls
-	):
+	def test_native_future(cls):
 		thread = a.Thread()
 		thread.start()
 
 		try:
 			pending = thread.run(asyncio.Future)
-			assert thread.run(pow, 2, 3).result(timeout=5) == 8
+			assert thread.run(pow, 2, 3).get_result(timeout=5) == 8
 		finally:
 			thread.stop()
 
-		assert pending.cancelled()
+		assert pending.status == a.Future.CANCELLED
 
 	# Execute on the real main OS thread and preserve its identity.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_main(
-		cls
-	):
+	def test_main(cls):
 		thread  = a.Thread.get_main()
 		stopper = NativeThread(target=thread.stop)
 		assert thread is a.Thread.get_main()
 
 		try:
 			a.Thread(main_thread())
-		except ValueError:
+		except TypeError:
 			assert True
 		else:
 			assert False, 'A second main Thread was created'
@@ -347,3 +332,76 @@ class TestThread(a.Tester):
 		thread.start()
 		stopper.join(timeout=5)
 		assert not stopper.is_alive()
+
+	# Return a native task from two separate submitted invocations.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _get_native_task(shared, release):
+		if not shared:
+			shared.append(asyncio.create_task(release.aget_result()))
+
+		return shared[0]
+
+	# Reject a second ownership claim without cancelling the first operation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_native_ownership(cls):
+		thread  = a.Thread()
+		release = a.Future()
+		shared  = []
+		thread.start()
+
+		try:
+			first  = thread.run(cls._get_native_task, shared, release)
+			second = thread.run(cls._get_native_task, shared, release)
+
+			try:
+				second.get_result(timeout=5)
+			except RuntimeError as error:
+				assert str(error) == 'Native execution already has an owner'
+			else:
+				assert False, 'Two operations own the same Task'
+
+			assert second.status == a.Future.FAILED
+			assert first.status == a.Future.ENGAGED
+			assert second.cancel() is None
+			release.set_result(19)
+			assert first.get_result(timeout=5) == 19
+		finally:
+			if not release.is_done():
+				release.set_result(None)
+
+			thread.stop()
+
+	# Exercise current-loop work without starting or stopping its external owner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _borrowed_loop(cls):
+		thread = a.Thread.get_current()
+
+		try:
+			thread.start()
+		except RuntimeError:
+			assert a.Thread.get_current() is thread
+		else:
+			assert False, 'Nested start replaced the running loop'
+
+		assert await thread.run(get_ident).aget_result(timeout=5) == get_ident()
+		assert await thread.run(cls._identify).aget_result(timeout=5) == get_ident()
+
+		called = Event()
+		future = thread.run(called.set, delay=60)
+		await future.acancel()
+		assert future.status == a.Future.CANCELLED
+		assert not called.is_set()
+
+		started = monotonic()
+		assert await thread.run(monotonic, delay=0.01).aget_result(timeout=5) >= started + 0.01
+		assert await thread.run(pow, 2, 3).aget_result(timeout=5) == 8
+
+	# Verify that local submissions respect the foreign event loop's identity.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_borrowed_loop(cls):
+		with ThreadPoolExecutor(max_workers=1) as executor:
+			executor.submit(asyncio.run, cls._borrowed_loop()).result(timeout=15)
