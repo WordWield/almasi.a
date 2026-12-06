@@ -160,7 +160,7 @@ class Thread:
 		try:
 			task = asyncio.ensure_future(value, loop=asyncio.get_running_loop())
 		except BaseException as error:
-			if iscoroutine(value):
+			if iscoroutine(value) and getcoroutinestate(value) == CORO_CREATED:
 				value.close()
 
 			with self._lock:
@@ -213,7 +213,7 @@ class Thread:
 	# Admit a fresh coroutine on the calling loop for group composition.
 	# ----------------------------------------------------------------------
 	def _admit_coroutine(self, coroutine):
-		future = Future.__create_engaged__(self)
+		future = Future.__create_engaged__(self, self._lock)
 		with self._lock:
 			self._operations[future] = None
 
@@ -321,7 +321,7 @@ class Thread:
 						if self._loop is None:
 							self._loop = self._runner.get_loop()
 
-						future = Future.__create_engaged__(self)
+						future = Future.__create_engaged__(self, self._lock)
 						deadline = self._loop.time() + delay if delay else None
 						schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
 						self._operations[future] = schedule(self._execute, future, operation, args, kwargs, deadline)

@@ -371,3 +371,42 @@ class TestFuture(a.Tester):
 			asyncio.run(cls._check_cancel_outcomes(thread))
 		finally:
 			thread.stop()
+
+	# Verify independent synchronous observers on the same execution destination.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_shared_admission_lock(cls):
+		thread  = a.Thread()
+		release = Event()
+		entered = Event()
+		thread.start()
+
+		try:
+			future = thread.run(cls._block, entered, release)
+			assert entered.wait(5)
+			barrier = Barrier(3)
+			errors  = []
+			observers = [NativeThread(target=cls._run_observer, args=(future, barrier, errors)) for _ in range(2)]
+
+			for observer in observers:
+				observer.start()
+
+			barrier.wait(timeout=5)
+			try:
+				future.get_result(timeout=0.001)
+			except TimeoutError:
+				assert future.status == a.Future.ENGAGED
+			else:
+				assert False, 'Unfinished execution returned early'
+			finally:
+				release.set()
+
+			for observer in observers:
+				observer.join(timeout=5)
+				assert not observer.is_alive()
+
+			assert not errors
+			assert future.get_result(timeout=5) == 42
+		finally:
+			release.set()
+			thread.stop()

@@ -25,7 +25,7 @@ class Future:
 
 	_terminal = frozenset((CANCELLED, FAILED, SUCCEEDED))  # Immutable outcome states.
 
-	_lock      = None  # Serializes lifecycle publication and observer registration.
+	_lock      = None  # Independent or owner-shared lifecycle and observation lock.
 	_condition = None  # Allocated only when a synchronous consumer must wait.
 	_status    = None  # Sole authoritative lifecycle status.
 	_value     = None  # Terminal outcome or, while cancelling, the first cancellation reason.
@@ -42,28 +42,28 @@ class Future:
 		self._lock   = Lock()
 		self._status = self.FREE
 
-	# Create an admitted result with its owner before exposing it.
+	# Share the owner's admission lock so execution and outcome retire atomically.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def __create_engaged__(cls, owner):
-		future = cls()
+	def __create_engaged__(cls, owner, lock):
+		future         = cls.__new__(cls)
+		future._lock   = lock
 		future._owner  = owner
 		future._status = cls.ENGAGED
 		return future
 
-	# Publish the actual outcome only after owned execution has ended.
+	# Publish owned execution's actual outcome while its shared lock is held.
 	# ----------------------------------------------------------------------
 	def __finish_execution__(self, value=None, error=None):
-		with self._lock:
-			if self._status in (self.ENGAGED, self.CANCELLING):
-				if error is None:
-					self._publish(self.SUCCEEDED, value)
-				elif isinstance(error, asyncio.CancelledError):
-					self._publish(self.CANCELLED, self._value if self._value is not None else error)
-				else:
-					self._publish(self.FAILED, error)
+		if self._status in (self.ENGAGED, self.CANCELLING):
+			if error is None:
+				self._publish(self.SUCCEEDED, value)
+			elif isinstance(error, asyncio.CancelledError):
+				self._publish(self.CANCELLED, self._value if self._value is not None else error)
 			else:
-				raise RuntimeError('Future has no unfinished execution')
+				self._publish(self.FAILED, error)
+		else:
+			raise RuntimeError('Future has no unfinished execution')
 
 	# Observe terminal publication without giving the observer cancellation authority.
 	# ----------------------------------------------------------------------
@@ -110,17 +110,18 @@ class Future:
 	# ----------------------------------------------------------------------
 	def __request_cancel__(self, exception=None):
 		if exception is None or isinstance(exception, BaseException):
-			owner = None
-			with self._lock:
-				if self._status == self.FREE:
-					self._publish(self.CANCELLED, exception if exception is not None else asyncio.CancelledError())
-				elif self._status == self.ENGAGED:
-					self._value  = exception
-					self._status = self.CANCELLING
-					owner = self._owner
+			if not self.is_done():
+				owner = None
+				with self._lock:
+					if self._status == self.FREE:
+						self._publish(self.CANCELLED, exception if exception is not None else asyncio.CancelledError())
+					elif self._status == self.ENGAGED:
+						self._value  = exception
+						self._status = self.CANCELLING
+						owner        = self._owner
 
-			if owner is not None:
-				owner.__request_cancel__(self)
+				if owner is not None:
+					owner.__request_cancel__(self)
 		else:
 			raise TypeError('Cancellation reason must be an exception or None')
 
