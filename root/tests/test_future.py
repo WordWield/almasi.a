@@ -410,3 +410,34 @@ class TestFuture(a.Tester):
 		finally:
 			release.set()
 			thread.stop()
+
+	# Keep ownership of a coroutine even before its first scheduled step.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _group_ownership():
+		ready   = a.Future()
+		release = a.Future()
+		ready.set_result(None)
+		coroutine = release.aget_result()
+
+		done, pending = await a.await_first(ready, coroutine)
+		assert done == {ready}
+		assert len(pending) == 1
+		future = next(iter(pending))
+
+		try:
+			await a.await_all(coroutine)
+		except TypeError:
+			assert not future.is_done()
+		else:
+			assert False, 'An already admitted coroutine was submitted again'
+		finally:
+			release.set_result(17)
+
+		assert await future.aget_result(timeout=5) == 17
+
+	# Verify a borrowed loop retains the coroutine after its group observer returns.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_group_ownership(cls):
+		asyncio.run(cls._group_ownership())

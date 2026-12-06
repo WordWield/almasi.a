@@ -56,10 +56,9 @@ class Thread:
 
 			self._finish(future, error=asyncio.CancelledError())
 		elif isinstance(item, asyncio.Future):
-			if current_thread() is self._thread:
-				self._cancel_native(item)
-			else:
-				item.get_loop().call_soon_threadsafe(self._cancel_native, item)
+			loop     = item.get_loop()
+			schedule = loop.call_soon if current_thread() is self._thread else loop.call_soon_threadsafe
+			schedule(self._cancel_native, item)
 
 	# Detect direct self-wait on the executing callable or task.
 	# ----------------------------------------------------------------------
@@ -115,18 +114,21 @@ class Thread:
 				finally:
 					with self._lock:
 						self._state = 'stopping'
-						operations = tuple(self._operations)
+						operations = tuple(future for future, item in self._operations.items()
+							if not isinstance(item, asyncio.Future) or item.get_loop() is self._loop)
 
 					for future in operations:
 						future.__request_cancel__()
 
-					tasks = asyncio.all_tasks(self._loop)
 					with self._lock:
-						tasks.update(item for item in self._operations.values() if isinstance(item, asyncio.Future))
+						owned = {item for item in self._operations.values()
+							if isinstance(item, asyncio.Future) and item.get_loop() is self._loop}
 
-					for task in tasks:
+					other = asyncio.all_tasks(self._loop) - owned
+					for task in other:
 						self._cancel_native(task)
 
+					tasks = owned | other
 					if tasks:
 						self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
 		finally:
@@ -148,8 +150,12 @@ class Thread:
 	# Transfer a native awaitable's terminal outcome to its canonical handle.
 	# ----------------------------------------------------------------------
 	def _publish(self, future, task):
-		error = asyncio.CancelledError() if task.cancelled() else task.exception()
-		value = task.result() if error is None else None
+		value = error = None
+		try:
+			value = task.result()
+		except BaseException as failure:
+			error = failure
+
 		with self._lock:
 			self._finish(future, value, error)
 
@@ -157,7 +163,8 @@ class Thread:
 	# ----------------------------------------------------------------------
 	def _adopt(self, future, value):
 		try:
-			task = asyncio.ensure_future(value, loop=asyncio.get_running_loop())
+			loop = asyncio.get_running_loop()
+			task = loop.create_task(value) if iscoroutine(value) else asyncio.ensure_future(value, loop=loop)
 		except BaseException as error:
 			if iscoroutine(value) and getcoroutinestate(value) == CORO_CREATED:
 				value.close()
@@ -168,8 +175,10 @@ class Thread:
 			with self._lock:
 				self._operations[future] = task
 				task.add_done_callback(partial(self._publish, future))
-				if future.status == Future.CANCELLING:
-					self._cancel_native(task)
+				cancel = future.status == Future.CANCELLING
+
+			if cancel:
+				self._cancel_native(task)
 
 	# Claim queued work exactly once, deferring invocation until its deadline.
 	# ----------------------------------------------------------------------
@@ -229,8 +238,13 @@ class Thread:
 	# ----------------------------------------------------------------------
 	@staticmethod
 	async def _wait_group(operations, wait_all):
-		loop   = asyncio.get_running_loop()
-		unique = dict.fromkeys(operations)
+		loop       = asyncio.get_running_loop()
+		unique     = dict.fromkeys(operations)
+		coroutines = {item for item in unique if iscoroutine(item)}
+
+		# A scheduled coroutine may still be CREATED until its Task first runs.
+		if coroutines and any(task.get_coro() in coroutines for task in asyncio.all_tasks(loop)):
+			raise TypeError('A coroutine already belongs to a Task')
 
 		for operation in unique:
 			if isinstance(operation, Future):

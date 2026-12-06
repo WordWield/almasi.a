@@ -11,14 +11,17 @@
 
 import json
 
-from time import perf_counter_ns
+from concurrent.futures import ThreadPoolExecutor
+from threading          import Barrier
+from time               import perf_counter_ns
 
 from almasi import a
 
 
 class BenchmarkThread(a.Tester):
 
-	_count = 3000  # Operations per path, keeping the focused comparison brief.
+	_count     = 3000  # Operations per path, keeping the focused comparison brief.
+	_producers = 4     # Independent synchronous callers competing for one destination.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -59,6 +62,30 @@ class BenchmarkThread(a.Tester):
 			assert get_result(thread.run(operation), timeout=5) == 1
 		return (perf_counter_ns() - started) / cls._count / 1000
 
+	# Submit identical asynchronous calls from one competing producer.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _produce(cls, thread, barrier):
+		get_result = getattr(a.Future, 'get_result', None) or a.Future.result
+		barrier.wait(timeout=10)
+		for _ in range(cls._count // cls._producers):
+			assert get_result(thread.run(cls._await_value), timeout=5) == 1
+
+	# Measure aggregate throughput, excluding producer and destination startup.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _measure_contention(cls, thread):
+		barrier = Barrier(cls._producers + 1)
+		with ThreadPoolExecutor(max_workers=cls._producers) as executor:
+			workers = [executor.submit(cls._produce, thread, barrier) for _ in range(cls._producers)]
+			started = perf_counter_ns()
+			barrier.wait(timeout=10)
+
+			for worker in workers:
+				worker.result(timeout=30)
+
+		return (perf_counter_ns() - started) / cls._count / 1000
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -77,6 +104,7 @@ class BenchmarkThread(a.Tester):
 				get_result(thread.run(operation), timeout=5)
 				values['local ' + name]  = get_result(thread.run(cls._measure_local, thread, operation), timeout=30)
 				values['remote ' + name] = cls._measure_remote(thread, operation)
+			values['remote async contended'] = cls._measure_contention(thread)
 		finally:
 			thread.stop()
 
