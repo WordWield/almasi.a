@@ -32,7 +32,7 @@ class Thread:
 	_runner      = None   # Owns event loop creation and closure.
 	_lock        = None   # Serializes admission, withdrawal and execution claims.
 	_finished    = None   # Independent shutdown outcome for external observers.
-	_operations  = None   # Future to queued (loop, handle), executing None or native awaitable.
+	_operations  = None   # Future to queued handle, executing None, coroutine or native awaitable.
 	_state       = None   # Destination lifecycle, independent of operation outcomes.
 
 	# ======================================================================
@@ -81,6 +81,9 @@ class Thread:
 						result = True
 					elif isinstance(item, asyncio.Task):
 						result = asyncio.current_task(loop=item.get_loop()) is item
+					elif iscoroutine(item):
+						task   = asyncio.current_task()
+						result = task is not None and task.get_coro() is item
 
 		return result
 
@@ -91,10 +94,12 @@ class Thread:
 		loop   = self._get_local_loop()
 
 		if loop is not None:
-			task = asyncio.current_task(loop=loop)
+			task      = asyncio.current_task(loop=loop)
+			coroutine = task.get_coro() if task is not None else None
 
 			with self._lock:
-				future = next((future for future, item in self._operations.items() if item is task), None)
+				future = next((future for future, item in self._operations.items()
+					if item is task or (coroutine is not None and item is coroutine)), None)
 
 			if future is None and task is not None:
 				future = self._admit_awaitable(task)
@@ -187,10 +192,7 @@ class Thread:
 
 	# Transfer a native awaitable's terminal outcome to its canonical handle.
 	# ----------------------------------------------------------------------
-	def _publish(self, future, task, coroutine=None):
-		if coroutine is not None and getcoroutinestate(coroutine) == CORO_CREATED:
-			coroutine.close()
-
+	def _publish(self, future, task):
 		value = error = None
 		try:
 			value = task.result()
@@ -200,31 +202,28 @@ class Thread:
 		with self._lock:
 			self._finish(future, value, error)
 
-	# Establish execution identity before a custom factory can run user code eagerly.
+	# Give a generic awaitable a native coroutine identity when a factory needs one.
 	# ----------------------------------------------------------------------
-	async def _execute_awaitable(self, future, value):
-		with self._lock:
-			self._operations[future] = asyncio.current_task()
-
+	@staticmethod
+	async def _await_value(value):
 		return await value
 
 	# Record the awaitable before delivering a concurrent cancellation request.
 	# ----------------------------------------------------------------------
 	def _adopt(self, future, value):
-		coroutine = None
 		try:
 			loop = asyncio.get_running_loop()
-			if loop.get_task_factory() is not None and not asyncio.isfuture(value):
-				coroutine = value if iscoroutine(value) else None
-				value     = self._execute_awaitable(future, value)
+			if loop.get_task_factory() is not None and not isinstance(value, asyncio.Future):
+				if not iscoroutine(value):
+					value = self._await_value(value)
+
+				with self._lock:
+					self._operations[future] = value
 
 			task = loop.create_task(value) if iscoroutine(value) else asyncio.ensure_future(value, loop=loop)
 		except BaseException as error:
 			if iscoroutine(value) and getcoroutinestate(value) == CORO_CREATED:
 				value.close()
-
-			if coroutine is not None and getcoroutinestate(coroutine) == CORO_CREATED:
-				coroutine.close()
 
 			with self._lock:
 				self._finish(future, error=error)
@@ -233,7 +232,7 @@ class Thread:
 			with self._lock:
 				if not isinstance(value, asyncio.Future) or task not in self._operations.values():
 					self._operations[future] = task
-					task.add_done_callback(partial(self._publish, future, coroutine=coroutine) if coroutine is not None else partial(self._publish, future))
+					task.add_done_callback(partial(self._publish, future))
 					cancel = future.status == Future.CANCELLING
 				else:
 					self._finish(future, error=RuntimeError('Native execution already has an owner'))

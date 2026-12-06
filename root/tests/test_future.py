@@ -620,7 +620,13 @@ class TestFuture(a.Tester):
 		assert native.cancelled()
 		assert future.status == a.Future.CANCELLED
 
-	# Exercise canonical identity with default and eager Task creation.
+	# Preserve the original coroutine identity with a deferred custom factory.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _deferred_factory(loop, coroutine, **kwargs):
+		return asyncio.Task(coroutine, loop=loop, **kwargs)
+
+	# Exercise canonical identity with default and custom Task creation.
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _current_factory(cls):
@@ -629,14 +635,21 @@ class TestFuture(a.Tester):
 		await cls._current_callback()
 		await cls._cancel_current()
 
+		factory   = loop.get_task_factory()
+		factories = [cls._deferred_factory]
 		if hasattr(asyncio, 'eager_task_factory'):
-			factory = loop.get_task_factory()
-			loop.set_task_factory(asyncio.eager_task_factory)
-			try:
+			factories.append(asyncio.eager_task_factory)
+
+		try:
+			for selected in factories:
+				loop.set_task_factory(selected)
+				if selected is cls._deferred_factory:
+					await cls._group_ownership()
+
 				await cls._current_handles()
 				await cls._cancel_current()
-			finally:
-				loop.set_task_factory(factory)
+		finally:
+			loop.set_task_factory(factory)
 
 	# Verify the same handle for managed and lazily adopted native executions.
 	# ----------------------------------------------------------------------

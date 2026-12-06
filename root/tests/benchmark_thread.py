@@ -20,7 +20,7 @@ from almasi import a
 
 class BenchmarkThread(a.Tester):
 
-	_count     = 3000  # Operations per path, keeping the focused comparison brief.
+	_count     = 10000  # Operations per path to reduce scheduler measurement noise.
 	_producers = 4     # Independent synchronous callers competing for one destination.
 
 	# ======================================================================
