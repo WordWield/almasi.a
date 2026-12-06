@@ -210,7 +210,12 @@ Future:
   No timeout parameter. Status reports actual outcome, not intent.
 
 Thread:
-- `Thread()`: independent execution destination.
+- `Thread(daemon=False)`: independent execution destination. The owner approved
+  the optional boolean daemon parameter: a created worker with daemon=True
+  does not keep the interpreter alive. False remains the default. Adopted
+  native threads retain their existing daemon status. Explicit stop/astop
+  still drain work; daemon status alone does not guarantee cleanup. Resource
+  owners requiring cleanup must arrange it before interpreter finalization.
 - `get_main()`, `get_current()`: class methods returning canonical main
   and current destinations respectively.
 - `start()`: single-use start, preserving worker and adopted-thread behavior.

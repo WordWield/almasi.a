@@ -47,7 +47,12 @@ assert isinstance(future.get_result(), ValueError)
 
 ## Thread
 
-`Thread()` creates a destination without launching it. `get_main()`
+`Thread(daemon=False)` creates a destination without launching it. A created
+worker with `daemon=True` does not keep the Python process alive. The default
+is non-daemon. Adopted OS threads retain their native daemon status. Daemon
+workers have the same explicit `stop()` / `astop()` contract, but process exit
+alone does not drain their operations. Resource owners must explicitly stop
+them before interpreter finalization. `get_main()`
 returns the canonical main OS thread destination; `get_current()` returns
 the calling OS thread's canonical destination, adopting an external OS
 thread lazily. Neither getter starts a thread or allocates an event loop.

@@ -25,14 +25,15 @@ class Thread:
 	_main    = None     # Canonical destination for the process main thread.
 	_current = local()  # Canonical destination associated with each OS thread.
 
-	_owns_thread = None  # Whether shutdown must join a worker created here.
-	_loop       = None  # Owned event loop, allocated on demand.
-	_thread     = None  # Existing or created native OS thread.
-	_runner     = None  # Owns event loop creation and closure.
-	_lock       = None  # Serializes admission, withdrawal and execution claims.
-	_finished   = None  # Independent shutdown outcome for external observers.
-	_operations = None  # Future to queued (loop, handle), executing None or native awaitable.
-	_state      = None  # Destination lifecycle, independent of operation outcomes.
+	_owns_thread = None   # Whether shutdown must join a worker created here.
+	_daemon      = False  # Whether a created worker permits process exit.
+	_loop        = None   # Owned event loop, allocated on demand.
+	_thread      = None   # Existing or created native OS thread.
+	_runner      = None   # Owns event loop creation and closure.
+	_lock        = None   # Serializes admission, withdrawal and execution claims.
+	_finished    = None   # Independent shutdown outcome for external observers.
+	_operations  = None   # Future to queued (loop, handle), executing None or native awaitable.
+	_state       = None   # Destination lifecycle, independent of operation outcomes.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -40,8 +41,15 @@ class Thread:
 
 	# Create an independent worker destination without launching it.
 	# ----------------------------------------------------------------------
-	def __init__(self):
-		self._initialize(None)
+	def __init__(
+		self,
+		daemon: bool = False  # Allow process exit without waiting for this worker.
+	):
+		if isinstance(daemon, bool):
+			self._initialize(None)
+			self._daemon = daemon
+		else:
+			raise TypeError('Thread daemon must be bool')
 
 	# Withdraw queued work or request native cancellation under the shared lock.
 	# ----------------------------------------------------------------------
@@ -96,12 +104,12 @@ class Thread:
 	# ----------------------------------------------------------------------
 	def _initialize(self, thread):
 		self._owns_thread = thread is None
-		self._thread     = thread
-		self._runner     = asyncio.Runner(loop_factory=asyncio.new_event_loop)
-		self._lock       = Lock()
-		self._finished   = Future()
-		self._operations = {}
-		self._state      = 'new'
+		self._thread      = thread
+		self._runner      = asyncio.Runner(loop_factory=asyncio.new_event_loop)
+		self._lock        = Lock()
+		self._finished    = Future()
+		self._operations  = {}
+		self._state       = 'new'
 
 	# Run the loop and drain admitted work before closing it.
 	# ----------------------------------------------------------------------
@@ -115,7 +123,7 @@ class Thread:
 				finally:
 					with self._lock:
 						self._state = 'stopping'
-						operations = tuple(future for future, item in self._operations.items()
+						operations  = tuple(future for future, item in self._operations.items()
 							if self._is_owned_operation(item))
 
 					for future in operations:
@@ -209,7 +217,7 @@ class Thread:
 					self._operations[future] = loop, loop.call_at(deadline, self._execute, future, operation, args, kwargs, loop, None)
 				else:
 					self._operations[future] = None
-					claimed = True
+					claimed                  = True
 
 		if claimed:
 			value = error = None
@@ -350,7 +358,7 @@ class Thread:
 						self._state = 'started'
 
 						if self._thread is None:
-							self._thread = NativeThread(target=self._serve)
+							self._thread = NativeThread(target=self._serve, daemon=self._daemon)
 							self._thread.start()
 					else:
 						raise RuntimeError('An adopted Thread cannot start inside a running loop')
@@ -366,10 +374,10 @@ class Thread:
 	# ----------------------------------------------------------------------
 	def run(
 		self,
-		operation : Callable,  # Callable producing a value or awaitable.
-		*args,                 # Positional operation arguments.
-		delay     : float = 0, # Minimum delay before invocation.
-		**kwargs               # Keyword operation arguments.
+		operation : Callable,   # Callable producing a value or awaitable.
+		*args,                  # Positional operation arguments.
+		delay     : float = 0,  # Minimum delay before invocation.
+		**kwargs                # Keyword operation arguments.
 	) -> Future:
 		if callable(operation):
 			if isfinite(delay) and delay >= 0:
@@ -379,6 +387,7 @@ class Thread:
 						future   = Future.__create_engaged__(self, self._lock)
 						deadline = loop.time() + delay if delay else None
 						schedule = loop.call_soon if current_thread() is self._thread else loop.call_soon_threadsafe
+
 						self._operations[future] = loop, schedule(self._execute, future, operation, args, kwargs, loop, deadline)
 					else:
 						raise RuntimeError('Thread is stopping or stopped')
