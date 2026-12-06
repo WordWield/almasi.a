@@ -11,9 +11,10 @@
 
 import asyncio
 
-from functools import partial
-from threading import Event, Thread as NativeThread, get_ident, main_thread
-from time      import monotonic
+from concurrent.futures import ThreadPoolExecutor
+from functools          import partial
+from threading          import Event, Thread as NativeThread, get_ident, main_thread
+from time               import monotonic
 
 from almasi import a
 
@@ -402,4 +403,5 @@ class TestThread(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_borrowed_loop(cls):
-		asyncio.run(cls._borrowed_loop())
+		with ThreadPoolExecutor(max_workers=1) as executor:
+			executor.submit(asyncio.run, cls._borrowed_loop()).result(timeout=15)
