@@ -386,7 +386,7 @@ class Thread:
 
 		return thread
 
-	# Launch a worker loop or serve an adopted destination on its own thread.
+	# Start a new destination or leave an already running destination unchanged.
 	# ----------------------------------------------------------------------
 	def start(self) -> None:
 		with self._lock:
@@ -395,6 +395,7 @@ class Thread:
 					if self._thread is None or self._get_running_loop() is None:
 						self._loop  = self._loop or self._runner.get_loop()
 						self._state = 'started'
+						serve       = self._thread is not None
 
 						if self._thread is None:
 							self._thread = NativeThread(target=self._serve, daemon=self._daemon)
@@ -403,10 +404,12 @@ class Thread:
 						raise RuntimeError('An adopted Thread cannot start inside a running loop')
 				else:
 					raise RuntimeError('An adopted Thread must start on its own OS thread')
+			elif self._state == 'started':
+				serve = False
 			else:
 				raise RuntimeError('Thread has already started')
 
-		if current_thread() is self._thread:
+		if serve:
 			self._serve()
 
 	# Admit an operation and install cancellation authority before publication.

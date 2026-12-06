@@ -77,9 +77,12 @@ returns the canonical main OS thread destination; `get_current()` returns
 the calling OS thread's canonical destination, adopting an external OS
 thread lazily. Neither getter starts a thread or allocates an event loop.
 
-- `start()` is single-use. A created worker launches its owned loop and
-  returns; an adopted OS thread serves its own loop until shutdown. Do not
-  start an adopted destination from another OS thread or inside an already
+- `start()` launches a new destination once. A created worker launches its
+  owned loop and returns; an adopted OS thread serves its own loop until
+  shutdown. Repeated calls while started return immediately without
+  launching another loop, including calls from the destination itself.
+  A stopping or stopped destination cannot be restarted. The initial start
+  of an adopted destination must occur on its own OS thread outside a
   running event loop.
 - `run(operation, *args, delay=0, **kwargs)` returns an engaged Future.
   It accepts a callable returning a value or awaitable; work can be queued

@@ -218,7 +218,9 @@ Thread:
   owners requiring cleanup must arrange it before interpreter finalization.
 - `get_main()`, `get_current()`: class methods returning canonical main
   and current destinations respectively.
-- `start()`: single-use start, preserving worker and adopted-thread behavior.
+- `start()`: launch a new destination once; subsequent calls while started
+  are no-ops. Starting a stopping or stopped destination raises an error.
+  Preserve worker and adopted-thread behavior on initial start.
 - `run(operation, *args, delay=0, **kwargs)`: admit callable and return
   its Future, preserving pre-start admission, finite nonnegative delay,
   thread affinity, and direct synchronous execution.
