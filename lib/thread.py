@@ -31,7 +31,7 @@ class Thread:
 	_runner     = None  # Owns event loop creation and closure.
 	_lock       = None  # Serializes admission, withdrawal and execution claims.
 	_finished   = None  # Independent shutdown outcome for external observers.
-	_operations = None  # Admitted Future to queued Handle, running sync None or awaitable.
+	_operations = None  # Future to queued (loop, handle), executing None or native awaitable.
 	_state      = None  # Destination lifecycle, independent of operation outcomes.
 
 	# ======================================================================
@@ -48,11 +48,12 @@ class Thread:
 	def __request_cancel__(self, future):
 		item = self._operations[future]
 
-		if isinstance(item, asyncio.Handle):
-			if self._state == 'new' or current_thread() is self._thread:
-				item.cancel()
+		if isinstance(item, tuple):
+			loop, handle = item
+			if not loop.is_running() or current_thread() is self._thread:
+				handle.cancel()
 			else:
-				self._loop.call_soon_threadsafe(item.cancel)
+				loop.call_soon_threadsafe(handle.cancel)
 
 			self._finish(future, error=asyncio.CancelledError())
 		elif isinstance(item, asyncio.Future):
@@ -115,7 +116,7 @@ class Thread:
 					with self._lock:
 						self._state = 'stopping'
 						operations = tuple(future for future, item in self._operations.items()
-							if not isinstance(item, asyncio.Future) or item.get_loop() is self._loop)
+							if self._is_owned_operation(item))
 
 					for future in operations:
 						future.__request_cancel__()
@@ -133,6 +134,18 @@ class Thread:
 						self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
 		finally:
 			self._finished.set_result(None)
+
+	# Distinguish our loop's operations from those on externally served loops.
+	# ----------------------------------------------------------------------
+	def _is_owned_operation(self, item):
+		if isinstance(item, tuple):
+			result = item[0] is self._loop
+		elif isinstance(item, asyncio.Future):
+			result = item.get_loop() is self._loop
+		else:
+			result = True
+
+		return result
 
 	# Request cancellation only once on the native execution loop.
 	# ----------------------------------------------------------------------
@@ -172,24 +185,28 @@ class Thread:
 			with self._lock:
 				self._finish(future, error=error)
 		else:
+			cancel = False
 			with self._lock:
-				self._operations[future] = task
-				task.add_done_callback(partial(self._publish, future))
-				cancel = future.status == Future.CANCELLING
+				if not isinstance(value, asyncio.Future) or task not in self._operations.values():
+					self._operations[future] = task
+					task.add_done_callback(partial(self._publish, future))
+					cancel = future.status == Future.CANCELLING
+				else:
+					self._finish(future, error=RuntimeError('Native execution already has an owner'))
 
 			if cancel:
 				self._cancel_native(task)
 
 	# Claim queued work exactly once, deferring invocation until its deadline.
 	# ----------------------------------------------------------------------
-	def _execute(self, future, operation, args, kwargs, deadline):
+	def _execute(self, future, operation, args, kwargs, loop, deadline):
 		claimed = False
 		with self._lock:
 			if future in self._operations:
-				if self._state != 'started':
+				if loop is self._loop and self._state != 'started':
 					self._finish(future, error=asyncio.CancelledError())
-				elif deadline is not None and deadline > self._loop.time():
-					self._operations[future] = self._loop.call_at(deadline, self._execute, future, operation, args, kwargs, None)
+				elif deadline is not None and deadline > loop.time():
+					self._operations[future] = loop, loop.call_at(deadline, self._execute, future, operation, args, kwargs, loop, None)
 				else:
 					self._operations[future] = None
 					claimed = True
@@ -206,6 +223,30 @@ class Thread:
 			else:
 				with self._lock:
 					self._finish(future, value, error)
+
+	# Obtain the local running loop without taking ownership of its lifetime.
+	# ----------------------------------------------------------------------
+	def _get_local_loop(self):
+		loop = None
+		if current_thread() is self._thread:
+			try:
+				loop = asyncio.get_running_loop()
+			except RuntimeError:
+				loop = None
+
+		return loop
+
+	# Select the execution loop while holding the admission lock.
+	# ----------------------------------------------------------------------
+	def _get_submission_loop(self):
+		loop = self._get_local_loop()
+		if loop is None:
+			if self._loop is None:
+				self._loop = self._runner.get_loop()
+
+			loop = self._loop
+
+		return loop
 
 	# Stop admission immediately; let the destination drain its owned work.
 	# ----------------------------------------------------------------------
@@ -304,12 +345,15 @@ class Thread:
 		with self._lock:
 			if self._state == 'new':
 				if self._thread is None or current_thread() is self._thread:
-					self._loop  = self._loop or self._runner.get_loop()
-					self._state = 'started'
+					if self._get_local_loop() is None:
+						self._loop  = self._loop or self._runner.get_loop()
+						self._state = 'started'
 
-					if self._thread is None:
-						self._thread = NativeThread(target=self._serve)
-						self._thread.start()
+						if self._thread is None:
+							self._thread = NativeThread(target=self._serve)
+							self._thread.start()
+					else:
+						raise RuntimeError('An adopted Thread cannot start inside a running loop')
 				else:
 					raise RuntimeError('An adopted Thread must start on its own OS thread')
 			else:
@@ -331,13 +375,11 @@ class Thread:
 			if isfinite(delay) and delay >= 0:
 				with self._lock:
 					if self._state in ('new', 'started'):
-						if self._loop is None:
-							self._loop = self._runner.get_loop()
-
-						future = Future.__create_engaged__(self, self._lock)
-						deadline = self._loop.time() + delay if delay else None
-						schedule = self._loop.call_soon if current_thread() is self._thread else self._loop.call_soon_threadsafe
-						self._operations[future] = schedule(self._execute, future, operation, args, kwargs, deadline)
+						loop     = self._get_submission_loop()
+						future   = Future.__create_engaged__(self, self._lock)
+						deadline = loop.time() + delay if delay else None
+						schedule = loop.call_soon if current_thread() is self._thread else loop.call_soon_threadsafe
+						self._operations[future] = loop, schedule(self._execute, future, operation, args, kwargs, loop, deadline)
 					else:
 						raise RuntimeError('Thread is stopping or stopped')
 			else:

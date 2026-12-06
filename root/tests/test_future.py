@@ -441,3 +441,85 @@ class TestFuture(a.Tester):
 	@classmethod
 	def test_group_ownership(cls):
 		asyncio.run(cls._group_ownership())
+
+	# Check the cancellation reason and immutable independent outcomes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_terminal_contract(cls):
+		future = a.Future()
+		reason = ValueError('cancel reason')
+		assert future.status == a.Future.FREE
+		assert future.cancel(reason) is None
+		assert future.status == a.Future.CANCELLED
+		assert future.cancel(RuntimeError('later reason')) is None
+
+		try:
+			future.get_result()
+		except ValueError as error:
+			assert error is reason
+		else:
+			assert False, 'Cancellation reason was lost'
+
+		try:
+			future.set_result(1)
+		except RuntimeError:
+			assert future.status == a.Future.CANCELLED
+		else:
+			assert False, 'Terminal outcome changed'
+
+		try:
+			future.status = a.Future.FREE
+		except AttributeError:
+			assert future.is_done()
+		else:
+			assert False, 'Status is writable'
+
+	# Verify cancellation of individual waiting leaves the producer alive.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _individual_observer():
+		future = a.Future()
+		first  = asyncio.create_task(future.aget_result())
+		second = asyncio.create_task(future.aget_result())
+		await asyncio.sleep(0)
+		first.cancel()
+		await asyncio.gather(first, return_exceptions=True)
+		assert future.status == a.Future.FREE
+		future.set_result(25)
+		assert await second == 25
+
+	# Preserve independent result observation on the same event loop.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_individual_observer(cls):
+		asyncio.run(cls._individual_observer())
+
+	# Reject direct waiting on or cancelling one's own execution.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _self_wait(holder):
+		future = await holder.aget_result()
+		for operation in (future.aget_result(), future.acancel()):
+			try:
+				await operation
+			except RuntimeError:
+				assert future.status == a.Future.ENGAGED
+			else:
+				assert False, 'Operation waited on its own completion'
+
+		return 33
+
+	# Preserve execution after a direct self-wait is rejected.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_self_wait(cls):
+		thread = a.Thread()
+		holder = a.Future()
+		thread.start()
+
+		try:
+			future = thread.run(cls._self_wait, holder)
+			holder.set_result(future)
+			assert future.get_result(timeout=5) == 33
+		finally:
+			thread.stop()

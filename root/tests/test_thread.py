@@ -331,3 +331,75 @@ class TestThread(a.Tester):
 		thread.start()
 		stopper.join(timeout=5)
 		assert not stopper.is_alive()
+
+	# Return a native task from two separate submitted invocations.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _get_native_task(shared, release):
+		if not shared:
+			shared.append(asyncio.create_task(release.aget_result()))
+
+		return shared[0]
+
+	# Reject a second ownership claim without cancelling the first operation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_native_ownership(cls):
+		thread  = a.Thread()
+		release = a.Future()
+		shared  = []
+		thread.start()
+
+		try:
+			first  = thread.run(cls._get_native_task, shared, release)
+			second = thread.run(cls._get_native_task, shared, release)
+
+			try:
+				second.get_result(timeout=5)
+			except RuntimeError as error:
+				assert str(error) == 'Native execution already has an owner'
+			else:
+				assert False, 'Two operations own the same Task'
+
+			assert second.status == a.Future.FAILED
+			assert first.status == a.Future.ENGAGED
+			assert second.cancel() is None
+			release.set_result(19)
+			assert first.get_result(timeout=5) == 19
+		finally:
+			if not release.is_done():
+				release.set_result(None)
+
+			thread.stop()
+
+	# Exercise current-loop work without starting or stopping its external owner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _borrowed_loop(cls):
+		thread = a.Thread.get_current()
+
+		try:
+			thread.start()
+		except RuntimeError:
+			assert a.Thread.get_current() is thread
+		else:
+			assert False, 'Nested start replaced the running loop'
+
+		assert await thread.run(get_ident).aget_result(timeout=5) == get_ident()
+		assert await thread.run(cls._identify).aget_result(timeout=5) == get_ident()
+
+		called = Event()
+		future = thread.run(called.set, delay=60)
+		await future.acancel()
+		assert future.status == a.Future.CANCELLED
+		assert not called.is_set()
+
+		started = monotonic()
+		assert await thread.run(monotonic, delay=0.01).aget_result(timeout=5) >= started + 0.01
+		assert await thread.run(pow, 2, 3).aget_result(timeout=5) == 8
+
+	# Verify that local submissions respect the foreign event loop's identity.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_borrowed_loop(cls):
+		asyncio.run(cls._borrowed_loop())
