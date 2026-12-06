@@ -1,7 +1,7 @@
 # Architecture: Thread and Future
 
 The owner-approved public contract is defined by
-[invariants.async.md](invariants.async.md), I1-I10. Thread owns execution
+[invariants.async.md](invariants.async.md), I1-I11. Thread owns execution
 admission and termination; Future owns one immutable terminal outcome and
 independent observation. Neither consumer needs to use asyncio directly.
 
@@ -60,9 +60,9 @@ assert isinstance(future.get_result(), ValueError)
 from almasi import a
 
 async def operation():
-    current = a.Future.get_current()
-    assert current is a.Future.get_current()
-    return 1
+	current = a.Future.get_current()
+	assert current is a.Future.get_current()
+	return 1
 ```
 
 ## Thread
@@ -103,9 +103,9 @@ loop, including pre-start queuing. Use a managed Thread for cross-thread
 scheduling; do not assume a foreign loop is a remotely started destination.
 
 A returned native Future/Task on the destination loop transfers execution
-ownership to the submitted operation while active. Two active submissions
-cannot claim the same native handle; the second fails without cancelling
-the first. A raw coroutine must be fresh and exclusively transferred, not
+ownership to the submitted operation while active. A native Task already
+associated with an engaged Future (including by get_current()) cannot be
+claimed by another submission; the second fails without cancelling the first. A raw coroutine must be fresh and exclusively transferred, not
 already submitted to another Task or loop. Generic awaitables must obey
 their native execution and cleanup contract. Explicitly supplied native
 handles in group waiting are observed, not adopted.
@@ -166,7 +166,9 @@ allocated only when needed; ready results do not allocate observers.
 Direct synchronous execution creates no Task.
 
 Normal native coroutines use the destination loop's create_task; generic
-awaitables use native adaptation. Cancellation delivery and execution run
+awaitables use native adaptation. With a custom task factory, the original
+coroutine temporarily supplies execution identity before Task creation
+returns, so eager execution cannot create a second handle. Cancellation delivery and execution run
 outside the admission lock. Native callbacks belong to their owning loop.
 Thread's asyncio.Runner owns closure of its managed loop and its native
 shutdown. External loop lifetimes remain external.

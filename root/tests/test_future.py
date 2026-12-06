@@ -12,6 +12,7 @@
 import asyncio
 
 from threading import Barrier, Event, Thread as NativeThread
+from types     import coroutine
 
 from almasi import a
 
@@ -620,6 +621,52 @@ class TestFuture(a.Tester):
 		assert native.cancelled()
 		assert future.status == a.Future.CANCELLED
 
+	# Return an immediate result from a Task that may finish during creation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current_immediate():
+		return a.Future.get_current()
+
+	# Preserve the handle through the native generic awaitable protocol.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	@coroutine
+	def _current_generic():
+		return (yield from TestFuture._current().__await__())
+
+	# Report an adopted Task's failure through both native and Core handles.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current_failure(entered, error):
+		entered.set_result(a.Future.get_current())
+		raise error
+
+	# Verify outcomes for immediate, generic and failing native executions.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_outcomes(cls):
+		thread = a.Thread.get_current()
+		future = thread.run(cls._current_immediate)
+		assert await future.aget_result(timeout=5) is future
+
+		future = thread.run(cls._current_generic)
+		assert await future.aget_result(timeout=5) is future
+
+		entered = a.Future()
+		error   = ValueError('native failure')
+		native  = asyncio.create_task(cls._current_failure(entered, error))
+		future  = await entered.aget_result(timeout=5)
+		assert await a.await_all(native, future) == ({native, future}, set())
+		assert future.status == a.Future.FAILED
+		assert native.exception() is error
+
+		try:
+			future.get_result()
+		except ValueError as failure:
+			assert failure is error
+		else:
+			assert False, 'Native failure was lost'
+
 	# Preserve the original coroutine identity with a deferred custom factory.
 	# ----------------------------------------------------------------------
 	@staticmethod
@@ -634,6 +681,7 @@ class TestFuture(a.Tester):
 		await cls._current_handles()
 		await cls._current_callback()
 		await cls._cancel_current()
+		await cls._current_outcomes()
 
 		factory   = loop.get_task_factory()
 		factories = [cls._deferred_factory]
@@ -648,6 +696,7 @@ class TestFuture(a.Tester):
 
 				await cls._current_handles()
 				await cls._cancel_current()
+				await cls._current_outcomes()
 		finally:
 			loop.set_task_factory(factory)
 

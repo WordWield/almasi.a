@@ -204,7 +204,14 @@ class Future:
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def get_current() -> 'Future | None':
-		return almasi.a.Thread.get_current().__get_current_future__()
+		try:
+			loop = asyncio.get_running_loop()
+		except RuntimeError:
+			future = None
+		else:
+			future = almasi.a.Thread.get_current().__get_current_future__(loop)
+
+		return future
 
 	@property
 	def status(self):
