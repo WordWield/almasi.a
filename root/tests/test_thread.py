@@ -10,10 +10,12 @@
 # ==============================================================================
 
 import asyncio
+import sys
 
 from concurrent.futures import ThreadPoolExecutor
 from functools          import partial
-from threading          import Event, Thread as NativeThread, get_ident, main_thread
+from threading          import Event, Thread as NativeThread, get_ident, main_thread, current_thread
+from subprocess         import run
 from time               import monotonic
 
 from almasi import a
@@ -114,6 +116,36 @@ class TestThread(a.Tester):
 			assert thread.run(a.Thread.get_current).get_result(timeout=5) is thread
 		finally:
 			thread.stop()
+
+	# Preserve explicit worker shutdown while allowing daemon-only process exit.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_daemon(cls):
+		for daemon in (False, True):
+			thread  = a.Thread(daemon=daemon)
+			entered = Event()
+			cleaned = Event()
+			thread.start()
+
+			try:
+				assert thread.run(current_thread).get_result(timeout=5).daemon is daemon
+				active = thread.run(cls._wait, entered, cleaned)
+				assert entered.wait(5)
+			finally:
+				thread.stop()
+
+			assert cleaned.is_set()
+			assert active.status == a.Future.CANCELLED
+
+		completed = run([sys.executable, '-c', '''
+from almasi import a
+
+worker = a.Thread(daemon=True)
+worker.start()
+assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
+'''], capture_output=True, text=True, timeout=15)
+
+		assert completed.returncode == 0, completed.stderr
 
 	# Serve and stop an existing Python thread through its canonical wrapper.
 	# ----------------------------------------------------------------------
