@@ -41,6 +41,7 @@ jobs:
     runs-on: self-hosted
     strategy:
       fail-fast: false
+      max-parallel: ${{ (inputs.baseline_ref != '' || contains(github.event.pull_request.labels.*.name, 'benchmark-thread')) && 1 || 2 }}
       matrix:
         python-version: ['3.11', '3.13']
 
@@ -109,7 +110,7 @@ jobs:
           shutil.copyfile(os.path.join(workspace, 'core/root/tests/benchmark_thread.py'), os.path.join(before, 'almasi.a/root/tests/benchmark_thread.py'))
 
           samples = {'before': [], 'after': []}
-          for round_index in range(5):
+          for round_index in range(9):
               order = ('before', 'after') if round_index % 2 == 0 else ('after', 'before')
               for revision in order:
                   environment = dict(os.environ, ALMASI_PATH=before if revision == 'before' else root)
@@ -120,7 +121,8 @@ jobs:
           for case in samples['before'][0]:
               previous = statistics.median(sample[case] for sample in samples['before'])
               current = statistics.median(sample[case] for sample in samples['after'])
-              print(f'{case}: {previous:.3f} -> {current:.3f} us/op ({(current / previous - 1) * 100:+.2f}%)', flush=True)
+              paired = statistics.median((after[case] / before[case] - 1) * 100 for before, after in zip(samples['before'], samples['after']))
+              print(f'{case}: {previous:.3f} -> {current:.3f} us/op ({(current / previous - 1) * 100:+.2f}%; paired {paired:+.2f}%)', flush=True)
           print('THREAD_SAMPLES ' + json.dumps(samples), flush=True)
           PY
 

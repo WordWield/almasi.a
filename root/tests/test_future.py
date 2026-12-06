@@ -12,6 +12,7 @@
 import asyncio
 
 from threading import Barrier, Event, Thread as NativeThread
+from types     import coroutine
 
 from almasi import a
 
@@ -521,5 +522,198 @@ class TestFuture(a.Tester):
 			future = thread.run(cls._self_wait, holder)
 			holder.set_result(future)
 			assert future.get_result(timeout=5) == 33
+		finally:
+			thread.stop()
+
+	# Obtain the same handle from within an asynchronous operation and its caller.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current():
+		future = a.Future.get_current()
+		assert future is not None
+		assert future is a.Future.get_current()
+		assert future.status == a.Future.ENGAGED
+
+		for operation in (future.aget_result(), future.acancel()):
+			try:
+				await operation
+			except RuntimeError:
+				assert future.status == a.Future.ENGAGED
+			else:
+				assert False, 'The current Future accepted a self-wait'
+
+		await asyncio.sleep(0)
+		assert future is a.Future.get_current()
+		return future
+
+	# Preserve native Task identity, group admission and synchronous execution.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_handles(cls):
+		thread = a.Thread.get_current()
+		parent = a.Future.get_current()
+		assert parent is not None
+
+		native = asyncio.create_task(cls._current())
+		future = await native
+		assert future is not parent
+		assert await future.aget_result(timeout=5) is future
+		assert a.Future.get_current() is parent
+
+		future = thread.run(cls._current)
+		assert await future.aget_result(timeout=5) is future
+
+		future = thread.run(a.Future.get_current)
+		assert await future.aget_result(timeout=5) is future
+
+		done, pending = await a.await_all(cls._current())
+		assert not pending and len(done) == 1
+		future = next(iter(done))
+		assert future.get_result() is future
+
+		assert a.Future.get_current() is parent
+
+	# Verify that an unmanaged synchronous callback does not adopt queued work.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_callback(cls):
+		loop = asyncio.get_running_loop()
+		seen = loop.create_future()
+		loop.call_soon(cls._record_current, seen)
+		assert await seen is None
+
+	# Publish the callback's current execution, if any.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _record_current(seen):
+		seen.set_result(a.Future.get_current())
+
+	# Publish the adopted handle before blocking and preserve cleanup.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current_cleanup(entered, cleaning, release):
+		entered.set_result(a.Future.get_current())
+		try:
+			await asyncio.Future()
+		finally:
+			cleaning.set_result(None)
+			await release.aget_result()
+
+	# Cancel an adopted native Task and wait for its actual cleanup.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_current(cls):
+		entered  = a.Future()
+		cleaning = a.Future()
+		release  = a.Future()
+		native   = asyncio.create_task(cls._current_cleanup(entered, cleaning, release))
+		future   = await entered.aget_result(timeout=5)
+
+		try:
+			cancel = asyncio.create_task(future.acancel())
+			await cleaning.aget_result(timeout=5)
+			assert future.status == a.Future.CANCELLING
+			assert not native.done() and not cancel.done()
+		finally:
+			release.set_result(None)
+
+		await asyncio.wait_for(cancel, 5)
+		assert native.cancelled()
+		assert future.status == a.Future.CANCELLED
+
+	# Return an immediate result from a Task that may finish during creation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current_immediate():
+		return a.Future.get_current()
+
+	# Preserve the handle through the native generic awaitable protocol.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	@coroutine
+	def _current_generic():
+		return (yield from TestFuture._current().__await__())
+
+	# Report an adopted Task's failure through both native and Core handles.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current_failure(entered, error):
+		entered.set_result(a.Future.get_current())
+		raise error
+
+	# Verify outcomes for immediate, generic and failing native executions.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_outcomes(cls):
+		thread = a.Thread.get_current()
+		future = thread.run(cls._current_immediate)
+		assert await future.aget_result(timeout=5) is future
+
+		future = thread.run(cls._current_generic)
+		assert await future.aget_result(timeout=5) is future
+
+		entered = a.Future()
+		error   = ValueError('native failure')
+		native  = asyncio.create_task(cls._current_failure(entered, error))
+		future  = await entered.aget_result(timeout=5)
+		assert await a.await_all(native, future) == ({native, future}, set())
+		assert future.status == a.Future.FAILED
+		assert native.exception() is error
+
+		try:
+			future.get_result()
+		except ValueError as failure:
+			assert failure is error
+		else:
+			assert False, 'Native failure was lost'
+
+	# Preserve the original coroutine identity with a deferred custom factory.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _deferred_factory(loop, coroutine, **kwargs):
+		return asyncio.Task(coroutine, loop=loop, **kwargs)
+
+	# Exercise canonical identity with default and custom Task creation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_factory(cls):
+		loop = asyncio.get_running_loop()
+		await cls._current_handles()
+		await cls._current_callback()
+		await cls._cancel_current()
+		await cls._current_outcomes()
+
+		factory   = loop.get_task_factory()
+		factories = [cls._deferred_factory]
+		if hasattr(asyncio, 'eager_task_factory'):
+			factories.append(asyncio.eager_task_factory)
+
+		try:
+			for selected in factories:
+				loop.set_task_factory(selected)
+				if selected is cls._deferred_factory:
+					await cls._group_ownership()
+
+				await cls._current_handles()
+				await cls._cancel_current()
+				await cls._current_outcomes()
+		finally:
+			loop.set_task_factory(factory)
+
+	# Verify the same handle for managed and lazily adopted native executions.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_current_execution(cls):
+		assert a.Future.get_current() is None
+		asyncio.run(cls._current_factory())
+		assert a.Future.get_current() is None
+
+		thread = a.Thread()
+		thread.start()
+		try:
+			future = thread.run(cls._current)
+			assert future.get_result(timeout=5) is future
+			future = thread.run(a.Future.get_current)
+			assert future.get_result(timeout=5) is future
 		finally:
 			thread.stop()

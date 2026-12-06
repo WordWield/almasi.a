@@ -32,7 +32,7 @@ class Thread:
 	_runner      = None   # Owns event loop creation and closure.
 	_lock        = None   # Serializes admission, withdrawal and execution claims.
 	_finished    = None   # Independent shutdown outcome for external observers.
-	_operations  = None   # Future to queued (loop, handle), executing None or native awaitable.
+	_operations  = None   # Future to queued handle, executing None, coroutine or native awaitable.
 	_state       = None   # Destination lifecycle, independent of operation outcomes.
 
 	# ======================================================================
@@ -75,14 +75,35 @@ class Thread:
 		result = False
 		if current_thread() is self._thread:
 			with self._lock:
-				if future in self._operations:
-					item = self._operations[future]
-					if item is None:
-						result = True
-					elif isinstance(item, asyncio.Task):
+				item = self._operations.get(future, self)
+				if item is None:
+					result = asyncio.current_task() is None
+				elif type(item) is not tuple:
+					if isinstance(item, asyncio.Task):
 						result = asyncio.current_task(loop=item.get_loop()) is item
+					elif iscoroutine(item):
+						task   = asyncio.current_task()
+						result = task is not None and task.get_coro() is item
 
 		return result
+
+	# Return the current execution's handle, admitting an external Task on demand.
+	# ----------------------------------------------------------------------
+	def __get_current_future__(self, loop):
+		future    = None
+		task      = asyncio.current_task(loop=loop)
+		coroutine = task.get_coro() if task is not None else None
+
+		with self._lock:
+			for candidate, item in self._operations.items():
+				if item is task or (coroutine is not None and item is coroutine):
+					future = candidate
+					break
+
+		if future is None and task is not None:
+			future = self._admit_awaitable(task, loop)
+
+		return future
 
 	# Wait for every admitted or existing operation.
 	# ----------------------------------------------------------------------
@@ -180,12 +201,31 @@ class Thread:
 		with self._lock:
 			self._finish(future, value, error)
 
+	# Give a generic awaitable a native coroutine identity when a factory needs one.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _await_value(value):
+		return await value
+
 	# Record the awaitable before delivering a concurrent cancellation request.
 	# ----------------------------------------------------------------------
-	def _adopt(self, future, value):
+	def _adopt(self, future, value, loop):
 		try:
-			loop = asyncio.get_running_loop()
-			task = loop.create_task(value) if iscoroutine(value) else asyncio.ensure_future(value, loop=loop)
+			is_coroutine = iscoroutine(value)
+			if is_coroutine:
+				if loop.get_task_factory() is not None:
+					with self._lock:
+						self._operations[future] = value
+
+				task = loop.create_task(value)
+			else:
+				if loop.get_task_factory() is not None and not asyncio.isfuture(value):
+					value        = self._await_value(value)
+					is_coroutine = True
+					with self._lock:
+						self._operations[future] = value
+
+				task = asyncio.ensure_future(value, loop=loop)
 		except BaseException as error:
 			if iscoroutine(value) and getcoroutinestate(value) == CORO_CREATED:
 				value.close()
@@ -195,7 +235,7 @@ class Thread:
 		else:
 			cancel = False
 			with self._lock:
-				if not isinstance(value, asyncio.Future) or task not in self._operations.values():
+				if is_coroutine or not isinstance(value, asyncio.Future) or task not in self._operations.values():
 					self._operations[future] = task
 					task.add_done_callback(partial(self._publish, future))
 					cancel = future.status == Future.CANCELLING
@@ -227,27 +267,26 @@ class Thread:
 				error = failure
 
 			if error is None and isawaitable(value):
-				self._adopt(future, value)
+				self._adopt(future, value, loop)
 			else:
 				with self._lock:
 					self._finish(future, value, error)
 
-	# Obtain the local running loop without taking ownership of its lifetime.
+	# Obtain the calling loop without taking ownership of its lifetime.
 	# ----------------------------------------------------------------------
-	def _get_local_loop(self):
-		loop = None
-		if current_thread() is self._thread:
-			try:
-				loop = asyncio.get_running_loop()
-			except RuntimeError:
-				loop = None
+	@staticmethod
+	def _get_running_loop():
+		try:
+			loop = asyncio.get_running_loop()
+		except RuntimeError:
+			loop = None
 
 		return loop
 
 	# Select the execution loop while holding the admission lock.
 	# ----------------------------------------------------------------------
-	def _get_submission_loop(self):
-		loop = self._get_local_loop()
+	def _get_submission_loop(self, is_local):
+		loop = self._get_running_loop() if is_local else None
 		if loop is None:
 			if self._loop is None:
 				self._loop = self._runner.get_loop()
@@ -267,14 +306,14 @@ class Thread:
 			else:
 				raise RuntimeError('Thread has not started')
 
-	# Admit a fresh coroutine on the calling loop for group composition.
+	# Admit an awaitable on the calling loop without replacing an existing native Task.
 	# ----------------------------------------------------------------------
-	def _admit_coroutine(self, coroutine):
+	def _admit_awaitable(self, awaitable, loop):
 		future = Future.__create_engaged__(self, self._lock)
 		with self._lock:
 			self._operations[future] = None
 
-		self._adopt(future, coroutine)
+		self._adopt(future, awaitable, loop)
 		return future
 
 	# Observe the terminal state of either supported handle representation.
@@ -304,7 +343,7 @@ class Thread:
 			elif not (iscoroutine(operation) and getcoroutinestate(operation) == CORO_CREATED):
 				raise TypeError('Expected a Future or fresh coroutine on the current loop')
 
-		handles = {Thread.get_current()._admit_coroutine(item) if iscoroutine(item) else item for item in unique}
+		handles = {Thread.get_current()._admit_awaitable(item, loop) if iscoroutine(item) else item for item in unique}
 		pending = {item for item in handles if not Thread._is_terminal(item)}
 
 		if pending and (wait_all or len(pending) == len(handles)):
@@ -353,7 +392,7 @@ class Thread:
 		with self._lock:
 			if self._state == 'new':
 				if self._thread is None or current_thread() is self._thread:
-					if self._get_local_loop() is None:
+					if self._thread is None or self._get_running_loop() is None:
 						self._loop  = self._loop or self._runner.get_loop()
 						self._state = 'started'
 
@@ -383,10 +422,11 @@ class Thread:
 			if isfinite(delay) and delay >= 0:
 				with self._lock:
 					if self._state in ('new', 'started'):
-						loop     = self._get_submission_loop()
+						is_local = current_thread() is self._thread
+						loop     = self._get_submission_loop(is_local)
 						future   = Future.__create_engaged__(self, self._lock)
 						deadline = loop.time() + delay if delay else None
-						schedule = loop.call_soon if current_thread() is self._thread else loop.call_soon_threadsafe
+						schedule = loop.call_soon if is_local else loop.call_soon_threadsafe
 
 						self._operations[future] = loop, schedule(self._execute, future, operation, args, kwargs, loop, deadline)
 					else:

@@ -244,6 +244,19 @@ native task alias identity remain implementation-contract questions.
 Resolve before coding the affected path; obtain owner approval for any
 additional public capability or changed public semantics.
 
+### I11. Canonical handle of the current execution
+
+Owner-approved addition to I10: `a.Future.get_current() -> a.Future | None`.
+Return the same engaged (or cancelling) Future already representing the
+current Core operation. If the current native Task has no Core Future,
+associate it lazily with one using the existing Thread ownership mechanism.
+Return None if neither a Core callable nor a native Task is executing.
+No new execution is scheduled. A Future can still exist independently of
+execution (I1). The existing terminal, observer and cancellation contracts
+(I2-I9) apply to adopted Tasks; an external event loop retains responsibility
+for its lifetime. Identity covers the whole native Task, not its individual
+awaited coroutines. Existing native handle group interoperability is unchanged.
+
 ## Research history and open decisions
 
 H6 and H7 through H7.5 preserve the derivation of I4-I6. Earlier candidate

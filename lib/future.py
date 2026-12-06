@@ -13,6 +13,8 @@ import asyncio
 
 from threading import Condition, Lock
 
+import almasi
+
 
 class Future:
 
@@ -197,6 +199,19 @@ class Future:
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Obtain the canonical Future of the current execution.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def get_current() -> 'Future | None':
+		try:
+			loop = asyncio.get_running_loop()
+		except RuntimeError:
+			future = None
+		else:
+			future = almasi.a.Thread.get_current().__get_current_future__(loop)
+
+		return future
 
 	@property
 	def status(self):
