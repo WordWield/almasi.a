@@ -45,6 +45,26 @@ future.set_result(ValueError('ordinary value'))
 assert isinstance(future.get_result(), ValueError)
 ```
 
+- `a.Future.get_current() -> a.Future | None` returns the canonical handle
+  of the current Core callable or native asynchronous Task. A Task created
+  outside Core is associated with an engaged Future on the first call, without
+  scheduling another Task. Further calls in the same execution return that
+  object, including across awaits. An ordinary synchronous caller or unmanaged
+  loop callback returns None. The returned Future observes the entire native
+  Task, not just the calling coroutine or function. Use it from another
+  execution to cancel or await actual termination; waiting on or cancelling
+  oneself is rejected. The native loop remains responsible for its lifetime
+  and must drain its tasks before closure.
+
+```python
+from almasi import a
+
+async def operation():
+    current = a.Future.get_current()
+    assert current is a.Future.get_current()
+    return 1
+```
+
 ## Thread
 
 `Thread(daemon=False)` creates a destination without launching it. A created

@@ -523,3 +523,135 @@ class TestFuture(a.Tester):
 			assert future.get_result(timeout=5) == 33
 		finally:
 			thread.stop()
+
+	# Obtain the same handle from within an asynchronous operation and its caller.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current():
+		future = a.Future.get_current()
+		assert future is not None
+		assert future is a.Future.get_current()
+		assert future.status == a.Future.ENGAGED
+
+		for operation in (future.aget_result(), future.acancel()):
+			try:
+				await operation
+			except RuntimeError:
+				assert future.status == a.Future.ENGAGED
+			else:
+				assert False, 'The current Future accepted a self-wait'
+
+		await asyncio.sleep(0)
+		assert future is a.Future.get_current()
+		return future
+
+	# Preserve native Task identity, group admission and synchronous execution.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_handles(cls):
+		thread = a.Thread.get_current()
+		parent = a.Future.get_current()
+		assert parent is not None
+
+		native = asyncio.create_task(cls._current())
+		future = await native
+		assert future is not parent
+		assert await future.aget_result(timeout=5) is future
+		assert a.Future.get_current() is parent
+
+		future = thread.run(cls._current)
+		assert await future.aget_result(timeout=5) is future
+
+		future = thread.run(a.Future.get_current)
+		assert await future.aget_result(timeout=5) is future
+
+		done, pending = await a.await_all(cls._current())
+		assert not pending and len(done) == 1
+		future = next(iter(done))
+		assert future.get_result() is future
+
+		assert a.Future.get_current() is parent
+
+	# Verify that an unmanaged synchronous callback does not adopt queued work.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_callback(cls):
+		loop = asyncio.get_running_loop()
+		seen = loop.create_future()
+		loop.call_soon(cls._record_current, seen)
+		assert await seen is None
+
+	# Publish the callback's current execution, if any.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _record_current(seen):
+		seen.set_result(a.Future.get_current())
+
+	# Publish the adopted handle before blocking and preserve cleanup.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _current_cleanup(entered, cleaning, release):
+		entered.set_result(a.Future.get_current())
+		try:
+			await asyncio.Future()
+		finally:
+			cleaning.set_result(None)
+			await release.aget_result()
+
+	# Cancel an adopted native Task and wait for its actual cleanup.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_current(cls):
+		entered  = a.Future()
+		cleaning = a.Future()
+		release  = a.Future()
+		native   = asyncio.create_task(cls._current_cleanup(entered, cleaning, release))
+		future   = await entered.aget_result(timeout=5)
+
+		try:
+			cancel = asyncio.create_task(future.acancel())
+			await cleaning.aget_result(timeout=5)
+			assert future.status == a.Future.CANCELLING
+			assert not native.done() and not cancel.done()
+		finally:
+			release.set_result(None)
+
+		await asyncio.wait_for(cancel, 5)
+		assert native.cancelled()
+		assert future.status == a.Future.CANCELLED
+
+	# Exercise canonical identity with default and eager Task creation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _current_factory(cls):
+		loop = asyncio.get_running_loop()
+		await cls._current_handles()
+		await cls._current_callback()
+		await cls._cancel_current()
+
+		if hasattr(asyncio, 'eager_task_factory'):
+			factory = loop.get_task_factory()
+			loop.set_task_factory(asyncio.eager_task_factory)
+			try:
+				await cls._current_handles()
+				await cls._cancel_current()
+			finally:
+				loop.set_task_factory(factory)
+
+	# Verify the same handle for managed and lazily adopted native executions.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_current_execution(cls):
+		assert a.Future.get_current() is None
+		asyncio.run(cls._current_factory())
+		assert a.Future.get_current() is None
+
+		thread = a.Thread()
+		thread.start()
+		try:
+			future = thread.run(cls._current)
+			assert future.get_result(timeout=5) is future
+			future = thread.run(a.Future.get_current)
+			assert future.get_result(timeout=5) is future
+		finally:
+			thread.stop()
