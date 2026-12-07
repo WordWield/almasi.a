@@ -515,11 +515,11 @@ class Directory(FilesystemItem):
 		else:
 			raise TypeError('File content must be str or bytes')
 
-	# Observe the interpreted objects selected by the filename mask.
+	# Observe the interpreted objects selected by their source.
 	# ----------------------------------------------------------------------
 	def view(
 		self,
-		mask,             # Filename pattern to match at every depth.
+		mask,             # Basename glob or callable selecting a FilesystemItem.
 		on_change = None  # Optional callback receiving the View and its changes.
 	) -> View:
 		return View(self, mask, on_change)
@@ -533,9 +533,9 @@ class Directory(FilesystemItem):
 	) -> ModuleView:
 		return ModuleView(self, module_type, on_change)
 
-	# List the current namespace by relative file stems, using native precedence.
+	# List the effective namespace by relative names, including directories.
 	# ----------------------------------------------------------------------
-	def _view_files(self, prefix=''):
+	def _view_items(self, prefix=''):
 		names = set()
 
 		for _, path, _ in self._iter_layers(effective=True):
@@ -549,10 +549,10 @@ class Directory(FilesystemItem):
 			if item is not None:
 				key = prefix + name
 
+				yield key, item
+
 				if item.is_directory():
-					yield from item._view_files(key + '.')
-				else:
-					yield key, item
+					yield from item._view_items(key + '.')
 
 	# Observe missing layers through their nearest existing ancestor.
 	# ----------------------------------------------------------------------

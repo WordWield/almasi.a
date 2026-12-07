@@ -7,6 +7,7 @@
 
 import gc
 import os
+import shutil
 import tempfile
 import weakref
 from functools     import partial
@@ -54,6 +55,86 @@ class TestView(a.Tester):
 			assert set(view.keys()) == set(expected)
 			assert list(view.values()) == list(dict(view).values())
 			callback.assert_not_called()
+
+	# Select mixed topology, configuration and Python sources before loading.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _filter(item):
+		return item.is_directory() or item.get_name() == 'config.json' or item.get_name().endswith('.py')
+
+	# Verify directory identity and mixed source events through one projection.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_mixed_sources(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__) as root:
+			directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
+			callback  = Mock()
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				view = directory.view(cls._filter, callback)
+				assert dict(view) == {}
+				callback.assert_not_called()
+
+				interface = directory.mkdir('http')
+				cls._publish(Change.added, interface.get_path())
+				selected = view['http']
+				assert isinstance(selected, a.Directory)
+				assert selected.get_path() == interface.get_path()
+				callback.assert_called_once_with(view, {'http': a.DataManager.ADDED})
+
+				callback.reset_mock()
+				interface.save('config.json', {'port': 8000})
+				cls._publish(Change.added, interface.join('config.json'))
+				assert view['http.config'] == {'port': 8000}
+				assert view['http'] is selected
+				callback.assert_called_once_with(view, {'http.config': a.DataManager.ADDED})
+
+				callback.reset_mock()
+				interface.write('excluded.json', '{')
+				with patch.object(a.File, 'load', side_effect=AssertionError('Unselected source loaded')) as load:
+					cls._publish(Change.added, interface.join('excluded.json'))
+					load.assert_not_called()
+				assert 'http.excluded' not in view
+				callback.assert_not_called()
+
+				interface.write('handler.py', 'from almasi import a\nclass Handler(a.Module):\n\tversion = 1\n')
+				cls._publish(Change.added, interface.join('handler.py'))
+				assert issubclass(view['http.handler'], a.Module)
+				assert view['http.handler'].version == 1
+				assert view['http'] is selected
+				callback.assert_called_once_with(view, {'http.handler': a.DataManager.ADDED})
+
+				callback.reset_mock()
+				shutil.rmtree(interface.get_path())
+				cls._publish(Change.deleted, interface.get_path())
+				assert not dict(view)
+				callback.assert_called_once_with(view, {
+					'http': a.DataManager.REMOVED,
+					'http.config': a.DataManager.REMOVED,
+					'http.handler': a.DataManager.REMOVED
+				})
+
+				callback.reset_mock()
+				interface = directory.mkdir('http')
+				cls._publish(Change.added, interface.get_path())
+				assert isinstance(view['http'], a.Directory)
+				callback.assert_called_once_with(view, {'http': a.DataManager.ADDED})
+
+	# Preserve glob selection over all effective carriers, including empty directories.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_directory_glob(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.directory_glob')
+			directory.mkdir('empty')
+			directory.save('entry.json', 1)
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				view = directory.view('*')
+				assert set(view) == {'empty', 'entry'}
+				assert isinstance(view['empty'], a.Directory)
+				assert view['entry'] == 1
+				assert set(directory.view('*.json')) == {'entry'}
 
 	# Retain valid data on failure and publish additions and removals after loading.
 	# ----------------------------------------------------------------------
@@ -192,6 +273,8 @@ class TestView(a.Tester):
 				directory.write('counter.py', source)
 				directory.write('handler.py', ordinary)
 				directory.write('unrelated.txt', 'ignored')
+				directory.mkdir('not_a_module.py')
+				directory.mkdir('nested')
 
 				with patch.object(a.services.FileManager, '_add_paths', return_value=None):
 					if not view_first:
@@ -305,6 +388,44 @@ class TestView(a.Tester):
 				{'nested.entry': 3}, {'settings': a.DataManager.REMOVED}
 			)
 			assert dict(view) == {'nested.entry': 3}
+
+			del view
+			gc.collect()
+
+	# Verify native directory events, including an empty subtree and its recreation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_watch_directories(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.live_topology')
+			events    = Queue()
+			view      = directory.view(cls._filter, partial(cls._record, events))
+			assert not view
+
+			sleep(0.5)
+			interface = directory.mkdir('http')
+			values, changes = events.get(timeout=5)
+			assert isinstance(values['http'], a.Directory)
+			assert changes == {'http': a.DataManager.ADDED}
+
+			interface.save('config.json', {'port': 8000})
+			values, changes = events.get(timeout=5)
+			assert values['http.config'] == {'port': 8000}
+			assert changes == {'http.config': a.DataManager.ADDED}
+
+			os.unlink(interface.join('config.json'))
+			os.rmdir(interface.get_path())
+			values, changes = events.get(timeout=5)
+			if values:
+				values, changes = events.get(timeout=5)
+
+			assert not values
+			assert changes['http'] == a.DataManager.REMOVED
+
+			directory.mkdir('http')
+			values, changes = events.get(timeout=5)
+			assert isinstance(values['http'], a.Directory)
+			assert changes == {'http': a.DataManager.ADDED}
 
 			del view
 			gc.collect()
