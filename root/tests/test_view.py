@@ -7,6 +7,7 @@
 
 import gc
 import os
+import shutil
 import tempfile
 import weakref
 from functools     import partial
@@ -104,9 +105,7 @@ class TestView(a.Tester):
 				callback.assert_called_once_with(view, {'http.handler': a.DataManager.ADDED})
 
 				callback.reset_mock()
-				for name in ('config.json', 'excluded.json', 'handler.py'):
-					os.unlink(interface.join(name))
-				os.rmdir(interface.get_path())
+				shutil.rmtree(interface.get_path())
 				cls._publish(Change.deleted, interface.get_path())
 				assert not dict(view)
 				callback.assert_called_once_with(view, {
