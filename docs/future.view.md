@@ -51,17 +51,23 @@ are tracked. Use `a.services.Tracker.track_reads()` for scoped dependencies.
 ## View contract
 
 - `directory.view(mask, on_change=None) -> a.View`: the required mask is a
-  filename glob, matched against the winning physical basename at every depth.
+  string glob matched against each winning physical basename at every depth,
+  or a callable accepting one File or Directory carrier and returning bool.
+  Selection happens before load; directory selection does not prune traversal.
+  A glob such as `'*'` also selects directories, including empty ones.
 - `directory.view_modules(module_type, on_change=None) -> a.ModuleView`:
-  the required type selects Python classes satisfying issubclass and singleton
-  instances satisfying isinstance. ModuleView is a View.
+  only Python files are loaded; the required type selects classes satisfying
+  issubclass and singleton instances satisfying isinstance. Directories are
+  never selected, even when their names end in .py. ModuleView is a View.
 - Both return populated, recursive, read-only mappings: `view[key]`,
   iteration over keys, len, membership, get(key, default=None), keys(), values()
-  and items(). Keys are relative dot-separated physical stems without
-  extensions, e.g. `admin.users`. Directory owns native layer and plugin
+  and items(). Keys are relative dot-separated names (directory basenames and
+  file stems without extensions), e.g. `admin.users`. Directory owns native layer and plugin
   precedence. A mask selects the winner; it does not uncover shadowed files.
-- Values are loaded through File.load(). No independent Python lifecycle
-  implementation belongs in View.
+- Values are loaded through the carrier's load(): files yield interpreted
+  values and directories yield themselves. A directory's revision uses physical
+  path, device and inode; changes to its children alone do not change the
+  directory entry. No independent Python lifecycle implementation belongs in View.
 
 The optional callable receives `on_change(view, changes)`. The second argument
 is a dict of relative keys to a.DataManager.ADDED, CHANGED or REMOVED.
@@ -83,6 +89,21 @@ settings = directory.view('*.json', report)
 directory.save('options.json', {'enabled': True})
 # Read settings['options'] after delivery of its ADDED notification.
 ```
+
+For mixed topology and interpreted content, use a source predicate:
+
+```python
+def filter(item):
+	return item.is_directory() or item.get_name() == 'config.json' or item.get_name().endswith('.py')
+
+catalog = directory.view(filter, report)
+```
+
+The predicate receives the carrier, not its loaded value. Keep it short and
+side-effect-free; use its public get_name(), get_path(), get_route(), get_lib()
+and is_directory() operations. A nonselected directory can still contain
+selected descendants. A file change is reported at its own key, not as a
+change to the containing directory.
 
 For module discovery, use an existing application base class in place of
 a.Module: `controllers = directory.view_modules(a.Module, report)`.

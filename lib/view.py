@@ -6,7 +6,7 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Selected values, source revisions and publication of catalog versions.
-# Delegates: Discovery to Directory, loading to File, observation to Resource.
+# Delegates: Discovery to Directory, loading to carriers, observation to Resource.
 # ==============================================================================
 
 import logging
@@ -23,82 +23,40 @@ from .data_manager import DataManager
 
 class View(Module):
 
+	_directory = None  # Effective namespace supplying the projection.
+	_filter    = None  # Source selection before loading its value.
+	_on_change = None  # Consumer notification after catalog publication.
+	_values    = None  # Current published mapping of relative names to values.
+	_revisions = None  # Last successful source revision for each selected name.
+	_lock      = None  # Serializes publication of catalog versions.
+	_resource  = None  # Physical observation for this projection's lifetime.
+
+	# ======================================================================
+	# FRAMEWORK METHODS
+	# ======================================================================
+
 	# Populate the projection before exposing it to its consumer.
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
 		directory,        # Namespace to observe.
-		mask,             # Filename pattern.
+		mask,             # Basename glob or callable selecting a FilesystemItem.
 		on_change = None  # Called after the initial population.
 	):
-		self._directory = directory
-		self._mask      = mask
-		self._on_change = None
-		self._values    = {}
-		self._revisions = {}
-		self._lock      = RLock()
+		if isinstance(mask, str) or callable(mask):
+			self._directory = directory
+			self._filter    = mask
+			self._values    = {}
+			self._revisions = {}
+			self._lock      = RLock()
 
-		roots = directory._view_roots()
-		self._resource = Resource(roots | {file.get_path() for _, file in directory._view_files()})
-		weakref.finalize(self, self._resource.unsubscribe)
-		self._resource.subscribe(partial(View._deliver, weakref.ref(self)))
-		self._on_change = on_change
-
-	# Avoid retaining the projection through DataManager's active resources.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def _deliver(reference, _changes):
-		view = reference()
-
-		if view is not None:
-			view._update()
-
-	# Accept every successfully interpreted value in an ordinary View.
-	# ----------------------------------------------------------------------
-	def _is_selected_value(self, value):
-		return True
-
-	# Recompute effective membership while loading only affected sources.
-	# ----------------------------------------------------------------------
-	def _update(self):
-		with self._lock:
-			files = {
-				key: file for key, file in self._directory._view_files()
-				if fnmatchcase(file.get_name(), self._mask)
-			}
-			values  = self._values.copy()
-			removed = values.keys() - files.keys()
-			changes = {}
-
-			for key, file in files.items():
-				path = file.get_path()
-
-				try:
-					stat     = os.stat(path)
-					revision = (path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
-
-					if self._revisions.get(key) != revision:
-						value = file.load()
-
-						if self._is_selected_value(value):
-							changes[key]        = DataManager.CHANGED if key in values else DataManager.ADDED
-							values[key]         = value
-							self._revisions[key] = revision
-						elif key in values:
-							removed.add(key)
-				except Exception:
-					logging.exception('View could not load %s', path)
-
-			for key in removed:
-				del values[key]
-				del self._revisions[key]
-				changes[key] = DataManager.REMOVED
-
-			if changes:
-				self._values = values
-
-				if self._on_change is not None:
-					self._on_change(self, changes)
+			roots = directory._view_roots()
+			self._resource = Resource(roots | {item.get_path() for _, item in directory._view_items()})
+			weakref.finalize(self, self._resource.unsubscribe)
+			self._resource.subscribe(partial(View._deliver, weakref.ref(self)))
+			self._on_change = on_change
+		else:
+			raise TypeError('View mask must be a string or callable')
 
 	# Read a selected object by its relative namespace name.
 	# ----------------------------------------------------------------------
@@ -120,12 +78,85 @@ class View(Module):
 	def __contains__(self, key):
 		return key in self._values
 
+	# ======================================================================
+	# PRIVATE METHODS
+	# ======================================================================
+
+	# Avoid retaining the projection through DataManager's active resources.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _deliver(reference, _changes):
+		view = reference()
+
+		if view is not None:
+			view._update()
+
+	# Select the source before realizing its content.
+	# ----------------------------------------------------------------------
+	def _is_selected_source(self, item):
+		return self._filter(item) if callable(self._filter) else fnmatchcase(item.get_name(), self._filter)
+
+	# Accept every successfully interpreted value in an ordinary View.
+	# ----------------------------------------------------------------------
+	def _is_selected_value(self, value):
+		return True
+
+	# Recompute effective membership while loading only affected sources.
+	# ----------------------------------------------------------------------
+	def _update(self):
+		with self._lock:
+			items = {
+				key: item for key, item in self._directory._view_items()
+				if self._is_selected_source(item)
+			}
+
+			values  = self._values.copy()
+			removed = values.keys() - items.keys()
+			changes = {}
+
+			for key, item in items.items():
+				path = item.get_path()
+
+				try:
+					stat     = os.stat(path)
+					revision = (path, stat.st_dev, stat.st_ino)
+
+					if not item.is_directory():
+						revision += (stat.st_mtime_ns, stat.st_size)
+
+					if self._revisions.get(key) != revision:
+						value = item.load()
+
+						if self._is_selected_value(value):
+							changes[key]        = DataManager.CHANGED if key in values else DataManager.ADDED
+							values[key]         = value
+							self._revisions[key] = revision
+						elif key in values:
+							removed.add(key)
+				except Exception:
+					logging.exception('View could not load %s', path)
+
+			for key in removed:
+				del values[key]
+				del self._revisions[key]
+				changes[key] = DataManager.REMOVED
+
+			if changes:
+				self._values = values
+
+				if self._on_change is not None:
+					self._on_change(self, changes)
+
+	# ======================================================================
+	# PUBLIC METHODS
+	# ======================================================================
+
 	# Read a selected object without requiring the name to exist.
 	# ----------------------------------------------------------------------
 	def get(
 		self,
-		key,
-		default = None
+		key,            # Relative namespace name.
+		default = None  # Value returned for an absent name.
 	):
 		return self._values.get(key, default)
 

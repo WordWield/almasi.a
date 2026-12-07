@@ -3,12 +3,22 @@
 # ==============================================================================
 # PURPOSE:
 # Select loaded Python components by their required Almasi module type.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Python source and module type selection.
+# Delegates: Discovery, loading and observation to View.
 # ==============================================================================
 
 from .view import View
 
 
 class ModuleView(View):
+
+	_module_type = None  # Required type of each selected Python component.
+
+	# ======================================================================
+	# FRAMEWORK METHODS
+	# ======================================================================
 
 	# Apply the module type constraint to the common filesystem projection.
 	# ----------------------------------------------------------------------
@@ -19,7 +29,17 @@ class ModuleView(View):
 		on_change = None  # Optional change callback.
 	):
 		self._module_type = module_type
-		super().__init__(directory, '*.py', on_change)
+		super().__init__(directory, self._is_python_source, on_change)
+
+	# ======================================================================
+	# PRIVATE METHODS
+	# ======================================================================
+
+	# Exclude directories and non-Python files before loading components.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _is_python_source(item):
+		return not item.is_directory() and item.get_name().endswith('.py')
 
 	# Accept either a matching class or a matching singleton instance.
 	# ----------------------------------------------------------------------
