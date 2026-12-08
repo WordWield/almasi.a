@@ -210,7 +210,8 @@ jobs:
           for revision in baseline core; do
             mkdir -p "$ci_root/$revision/almasi.a"
             cp -a "$revision"/a.py "$revision"/lib "$revision"/root "$revision"/plugins "$revision"/requirements.txt "$ci_root/$revision/almasi.a/"
-            ln -s "$GITHUB_WORKSPACE/o" "$ci_root/$revision/almasi.o"
+            mkdir -p "$ci_root/$revision/almasi.o"
+            cp -a o/o.py o/root o/requirements.txt "$ci_root/$revision/almasi.o/"
             git -C "$revision" rev-parse HEAD
           done
       - name: Compare native O producer and delivery performance
@@ -223,20 +224,30 @@ jobs:
           import sys
 
           root = os.environ['CI_ROOT']
-          workspace = os.environ['GITHUB_WORKSPACE']
           cases = [
               ('paused', '_test_performance_sync_overhead.py', ['--mode', 'paused']),
               ('worker', '_test_performance_sync_overhead.py', ['--mode', 'worker']),
               ('subscriber', '_test_performance_sync_overhead.py', ['--mode', 'subscriber']),
               ('resource', '_test_performance_sync.py', ['--mode', 'resource', '--latency-samples', '8']),
           ]
+          # Drain startup invalidations in the isolated benchmark copies before
+          # subscribing to the latency probe. Do not change the O repository.
+          for revision in ('baseline', 'core'):
+              path = os.path.join(root, revision, 'almasi.o', 'root', 'tests', '_test_performance_sync.py')
+              with open(path) as file:
+                  source = file.read()
+              original = '\t\t\tqueue  = o.services.ObjectChangeQueue\n'
+              assert source.count(original) == 1
+              with open(path, 'w') as file:
+                  file.write(source.replace(original, original + '\t\t\tqueue._queue.flush()\n'))
+
           samples = {revision: {} for revision in ('baseline', 'core')}
           for round_index in range(7):
               order = ('baseline', 'core') if round_index % 2 == 0 else ('core', 'baseline')
               for mode, script, args in cases:
                   for revision in order:
                       environment = dict(os.environ, ALMASI_PATH=os.path.join(root, revision))
-                      completed = subprocess.run([sys.executable, os.path.join(workspace, 'o', 'root', 'tests', script), '--_json', '--size', '10000', *args], env=environment, cwd=root, capture_output=True, text=True)
+                      completed = subprocess.run([sys.executable, os.path.join(root, revision, 'almasi.o', 'root', 'tests', script), '--_json', '--size', '10000', *args], env=environment, cwd=root, capture_output=True, text=True)
                       if completed.returncode:
                           raise RuntimeError(completed.stdout + completed.stderr)
                       result = json.loads(completed.stdout.strip().splitlines()[-1])
@@ -254,7 +265,7 @@ jobs:
       - name: Verify native O queue integration with candidate
         env:
           ALMASI_PATH: ${{ env.CI_ROOT }}/core
-        run: python -c 'from almasi import o; o.tests.TestObjectChangeQueue.run()'
+        run: python -u "$CI_ROOT/core/almasi.o/root/test.py"
       - name: Clean isolated environment
         if: always()
         run: |
