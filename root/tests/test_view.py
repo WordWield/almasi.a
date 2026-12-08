@@ -40,7 +40,7 @@ class TestView(a.Tester):
 			directory.save('notes.txt', 'excluded')
 
 			callback = Mock()
-			view     = directory.view('*.json', callback)
+			view     = directory.view('*.json', callback, recursive=True)
 			expected = {'settings': {'enabled': True}, 'nested.other': None}
 
 			assert isinstance(view, a.View)
@@ -55,6 +55,42 @@ class TestView(a.Tester):
 			assert set(view.keys()) == set(expected)
 			assert list(view.values()) == list(dict(view).values())
 			callback.assert_not_called()
+
+	# Keep shallow topology separate from nested source changes in the same namespace.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_recursive_selection(cls):
+		with tempfile.TemporaryDirectory(dir=a.__path__) as root:
+			directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
+			nested    = directory.mkdir('nested')
+			directory.save('entry.json', 1)
+			nested.save('entry.json', 2)
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				callback  = Mock()
+				shallow   = directory.view('*', callback)
+				recursive = directory.view('*', recursive=True)
+
+				assert set(shallow) == {'entry', 'nested'}
+				assert set(directory.view('*', recursive=False)) == set(shallow)
+				assert set(recursive) == {'entry', 'nested', 'nested.entry'}
+
+				nested.save('other.json', 3)
+				cls._publish(Change.added, nested.join('other.json'))
+				assert recursive['nested.other'] == 3
+				assert set(shallow) == {'entry', 'nested'}
+				callback.assert_not_called()
+
+				directory.save('other.json', 4)
+				cls._publish(Change.added, directory.join('other.json'))
+				assert shallow['other'] == 4
+				callback.assert_called_once_with(shallow, {'other': a.DataManager.ADDED})
+
+				directory.write('handler.py', 'from almasi import a\nclass Handler(a.Module):\n\tversion = 1\n')
+				nested.write('handler.py', 'from almasi import a\nclass Handler(a.Module):\n\tversion = 2\n')
+
+				assert set(directory.view_modules(a.Module)) == {'handler'}
+				assert set(directory.view_modules(a.Module, recursive=True)) == {'handler', 'nested.handler'}
 
 	# Select mixed topology, configuration and Python sources before loading.
 	# ----------------------------------------------------------------------
@@ -71,7 +107,7 @@ class TestView(a.Tester):
 			callback  = Mock()
 
 			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
-				view = directory.view(cls._filter, callback)
+				view = directory.view(cls._filter, callback, recursive=True)
 				assert dict(view) == {}
 				callback.assert_not_called()
 
@@ -148,7 +184,7 @@ class TestView(a.Tester):
 			callback = Mock()
 
 			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
-				view = directory.view('*.json', callback)
+				view = directory.view('*.json', callback, recursive=True)
 				directory.write('settings.json', '{')
 				cls._publish(Change.modified, path)
 				assert view['settings'] == 1
@@ -214,7 +250,7 @@ class TestView(a.Tester):
 
 			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
 				callback = Mock()
-				view     = local.view('*.json', callback)
+				view     = local.view('*.json', callback, recursive=True)
 				assert dict(view) == {'entry': 1}
 
 				local.save('entry.json', 2)
@@ -364,7 +400,7 @@ class TestView(a.Tester):
 			directory = a.Directory(a, root, 'test.live_view')
 			directory.save('settings.json', 1)
 			events = Queue()
-			view   = directory.view('*.json', partial(cls._record, events))
+			view   = directory.view('*.json', partial(cls._record, events), recursive=True)
 
 			assert dict(view) == {'settings': 1}
 			assert events.empty()
@@ -399,7 +435,7 @@ class TestView(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.live_topology')
 			events    = Queue()
-			view      = directory.view(cls._filter, partial(cls._record, events))
+			view      = directory.view(cls._filter, partial(cls._record, events), recursive=True)
 			assert not view
 
 			sleep(0.5)

@@ -519,23 +519,29 @@ class Directory(FilesystemItem):
 	# ----------------------------------------------------------------------
 	def view(
 		self,
-		mask,             # Basename glob or callable selecting a FilesystemItem.
-		on_change = None  # Optional callback receiving the View and its changes.
+		mask,              # Basename glob or callable selecting a FilesystemItem.
+		on_change = None,  # Optional callback receiving the View and its changes.
+		recursive = False  # Include nested namespace members when True.
 	) -> View:
-		return View(self, mask, on_change)
+		return View(self, mask, on_change, recursive)
 
 	# Observe Python components satisfying the requested module type.
 	# ----------------------------------------------------------------------
 	def view_modules(
 		self,
-		module_type,      # Required base class or singleton type.
-		on_change = None  # Optional callback receiving the View and its changes.
+		module_type,       # Required base class or singleton type.
+		on_change = None,  # Optional callback receiving the View and its changes.
+		recursive = False  # Include nested namespace members when True.
 	) -> ModuleView:
-		return ModuleView(self, module_type, on_change)
+		return ModuleView(self, module_type, on_change, recursive)
 
 	# List the effective namespace by relative names, including directories.
 	# ----------------------------------------------------------------------
-	def _view_items(self, prefix=''):
+	def _view_items(
+		self,
+		prefix    = '',
+		recursive = False
+	):
 		names = set()
 
 		for _, path, _ in self._iter_layers(effective=True):
@@ -551,8 +557,8 @@ class Directory(FilesystemItem):
 
 				yield key, item
 
-				if item.is_directory():
-					yield from item._view_items(key + '.')
+				if recursive and item.is_directory():
+					yield from item._view_items(key + '.', recursive=True)
 
 	# Observe missing layers through their nearest existing ancestor.
 	# ----------------------------------------------------------------------

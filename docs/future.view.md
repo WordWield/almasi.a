@@ -50,16 +50,17 @@ are tracked. Use `a.services.Tracker.track_reads()` for scoped dependencies.
 
 ## View contract
 
-- `directory.view(mask, on_change=None) -> a.View`: the required mask is a
-  string glob matched against each winning physical basename at every depth,
+- `directory.view(mask, on_change=None, recursive=False) -> a.View`: the required mask is a
+  string glob matched against each winning physical basename in the selected depth,
   or a callable accepting one File or Directory carrier and returning bool.
   Selection happens before load; directory selection does not prune traversal.
   A glob such as `'*'` also selects directories, including empty ones.
-- `directory.view_modules(module_type, on_change=None) -> a.ModuleView`:
+- `directory.view_modules(module_type, on_change=None, recursive=False) -> a.ModuleView`:
   only Python files are loaded; the required type selects classes satisfying
   issubclass and singleton instances satisfying isinstance. Directories are
   never selected, even when their names end in .py. ModuleView is a View.
-- Both return populated, recursive, read-only mappings: `view[key]`,
+- Both default to immediate children only. Pass `recursive=True` to include
+  nested namespace members. Both return populated, read-only mappings: `view[key]`,
   iteration over keys, len, membership, get(key, default=None), keys(), values()
   and items(). Keys are relative dot-separated names (directory basenames and
   file stems without extensions), e.g. `admin.users`. Directory owns native layer and plugin
@@ -96,17 +97,20 @@ For mixed topology and interpreted content, use a source predicate:
 def filter(item):
 	return item.is_directory() or item.get_name() == 'config.json' or item.get_name().endswith('.py')
 
-catalog = directory.view(filter, report)
+catalog = directory.view(filter, report, recursive=True)
 ```
 
 The predicate receives the carrier, not its loaded value. Keep it short and
 side-effect-free; use its public get_name(), get_path(), get_route(), get_lib()
 and is_directory() operations. A nonselected directory can still contain
-selected descendants. A file change is reported at its own key, not as a
+selected descendants in recursive mode. A file change is reported at its own key, not as a
 change to the containing directory.
 
 For module discovery, use an existing application base class in place of
-a.Module: `controllers = directory.view_modules(a.Module, report)`.
+a.Module: `controllers = directory.view_modules(a.Module, report, recursive=True)`.
+Omit `recursive=True` when only direct children are needed. Nested changes do
+not publish changes to a shallow projection unless its selected members change.
+Underlying physical observation remains shared and may detect deeper events.
 
 Keep a strong reference to the returned View for as long as the application
 needs it. Resource observes the physical paths without retaining View. When

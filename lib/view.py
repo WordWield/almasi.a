@@ -25,6 +25,7 @@ class View(Module):
 
 	_directory = None  # Effective namespace supplying the projection.
 	_filter    = None  # Source selection before loading its value.
+	_recursive = False # Whether the projection includes nested namespace members.
 	_on_change = None  # Consumer notification after catalog publication.
 	_values    = None  # Current published mapping of relative names to values.
 	_revisions = None  # Last successful source revision for each selected name.
@@ -39,19 +40,21 @@ class View(Module):
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		directory,        # Namespace to observe.
-		mask,             # Basename glob or callable selecting a FilesystemItem.
-		on_change = None  # Called after the initial population.
+		directory,         # Namespace to observe.
+		mask,              # Basename glob or callable selecting a FilesystemItem.
+		on_change = None,  # Called after the initial population.
+		recursive = False  # Include nested namespace members when True.
 	):
 		if isinstance(mask, str) or callable(mask):
 			self._directory = directory
 			self._filter    = mask
+			self._recursive = recursive
 			self._values    = {}
 			self._revisions = {}
 			self._lock      = RLock()
 
 			roots = directory._view_roots()
-			self._resource = Resource(roots | {item.get_path() for _, item in directory._view_items()})
+			self._resource = Resource(roots | {item.get_path() for _, item in directory._view_items(recursive=recursive)})
 			weakref.finalize(self, self._resource.unsubscribe)
 			self._resource.subscribe(partial(View._deliver, weakref.ref(self)))
 			self._on_change = on_change
@@ -106,7 +109,7 @@ class View(Module):
 	def _update(self):
 		with self._lock:
 			items = {
-				key: item for key, item in self._directory._view_items()
+				key: item for key, item in self._directory._view_items(recursive=self._recursive)
 				if self._is_selected_source(item)
 			}
 

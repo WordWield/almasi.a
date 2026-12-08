@@ -24,12 +24,13 @@ class ModuleView(View):
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		directory,        # Namespace containing Python components.
-		module_type,      # Required module type.
-		on_change = None  # Optional change callback.
+		directory,       # Namespace containing Python components.
+		module_type,     # Required module type.
+		on_change = None,  # Optional change callback.
+		recursive = False  # Include nested Python sources when True.
 	):
 		self._module_type = module_type
-		super().__init__(directory, self._is_python_source, on_change)
+		super().__init__(directory, self._is_python_source, on_change, recursive)
 
 	# ======================================================================
 	# PRIVATE METHODS
