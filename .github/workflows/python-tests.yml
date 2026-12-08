@@ -171,3 +171,93 @@ jobs:
           if [ -n "${CI_ROOT:-}" ]; then
             rm -rf "$CI_ROOT"
           fi
+
+  o-change-queue-performance:
+    if: github.event.action == 'labeled' && github.event.label.name == 'benchmark-change-queue'
+    name: 'almasi.a: O ChangeQueue before/after performance'
+    runs-on: self-hosted
+    steps:
+      - name: Checkout candidate Core
+        uses: actions/checkout@v4
+        with:
+          path: core
+      - name: Checkout baseline Core
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+      - name: Checkout fixed O
+        uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi.o
+          ref: 907af3a7c66d0cc6bda66c2be5e3afaa7b17c3b2
+          path: o
+      - name: Checkout fixed loader
+        uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi
+          ref: 42f45c8912ea48e07797378a94b159ad78a4bb11
+          path: loader
+      - name: Prepare paired runtime
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-cq.XXXXXX")"
+          echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
+          python3.11 -m venv "$ci_root/venv"
+          echo "$ci_root/venv/bin" >> "$GITHUB_PATH"
+          "$ci_root/venv/bin/python" --version
+          "$ci_root/venv/bin/python" -m pip install ./loader -r ./core/requirements.txt -r ./o/requirements.txt
+          for revision in baseline core; do
+            mkdir -p "$ci_root/$revision/almasi.a"
+            cp -a "$revision"/a.py "$revision"/lib "$revision"/root "$revision"/plugins "$revision"/requirements.txt "$ci_root/$revision/almasi.a/"
+            ln -s "$GITHUB_WORKSPACE/o" "$ci_root/$revision/almasi.o"
+            git -C "$revision" rev-parse HEAD
+          done
+      - name: Compare native O producer and delivery performance
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import statistics
+          import subprocess
+          import sys
+
+          root = os.environ['CI_ROOT']
+          workspace = os.environ['GITHUB_WORKSPACE']
+          cases = [
+              ('paused', '_test_performance_sync_overhead.py', ['--mode', 'paused']),
+              ('worker', '_test_performance_sync_overhead.py', ['--mode', 'worker']),
+              ('subscriber', '_test_performance_sync_overhead.py', ['--mode', 'subscriber']),
+              ('resource', '_test_performance_sync.py', ['--mode', 'resource', '--latency-samples', '8']),
+          ]
+          samples = {revision: {} for revision in ('baseline', 'core')}
+          for round_index in range(7):
+              order = ('baseline', 'core') if round_index % 2 == 0 else ('core', 'baseline')
+              for mode, script, args in cases:
+                  for revision in order:
+                      environment = dict(os.environ, ALMASI_PATH=os.path.join(root, revision))
+                      completed = subprocess.run([sys.executable, os.path.join(workspace, 'o', 'root', 'tests', script), '--_json', '--size', '10000', *args], env=environment, cwd=root, capture_output=True, text=True)
+                      if completed.returncode:
+                          raise RuntimeError(completed.stdout + completed.stderr)
+                      result = json.loads(completed.stdout.strip().splitlines()[-1])
+                      for metric, value in result.items():
+                          samples[revision].setdefault(f'{mode}.{metric}', []).append(value)
+                      print(round_index + 1, revision, mode, result, flush=True)
+
+          for case, before in samples['baseline'].items():
+              after = samples['core'][case]
+              previous, current = statistics.median(before), statistics.median(after)
+              paired = statistics.median((b / a - 1) * 100 for a, b in zip(before, after))
+              print(f'{case}: {previous:.3f} -> {current:.3f} us/op; paired {paired:+.2f}%; ranges {min(before):.3f}..{max(before):.3f} / {min(after):.3f}..{max(after):.3f}', flush=True)
+          print('O_CQ_SAMPLES ' + json.dumps(samples), flush=True)
+          PY
+      - name: Verify native O queue integration with candidate
+        env:
+          ALMASI_PATH: ${{ env.CI_ROOT }}/core
+        run: python -c 'from almasi import o; o.tests.TestObjectChangeQueue.run()'
+      - name: Clean isolated environment
+        if: always()
+        run: |
+          if [ -n "${CI_ROOT:-}" ]; then
+            rm -rf "$CI_ROOT"
+          fi

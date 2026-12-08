@@ -68,9 +68,23 @@ A callback may submit more work; that work enters a later burst. A callback
 Exception is logged and subsequent batches are still delivered; failed
 batches are not retried. Slow callbacks delay delivery, not producer enqueueing.
 
-The worker lives for the process lifetime. There is no close, shutdown sentinel, persistence or replay API. Queued work may be lost at process exit.
+The daemon worker lives until `stop()` or process exit. There is no persistence or replay API. Queued work may be lost at process exit if the owner does not stop or flush the queue.
 
 `flush() -> None` inserts an ordered barrier, wakes the accumulation wait and blocks until the worker has completed callbacks for all preceding submissions. Calling flush from the queue's own worker raises RuntimeError. It is not a durability guarantee and does not wait for downstream asynchronous watchers. Concurrent submissions after the barrier may be delivered later. A logged callback failure is not retried or re-raised by flush.
+### Stop
+
+`stop() -> None` completes the existing ordered flush barrier, terminates the
+worker and joins it. The owner must first quiesce all submissions (including
+callback-generated submissions) and other lifecycle calls; concurrent
+`submit()` / `flush()` / `stop()` during stopping are outside the contract.
+Do not submit or flush after stop. Flush after stop raises RuntimeError.
+A repeated sequential stop is harmless. Calling stop from the delivery worker
+raises RuntimeError rather than joining itself. The operation does not add
+producer-side state checks, locks, copying or traversal. Callback exceptions
+retain the existing logging semantics; stop is not a durability or retry
+guarantee. O retains its existing flush-based lifecycle because Transport
+can still produce remote events.
+
 ## Source integrations
 
 O's ObjectChangeQueue uses one independent worker with the inherited 100 ms window and an explicit local/remote group. The O integration may skip a new accumulation wait for already coalesced incoming changes; the Core queue does not interpret their origin. FileManager consumes native watchfiles batches directly; there is no FileChangeQueue service. On macOS Stream uses one private shared ChangeQueue with the default window to coalesce backing-file metadata updates. These updates trigger native filesystem observation; the queue never dispatches Resource callbacks. Tracker collects IDs synchronously, not through ChangeQueue. See [Resources](architecture.resources.md).

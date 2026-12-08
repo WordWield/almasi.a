@@ -81,6 +81,17 @@ class TestChangeQueue(a.Tester):
 		if 1 in changes:
 			queue.submit({2: 'changed'}, group=queue)
 
+	# Capture a self-stop rejection from the real delivery thread.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _stop_from_receiver(cls, changes, group):
+		queue, received = group
+
+		try:
+			queue.stop()
+		except RuntimeError as error:
+			received.put(error)
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -453,3 +464,57 @@ class TestChangeQueue(a.Tester):
 		assert received.get(timeout=5) == (frozenset({1}), 'new')
 		assert monotonic() - started >= 0.09
 		assert received.get(timeout=5) == (frozenset({2}), 'ready')
+
+	# Drain accepted work in order, terminate the actual worker and allow repeat stop.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_stop(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(partial(cls._capture, received), interval_ms=2000)
+		started  = monotonic()
+
+		queue.submit([1, 1], group='one')
+		queue.submit([2], group='two')
+		queue.stop()
+
+		assert monotonic() - started < 1.5
+		assert received.get_nowait() == (frozenset({1}), 'one')
+		assert received.get_nowait() == (frozenset({2}), 'two')
+		assert received.empty()
+		assert not queue._worker.is_alive()
+		queue.stop()
+
+		error = None
+		try:
+			queue.flush()
+		except RuntimeError as caught:
+			error = caught
+
+		assert error is not None
+
+	# Terminate an idle worker without emitting a synthetic callback.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_stop_idle(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(partial(cls._capture, received))
+
+		queue.stop()
+
+		assert not queue._worker.is_alive()
+		assert received.empty()
+
+	# Reject self-join on the receiver thread without stopping later delivery.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_stop_from_receiver(cls):
+		received = SimpleQueue()
+		queue    = a.ChangeQueue(cls._stop_from_receiver, interval_ms=0)
+
+		queue.submit([1], group=(queue, received))
+		queue.flush()
+		queue.stop()
+
+		assert isinstance(received.get_nowait(), RuntimeError)
+		assert received.empty()
+		assert not queue._worker.is_alive()

@@ -19,7 +19,8 @@ from .module import Module
 
 class ChangeQueue(Module):
 
-	_flush_marker = object()
+	_flush_marker = object()  # Ordered callback completion barrier.
+	_stop_marker  = object()  # Terminal queue entry, admitted only after draining.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -118,14 +119,14 @@ class ChangeQueue(Module):
 	# Deliver finite bursts without polling or extending the accumulation window.
 	# ----------------------------------------------------------------------
 	def _run_worker_loop(self):
-		while True:
-			first = self._queue.get()
-
+		first = self._queue.get()
+		while first is not self._stop_marker:
 			if first[2]:
 				self._wake.wait(self._interval)
 
 			self._wake.clear()
 			self._dispatch(first, self._queue.qsize())
+			first = self._queue.get()
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -149,10 +150,21 @@ class ChangeQueue(Module):
 	# ----------------------------------------------------------------------
 	def flush(self):
 		if current_thread() is not self._worker:
-			completed = Event()
+			if self._worker.is_alive():
+				completed = Event()
 
-			self._queue.put((None, (self._flush_marker, completed), False))
-			self._wake.set()
-			completed.wait()
+				self._queue.put((None, (self._flush_marker, completed), False))
+				self._wake.set()
+				completed.wait()
+			else:
+				raise RuntimeError('ChangeQueue has stopped')
 		else:
 			raise RuntimeError('Cannot flush from the delivery worker')
+
+	# Drain accepted work and join the worker after the owner quiesces submissions.
+	# ----------------------------------------------------------------------
+	def stop(self):
+		if self._worker.is_alive():
+			self.flush()
+			self._queue.put(self._stop_marker)
+			self._worker.join()
