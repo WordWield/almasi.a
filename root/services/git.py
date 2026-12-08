@@ -143,7 +143,7 @@ class Git(a.Singleton):
 	# ----------------------------------------------------------------------
 	def _upstream(self, command):
 		upstream = self._run([*command, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']).stdout.strip()
-		branch   = self._run([*command, 'symbolic-ref', '--short', 'HEAD']).stdout.strip()
+		branch   = self._run([*command, 'symbolic-ref', 'HEAD']).stdout.strip().removeprefix('refs/heads/')
 		remote   = self._run([*command, 'config', '--get', f'branch.{branch}.remote']).stdout.strip()
 
 		return upstream, remote
@@ -318,21 +318,16 @@ class Git(a.Singleton):
 		command = self._checkout(path)
 
 		async with self._checkout_lock(command[2]):
-			branch = self._run([*command, 'symbolic-ref', '--short', 'HEAD']).stdout.strip()
-			remote = self._run([*command, 'config', '--get', f'branch.{branch}.remote'], check=False)
-			merge  = self._run([*command, 'config', '--get', f'branch.{branch}.merge'], check=False)
+			branch = self._run([*command, 'symbolic-ref', 'HEAD']).stdout.strip()
+			name   = branch.removeprefix('refs/heads/')
+			remote, merge = (self._run([*command, 'config', '--get', f'branch.{name}.{key}'], check=False)
+				for key in ('remote', 'merge'))
 
-			if remote.returncode == merge.returncode == 1:
-				remotes = self._run([*command, 'remote']).stdout.splitlines()
-
-				if len(remotes) == 1:
-					target = remotes[0]
-					ref    = f'refs/heads/{branch}'
-				else:
-					raise ValueError('First push requires exactly one configured remote')
-			elif remote.returncode == merge.returncode == 0:
-				target = remote.stdout.strip()
-				ref    = merge.stdout.strip()
+			if remote.returncode == merge.returncode == 0:
+				target, ref = remote.stdout.strip(), merge.stdout.strip()
+			elif remote.returncode == merge.returncode == 1:
+				target, = self._run([*command, 'remote']).stdout.splitlines()
+				ref = branch
 			else:
 				raise ValueError('Incomplete or invalid branch upstream configuration')
 

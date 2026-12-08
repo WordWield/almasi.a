@@ -666,12 +666,16 @@ class TestGit(a.Tester):
 				stream.write('value = 1\n')
 
 			first = git.commit(checkout, 'First')
+			cls._git(checkout, 'tag', 'local')
 			assert asyncio.run(git.push(checkout)) == first
 			assert cls._git(checkout, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'publish/local'
+			assert cls._git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads') == 'refs/heads/local'
+			cls._git(checkout, 'remote', 'add', 'unrelated', remote)
 			cls._git(checkout, 'config', 'branch.local.merge', 'refs/heads/other')
 			assert asyncio.run(git.push(checkout)) == first
 			assert cls._git(remote, 'rev-parse', 'refs/heads/other') == first
 			assert cls._git(checkout, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'publish/other'
+			assert cls._git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads') == 'refs/heads/local\nrefs/heads/other'
 
 			with patch.object(git, '_run_async', new_callable=AsyncMock) as run:
 				assert asyncio.run(git.push(checkout, timeout=5, token='scoped-test-token')) == first
@@ -679,7 +683,6 @@ class TestGit(a.Tester):
 				assert run.call_args.args[0][-2:] == ['publish', 'HEAD:refs/heads/other']
 
 			cls._git(checkout, 'checkout', '-qb', 'ambiguous')
-			cls._git(checkout, 'remote', 'add', 'unrelated', remote)
 
 			try:
 				asyncio.run(git.push(checkout))
