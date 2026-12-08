@@ -83,9 +83,11 @@ class TestResourceSubscriptions(a.Tester):
 				with TestCase().assertRaises(RuntimeError):
 					resource.subscribe(callback)
 
+				observed = resource.observed_ids
 				cls._publish((Change.modified, path))
 				assert callback.call_args.args == ({path: a.DataManager.CHANGED},)
 				assert resource.observed_ids == {path}
+				assert resource.observed_ids is observed
 			finally:
 				resource.unsubscribe()
 				resource.unsubscribe()
@@ -94,6 +96,30 @@ class TestResourceSubscriptions(a.Tester):
 			callback.reset_mock()
 			cls._publish((Change.modified, path))
 			callback.assert_not_called()
+
+	# Preserve a large membership on pure invalidation and still apply mixed changes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_changed_preserves_membership(cls):
+		resource = a.Resource(set(range(10000)))
+		callback = Mock()
+		resource.subscribe(callback)
+
+		try:
+			observed = resource.observed_ids
+			changes  = {0: a.DataManager.CHANGED}
+			resource.receive_updates(changes)
+
+			assert resource.observed_ids is observed
+			assert callback.call_args.args[0] is changes
+
+			mixed = {0: a.DataManager.REMOVED, 1: a.DataManager.CHANGED, 10000: a.DataManager.ADDED}
+			resource.receive_updates(mixed)
+
+			assert resource.observed_ids == set(range(1, 10001))
+			assert callback.call_args.args[0] is mixed
+		finally:
+			resource.unsubscribe()
 
 	# An empty observation may be subscribed and later explicitly released.
 	# ----------------------------------------------------------------------

@@ -60,15 +60,20 @@ class Resource(Module):
 		callback = self.callback
 
 		if callback is not None:
-			added   = {identifier for identifier, change in changes.items() if change == DataManager.ADDED}
-			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
+			kinds = changes.values()
 
-			new_observed_ids = (self.observed_ids | added) - removed
+			if DataManager.ADDED in kinds or DataManager.REMOVED in kinds:
+				added   = {identifier for identifier, change in changes.items() if change == DataManager.ADDED}
+				removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
 
-			if not new_observed_ids:
+				new_observed_ids = (self.observed_ids | added) - removed
+
+				if not new_observed_ids:
+					self.unsubscribe()
+
+				self.observed_ids = new_observed_ids
+			elif not self.observed_ids:
 				self.unsubscribe()
-
-			self.observed_ids = new_observed_ids
 
 			try:
 				callback(changes)
