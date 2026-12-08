@@ -69,7 +69,8 @@ class FileManager(a.DataManager):
 				deleted = {event for event in changes if event[0] == Change.deleted}
 
 				if deleted:
-					self._remove_paths(self._match(registered, deleted).keys())
+					self._remove_paths(identifier for identifier, change in self._match(registered, deleted).items()
+						if change == self.REMOVED)
 		finally:
 			if self._watchers.get(root, (None,))[0] is task:
 				self._watchers.pop(root)
@@ -135,9 +136,12 @@ class FileManager(a.DataManager):
 				if change == Change.deleted:
 					for identifier in paths:
 						if os.path.commonpath((identifier, path)) == path:
-							matched[identifier] = self.REMOVED
+							matched[identifier] = self.CHANGED if os.path.exists(identifier) else self.REMOVED
 						elif os.path.isdir(identifier) and os.path.commonpath((identifier, path)) == identifier:
-							matched[path] = self.REMOVED
+							if os.path.exists(path):
+								matched[path] = self.CHANGED if path in paths else self.ADDED
+							else:
+								matched[path] = self.REMOVED
 				else:
 					is_observed = path in paths or any(
 						os.path.isdir(identifier) and os.path.commonpath((path, identifier)) == identifier

@@ -17,7 +17,7 @@ from queue         import Queue
 from threading     import Event
 from time          import sleep
 from unittest      import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from watchfiles import Change
 
@@ -275,6 +275,53 @@ class TestResourceSubscriptions(a.Tester):
 				assert resource.callback is not None
 			finally:
 				resource.unsubscribe()
+
+	# Resolve delayed deletion against the current filesystem, including descendants.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_recreated_subtree(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.recreated')
+			nested    = directory.mkdir('controllers')
+			nested.save('kept.txt', 'old')
+			nested.save('removed.txt', 'old')
+			path    = nested.get_path()
+			kept    = nested.join('kept.txt')
+			removed = nested.join('removed.txt')
+			events  = []
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				resource = a.Resource({path, kept, removed})
+				resource.subscribe(events.append)
+
+				try:
+					shutil.rmtree(path)
+					os.mkdir(path)
+					nested.save('kept.txt', 'new')
+
+					cls._publish((Change.deleted, path), (Change.added, path), (Change.added, kept))
+
+					assert resource.observed_ids == {path, kept}
+					assert resource.callback is not None
+					assert events[-1] == {
+						path    : a.DataManager.CHANGED,
+						kept    : a.DataManager.CHANGED,
+						removed : a.DataManager.REMOVED
+					}
+
+					nested.save('new.txt', 'new')
+					new = nested.join('new.txt')
+					cls._publish((Change.deleted, new), (Change.added, new))
+					assert events[-1] == {new: a.DataManager.ADDED}
+					assert new in resource.observed_ids
+
+					shutil.rmtree(path)
+					cls._publish((Change.deleted, path))
+					assert events[-1] == dict.fromkeys((path, kept, new), a.DataManager.REMOVED)
+					assert not resource.observed_ids
+					assert resource.callback is None
+				finally:
+					resource.unsubscribe()
 
 	# Match paths canonically without mistaking a sibling prefix for a descendant.
 	# ----------------------------------------------------------------------
