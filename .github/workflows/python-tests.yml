@@ -211,7 +211,7 @@ jobs:
             mkdir -p "$ci_root/$revision/almasi.a"
             cp -a "$revision"/a.py "$revision"/lib "$revision"/root "$revision"/plugins "$revision"/requirements.txt "$ci_root/$revision/almasi.a/"
             mkdir -p "$ci_root/$revision/almasi.o"
-            cp -a o/o.py o/root o/requirements.txt "$ci_root/$revision/almasi.o/"
+            cp -a o/o.py o/root o/daemons o/requirements.txt "$ci_root/$revision/almasi.o/"
             git -C "$revision" rev-parse HEAD
           done
       - name: Compare native O producer and delivery performance
@@ -265,7 +265,9 @@ jobs:
       - name: Verify native O queue integration with candidate
         env:
           ALMASI_PATH: ${{ env.CI_ROOT }}/core
-        run: python -u "$CI_ROOT/core/almasi.o/root/test.py"
+        run: |
+          export O_TRANSPORT_DIR="$(mktemp -d /tmp/o-cq.XXXXXX)"
+          python -u "$CI_ROOT/core/almasi.o/root/test.py"
       - name: Clean isolated environment
         if: always()
         run: |
