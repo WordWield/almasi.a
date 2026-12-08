@@ -55,6 +55,19 @@ else:
   commit SHA. Default is fast-forward only. With exact=True, match upstream
   HEAD including rewinds, rejecting dirty tracked files. Use exact mode
   only for dedicated deployment checkouts.
+- `commit(path: str, message: str) -> str`: stage all changes in the exact
+  checkout (including new non-ignored files, renames and deletions), create a
+  local commit and return its SHA. Requires configured Git author identity;
+  a nonempty message is required. Native Git signing and ignore rules apply.
+  Nothing to commit raises CalledProcessError; a failed commit may leave staged
+  changes. Does not contact the remote.
+- `await push(path, *, timeout=None, token=None) -> str`: publish the current
+  branch to its configured remote and upstream branch and return the published
+  local commit SHA. Establish upstream on the first push; if no branch tracking
+  is configured, require exactly one remote and use the same branch name.
+  Incomplete tracking or ambiguous remotes are rejected. Detached HEAD and
+  unborn branches fail. Never force-push; a divergent remote rejects the update.
+  Uncommitted changes are not published. Timeout and token follow pull's contract.
 - `get_remote(path: str) -> tuple[str, str]`: return (owner, name) from the
   current branch's configured GitHub upstream (HTTPS or standard SSH).
   Requires an exact checkout root and a configured upstream. Unsupported
@@ -63,6 +76,16 @@ else:
   upstream remote's fetch URL to the specified GitHub repository, preserving
   branch tracking and working files. Explicit push URLs are unchanged.
   Does not contact the remote.
+
+Publish a complete checkout, including a newly cloned empty repository:
+
+```python
+git.create_remote('cloud', 'temporary', token=cloud_token)
+git.clone('cloud', 'temporary', path, token=cloud_token)
+# Write the desired files into the checkout.
+commit = git.commit(path, 'Initial files')
+assert await git.push(path, token=cloud_token) == commit
+```
 
 For an authorized coordinated rename:
 

@@ -21,8 +21,8 @@ from almasi import a
 
 class Git(a.Singleton):
 
-	_HOST       = 'github.com'
-	_pull_locks = WeakValueDictionary()
+	_HOST           = 'github.com'          # GitHub host for remote operations.
+	_checkout_locks = WeakValueDictionary()  # Serialize async network updates per checkout.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -143,19 +143,19 @@ class Git(a.Singleton):
 	# ----------------------------------------------------------------------
 	def _upstream(self, command):
 		upstream = self._run([*command, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']).stdout.strip()
-		branch   = self._run([*command, 'symbolic-ref', '--short', 'HEAD']).stdout.strip()
+		branch   = self._run([*command, 'symbolic-ref', 'HEAD']).stdout.strip().removeprefix('refs/heads/')
 		remote   = self._run([*command, 'config', '--get', f'branch.{branch}.remote']).stdout.strip()
 
 		return upstream, remote
 
-	# Serialize concurrent updates to one working tree, not unrelated trees.
+	# Serialize concurrent pulls and pushes of one working tree, not unrelated trees.
 	# ----------------------------------------------------------------------
-	def _pull_lock(self, path):
-		lock = self._pull_locks.get(path)
+	def _checkout_lock(self, path):
+		lock = self._checkout_locks.get(path)
 
 		if lock is None:
 			lock = asyncio.Lock()
-			self._pull_locks[path] = lock
+			self._checkout_locks[path] = lock
 
 		return lock
 
@@ -265,7 +265,7 @@ class Git(a.Singleton):
 		command. Use exact mode only for dedicated deployment checkouts.'''
 		command = self._checkout(path)
 
-		async with self._pull_lock(command[2]):
+		async with self._checkout_lock(command[2]):
 			if exact:
 				if not self._run([*command, 'status', '--porcelain', '--untracked-files=no']).stdout.strip():
 					upstream, remote = self._upstream(command)
@@ -285,6 +285,60 @@ class Git(a.Singleton):
 				await self._run_async([*command, 'pull', '--ff-only', '--quiet'], timeout=timeout, token=token)
 
 			result = self._run([*command, 'rev-parse', 'HEAD']).stdout.strip()
+
+		return result
+
+	# Commit the selected checkout's complete non-ignored changes locally.
+	# ----------------------------------------------------------------------
+	def commit(
+		self,
+		path   : str,  # Exact working checkout root.
+		message: str   # Commit message.
+	) -> str:
+		command = self._checkout(path)
+
+		if isinstance(message, str) and message.strip():
+			self._run([*command, 'add', '--all', '--', '.'])
+			self._run([*command, 'commit', '--quiet', '-m', message])
+			result = self._run([*command, 'rev-parse', '--verify', 'HEAD']).stdout.strip()
+		else:
+			raise ValueError('Expected a nonempty commit message')
+
+		return result
+
+	# Publish the current branch to its upstream, establishing it on first push.
+	# ----------------------------------------------------------------------
+	async def push(
+		self,
+		path    : str,                 # Exact working checkout root.
+		*,
+		timeout : float | None = None,  # Network command timeout in seconds.
+		token   : str   | None = None   # Optional operation-scoped HTTPS credential.
+	) -> str:
+		command = self._checkout(path)
+
+		async with self._checkout_lock(command[2]):
+			branch = self._run([*command, 'symbolic-ref', 'HEAD']).stdout.strip()
+			name   = branch.removeprefix('refs/heads/')
+			remote, merge = (self._run([*command, 'config', '--get', f'branch.{name}.{key}'], check=False)
+				for key in ('remote', 'merge'))
+
+			if remote.returncode == merge.returncode == 0:
+				target, ref = remote.stdout.strip(), merge.stdout.strip()
+			elif remote.returncode == merge.returncode == 1:
+				target, = self._run([*command, 'remote']).stdout.splitlines()
+				ref = branch
+			else:
+				raise ValueError('Incomplete or invalid branch upstream configuration')
+
+			if target and ref.startswith('refs/heads/'):
+				result = self._run([*command, 'rev-parse', '--verify', 'HEAD']).stdout.strip()
+				await self._run_async([
+					*command, 'push', '--quiet', '--no-force', '--no-follow-tags',
+					'--set-upstream', '--', target, f'HEAD:{ref}'
+				], timeout=timeout, token=token)
+			else:
+				raise ValueError('Expected a configured remote and upstream branch')
 
 		return result
 
