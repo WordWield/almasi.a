@@ -27,17 +27,25 @@ acquisition and is not part of this contract.
   remove untracked files that obstruct tracked paths; exact mode is intended
   only for dedicated deployment checkouts.
 
-Clone blocks; pull is asynchronous and cancels its active Git subprocess on
+- Commit stages the complete non-ignored checkout change set and creates a
+  local commit using native Git identity and signing configuration. No empty
+  commit or automatic remote write.
+- Push publishes only the current branch to its configured upstream; the first
+  push establishes tracking (a sole configured remote is required if tracking
+  is absent). Explicit refspecs avoid push.default changing the destination.
+  No force push; native non-fast-forward rejection is preserved.
+
+Clone and commit block; pull and push are asynchronous and cancel their active Git subprocess on
 cancellation. Timeout is in seconds per network command; None means no explicit
 timeout. Git failures propagate as subprocess.CalledProcessError with captured
-diagnostics, subprocess.TimeoutExpired (clone), asyncio.TimeoutError (pull),
+diagnostics, subprocess.TimeoutExpired (clone), asyncio.TimeoutError (pull/push),
 or OSError for execution failures. Operations use argument vectors, not shells.
 
 ## Responsibility boundaries
 
 The caller selects authorized repositories and paths, and coordinates remote
 rename/deletion with local state. Git owns no project inventory, authorization
-policy, or process supervision. Concurrent pulls of one checkout in one
+policy, or process supervision. Concurrent pulls and pushes of one checkout in one
 event loop are serialized; other mutations and separate processes must be
 coordinated by callers.
 

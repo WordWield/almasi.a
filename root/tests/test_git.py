@@ -567,3 +567,139 @@ class TestGit(a.Tester):
 				assert 'Uncommitted' in str(error)
 			else:
 				raise AssertionError('Dirty tracked files were overwritten')
+
+	# Commit additions, updates, deletions and renames, then publish the actual SHA.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_commit_push(cls):
+		git = a.services.Git
+
+		with tempfile.TemporaryDirectory(prefix='almasi_git_publish_') as directory:
+			remote   = os.path.join(directory, 'remote.git')
+			checkout = os.path.join(directory, 'checkout')
+			reader   = os.path.join(directory, 'reader')
+			subprocess.run(['git', 'init', '--quiet', '--bare', '-b', 'master', remote], check=True)
+
+			with patch.object(git, '_to_url', return_value=remote):
+				git.clone('owner', 'repo', checkout)
+
+			cls._git(checkout, 'config', 'user.name', 'Test')
+			cls._git(checkout, 'config', 'user.email', 'test@example.org')
+			cls._git(checkout, 'config', 'commit.gpgSign', 'false')
+
+			for name in ('keep.py', 'delete.py', 'rename.py'):
+				with open(os.path.join(checkout, name), 'w', encoding='utf-8') as stream:
+					stream.write('value = 1\n')
+
+			first = git.commit(checkout, 'Initial')
+			assert first == cls._git(checkout, 'rev-parse', 'HEAD')
+			assert asyncio.run(git.push(checkout)) == first
+			assert cls._git(remote, 'rev-parse', 'refs/heads/master') == first
+			assert cls._git(checkout, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'origin/master'
+			subprocess.run(['git', 'clone', '--quiet', remote, reader], check=True)
+
+			with open(os.path.join(checkout, 'keep.py'), 'w', encoding='utf-8') as stream:
+				stream.write('value = 2\n')
+
+			with open(os.path.join(checkout, 'new.py'), 'w', encoding='utf-8') as stream:
+				stream.write('value = 3\n')
+
+			os.remove(os.path.join(checkout, 'delete.py'))
+			os.rename(os.path.join(checkout, 'rename.py'), os.path.join(checkout, 'renamed.py'))
+
+			second = git.commit(checkout, 'Update')
+			assert second != first
+			assert cls._git(remote, 'rev-parse', 'HEAD') == first
+			assert asyncio.run(git.push(checkout)) == second
+			assert asyncio.run(git.pull(reader)) == second
+			assert set(cls._git(reader, 'ls-files').splitlines()) == {'keep.py', 'new.py', 'renamed.py'}
+			assert cls._git(reader, 'show', 'HEAD:keep.py') == 'value = 2'
+			assert cls._git(reader, 'show', 'HEAD:new.py') == 'value = 3'
+			assert cls._git(reader, 'show', 'HEAD:renamed.py') == 'value = 1'
+
+			try:
+				git.commit(checkout, 'No changes')
+			except subprocess.CalledProcessError:
+				assert cls._git(checkout, 'rev-parse', 'HEAD') == second
+			else:
+				raise AssertionError('Unexpected empty commit')
+
+			# Refuse a divergent remote update without overwriting either history.
+			# ----------------------------------------------------------------------
+			cls._git(reader, 'config', 'user.name', 'Test')
+			cls._git(reader, 'config', 'user.email', 'test@example.org')
+			cls._git(reader, 'config', 'commit.gpgSign', 'false')
+
+			for path, value in ((reader, '4'), (checkout, '5')):
+				with open(os.path.join(path, 'keep.py'), 'w', encoding='utf-8') as stream:
+					stream.write(f'value = {value}\n')
+
+			remote_head = git.commit(reader, 'Remote update')
+			local_head  = git.commit(checkout, 'Local update')
+			assert asyncio.run(git.push(reader)) == remote_head
+
+			try:
+				asyncio.run(git.push(checkout))
+			except subprocess.CalledProcessError:
+				assert cls._git(remote, 'rev-parse', 'HEAD') == remote_head
+				assert cls._git(checkout, 'rev-parse', 'HEAD') == local_head
+			else:
+				raise AssertionError('Divergent push must not force an update')
+
+	# Establish a new branch and honor a differently named configured upstream.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_push_upstream(cls):
+		git = a.services.Git
+
+		with tempfile.TemporaryDirectory() as directory:
+			remote   = os.path.join(directory, 'remote.git')
+			checkout = os.path.join(directory, 'checkout')
+			subprocess.run(['git', 'init', '--quiet', '--bare', '-b', 'master', remote], check=True)
+			subprocess.run(['git', 'init', '--quiet', '-b', 'local', checkout], check=True)
+			cls._git(checkout, 'config', 'user.name', 'Test')
+			cls._git(checkout, 'config', 'user.email', 'test@example.org')
+			cls._git(checkout, 'config', 'commit.gpgSign', 'false')
+			cls._git(checkout, 'remote', 'add', 'publish', remote)
+
+			with open(os.path.join(checkout, 'file.py'), 'w', encoding='utf-8') as stream:
+				stream.write('value = 1\n')
+
+			first = git.commit(checkout, 'First')
+			assert asyncio.run(git.push(checkout)) == first
+			assert cls._git(checkout, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'publish/local'
+			cls._git(checkout, 'config', 'branch.local.merge', 'refs/heads/other')
+			assert asyncio.run(git.push(checkout)) == first
+			assert cls._git(remote, 'rev-parse', 'refs/heads/other') == first
+			assert cls._git(checkout, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'publish/other'
+
+			with patch.object(git, '_run_async', new_callable=AsyncMock) as run:
+				assert asyncio.run(git.push(checkout, timeout=5, token='scoped-test-token')) == first
+				assert run.call_args.kwargs == {'timeout': 5, 'token': 'scoped-test-token'}
+				assert run.call_args.args[0][-2:] == ['publish', 'HEAD:refs/heads/other']
+
+			cls._git(checkout, 'checkout', '-qb', 'ambiguous')
+			cls._git(checkout, 'remote', 'add', 'unrelated', remote)
+
+			try:
+				asyncio.run(git.push(checkout))
+			except ValueError:
+				assert cls._git(remote, 'for-each-ref', '--format=%(refname)', 'refs/heads/ambiguous') == ''
+			else:
+				raise AssertionError('Ambiguous first push was accepted')
+
+			for path in (directory, remote):
+				try:
+					git.commit(path, 'Invalid checkout')
+				except ValueError:
+					assert not git.is_cloned(path)
+				else:
+					raise AssertionError('Commit requires an exact working checkout')
+
+				try:
+					asyncio.run(git.push(path))
+				except ValueError:
+					assert not git.is_cloned(path)
+				else:
+					raise AssertionError('Push requires an exact working checkout')
+
