@@ -83,12 +83,14 @@ class Tracker(a.Singleton):
 	# ----------------------------------------------------------------------
 	@contextmanager
 	def _track(self, resource, operation, start, end, record):
-		resource    = a.Resource() if resource is None else resource
-		collections = self._get_active_id_collections(operation, create=True)
-		ids         = set()
-		was_paused  = resource.is_paused
+		resource     = a.Resource() if resource is None else resource
+		collections  = self._get_active_id_collections(operation, create=True)
+		ids          = set()
+		previous_ids = resource.observed_ids
+		was_paused   = resource.is_paused
 
-		resource.is_paused = True
+		resource.is_paused    = True
+		resource.observed_ids = ids
 
 		try:
 			start(record)
@@ -100,7 +102,8 @@ class Tracker(a.Singleton):
 				collections.pop()
 				end()
 		finally:
-			resource.is_paused = was_paused
+			resource.observed_ids = previous_ids
+			resource.is_paused    = was_paused
 
 			if not collections:
 				del self._thread.scopes[(self._get_current_task(), operation)]

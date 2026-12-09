@@ -76,7 +76,7 @@ The startup gap remains: writes before native observation begins may be missed. 
 
 ## Tracker
 
-`a.services.Tracker.track_reads(resource=None)` and `track_writes(resource=None)` are context managers, yielding a new Resource or the supplied one. The observed IDs are replaced on successful exit only; during the scope the Resource retains its preceding IDs. Matching nested scopes collect into separate sets, including reads/writes within nested scopes in their enclosing matching scopes. Execution contexts are isolated by thread and asyncio task. Read and write scopes are independent.
+`a.services.Tracker.track_reads(resource=None)` and `track_writes(resource=None)` are context managers, yielding a new Resource or the supplied one. During the scope, `resource.observed_ids` is the live collection of accessed IDs and may be edited in place before exit. The previous set is restored on failure and used to release the previous registration on successful replacement. `Resource.is_paused` suppresses incoming updates during tracking; updates received while paused are discarded, not buffered. Do not concurrently track or change subscriptions on the same Resource. Matching nested scopes collect into separate sets, including reads/writes within nested scopes in their enclosing matching scopes. Execution contexts are isolated by thread and asyncio task. Read and write scopes are independent.
 
 ```python
 from almasi import a
