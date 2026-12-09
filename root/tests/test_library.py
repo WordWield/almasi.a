@@ -15,6 +15,7 @@ class TestLibrary(a.Tester):
 		assert sys.modules['almasi.a'] is a
 		assert a.__name__ == 'almasi.a'
 		assert a.__short_name__ == 'a'
+		assert vars(a)['__short_name__'] == 'a'
 		assert type(a).__name__ == 'A'
 		assert type(a).__instance__ is a
 		assert a.A is type(a)

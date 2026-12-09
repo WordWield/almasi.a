@@ -78,6 +78,7 @@ class AMeta(type):
 		instance.__name__         = module_name
 		if is_created_using_extend and module_name == '__main__':
 			instance.__name__ = String.camel_to_snake(name)
+		instance.__short_name__   = instance.__name__.rsplit('.', 1)[-1]
 		instance.__spec__         = None
 		instance.__children__     = {}
 		instance.__cached_names__ = set()
@@ -205,12 +206,6 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	# ----------------------------------------------------------------------
 	def __repr__(self):
 		return f'<Library `{self.__name__}`>'
-
-	# Provide the unqualified library name without duplicating identity state.
-	# ----------------------------------------------------------------------
-	@property
-	def __short_name__(self) -> str:
-		return self.__name__.rsplit('.', 1)[-1]
 
 	# Discover only the components supplied by this library's own root.
 	# ----------------------------------------------------------------------
@@ -411,6 +406,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 				fork.__dict__[key] = copy.deepcopy(value)
 
 		fork.__name__         = self.__name__
+		fork.__short_name__   = self.__short_name__
 		fork.__spec__         = None
 		fork.__fork_source__  = self
 		fork.__fork_name__    = name

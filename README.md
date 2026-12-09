@@ -108,7 +108,7 @@ When a library is extended from `__main__`, Almasi also selects it as the active
 
 ### Library short name
 
-Every library exposes the read-only string property `__short_name__`:
+Every library exposes the string metadata attribute `__short_name__`:
 
 ```python
 from almasi import a
@@ -117,10 +117,11 @@ assert a.__name__ == 'almasi.a'
 assert a.__short_name__ == 'a'
 ```
 
-It returns the final dot-separated segment of the existing library
-`__name__`. Standalone applications retain their unqualified names, and
-forks retain the source library's short name. The property neither stores
-a second name nor identifies a deployment or a particular fork.
+It is computed once from the final dot-separated segment of the library's
+`__name__` when the canonical library is created. Standalone applications
+retain their unqualified names, and forks copy the source library's short
+name. Treat both identity attributes as read-only metadata. The short name
+does not identify a deployment or a particular fork.
 
 ### Deployment name
 
