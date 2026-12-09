@@ -228,12 +228,11 @@ class Future:
 		self,
 		value  # Any successful value.
 	) -> None:
-		if not self.is_done():
-			with self._lock:
-				if self._status == self.FREE:
-					self._publish(self.SUCCEEDED, value)
-				elif not self.is_done():
-					raise RuntimeError('Only a free Future accepts a public result')
+		with self._lock:
+			if self._status == self.FREE:
+				self._publish(self.SUCCEEDED, value)
+			elif self._status not in self._terminal:
+				raise RuntimeError('Only a free Future accepts a public result')
 
 	# Obtain the outcome without changing it.
 	# ----------------------------------------------------------------------
