@@ -280,6 +280,10 @@ jobs:
     needs: tests
     name: 'almasi.a: O performance with candidate Future'
     runs-on: self-hosted
+    timeout-minutes: 10
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-o-future-performance
+      cancel-in-progress: true
     steps:
       - name: Checkout fixed O
         uses: actions/checkout@v4
