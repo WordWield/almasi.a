@@ -18,6 +18,8 @@ from .module       import Module
 
 class Resource(Module):
 
+	is_paused = False  # Suppress incoming updates during dependency collection.
+
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
@@ -59,7 +61,7 @@ class Resource(Module):
 	):
 		callback = self.callback
 
-		if callback is not None:
+		if callback is not None and not self.is_paused:
 			added   = {identifier for identifier, change in changes.items() if change == DataManager.ADDED}
 			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
 
