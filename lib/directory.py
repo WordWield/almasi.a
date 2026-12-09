@@ -50,6 +50,29 @@ class Directory(FilesystemItem):
 
 		return result
 
+	# Resolve a logical child name or exact filename without loading its content.
+	# ----------------------------------------------------------------------
+	def __getitem__(
+		self,
+		name : str  # Child name or filename including its extension.
+	) -> File:
+		'''Return a native File carrier by logical name or exact filename, without loading.
+		Missing files raise FileNotFoundError; directories raise IsADirectoryError.
+		Example: directory['main.js'] returns File, while directory.main loads content.
+		'''
+		path = self._destination(name)
+		file = self.__resolve__(name)
+
+		if file is not None:
+			if isinstance(file, File):
+				result = file
+			else:
+				raise IsADirectoryError(path)
+		else:
+			raise FileNotFoundError(path)
+
+		return result
+
 	# Discover effective namespace members without loading their content.
 	# ----------------------------------------------------------------------
 	def __iter__(self):
@@ -449,26 +472,6 @@ class Directory(FilesystemItem):
 				modules.append(resource.load())
 
 		return modules
-
-	# Resolve a logical child name or exact filename without loading its content.
-	# ----------------------------------------------------------------------
-	def get_file(
-		self,
-		name : str  # Child name or filename including its extension.
-	) -> File:
-		'''Return the native File carrier; reject missing names and directories.'''
-		path = self._destination(name)
-		file = self.__resolve__(name)
-
-		if file is not None:
-			if isinstance(file, File):
-				result = file
-			else:
-				raise IsADirectoryError(path)
-		else:
-			raise FileNotFoundError(path)
-
-		return result
 
 	# Read the namespace or resolve one exact child filename.
 	# ----------------------------------------------------------------------
