@@ -106,6 +106,23 @@ from almasi import o
 
 When a library is extended from `__main__`, Almasi also selects it as the active application. Application selection is process-wide; services do not implicitly initialize merely because a library is extended.
 
+### Library short name
+
+Every library exposes the string metadata attribute `__short_name__`:
+
+```python
+from almasi import a
+
+assert a.__name__ == 'almasi.a'
+assert a.__short_name__ == 'a'
+```
+
+It is computed once from the final dot-separated segment of the library's
+`__name__` when the canonical library is created. Standalone applications
+retain their unqualified names, and forks copy the source library's short
+name. Treat both identity attributes as read-only metadata. The short name
+does not identify a deployment or a particular fork.
+
 ### Deployment name
 
 After `extend()`, `library.get_deployment_name()` returns the suffix of the

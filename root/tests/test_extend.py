@@ -77,6 +77,8 @@ extend_child = extend_parent.extend('extend_child')
 
 			assert sys.modules['extend_parent'] is parent
 			assert sys.modules['extend_child'] is child
+			assert parent.__short_name__ == 'extend_parent'
+			assert child.__short_name__ == 'extend_child'
 			assert type(child).__bases__ == (type(parent),)
 			assert child.__path__ == os.path.join(os.path.realpath(child_dir), 'root')
 			assert parent.api.Shared is child.api.Shared
@@ -274,6 +276,7 @@ if __name__ == '__main__':
 			assert sys.modules['extend_app'] is app
 			assert app.started is True
 			assert app.__name__ == 'extend_app'
+			assert app.__short_name__ == 'extend_app'
 
 	# Accept an underscore-prefixed entry while preserving standalone publication.
 	# ----------------------------------------------------------------------
@@ -294,6 +297,7 @@ extend_app = a.extend('extend_app')
 			assert sys.modules['__main__'] is main
 			assert sys.modules['extend_app'] is app
 			assert app.__name__ == 'extend_app'
+			assert app.__short_name__ == 'extend_app'
 			assert app.__path__ == os.path.join(os.path.realpath(app_dir), 'root')
 
 	# Reject names unrelated to the source module.

@@ -138,6 +138,9 @@ class Counter(almasi_fork_fixture.ReloadableSingleton):
 			assert library['alice'] is alice
 			assert library['bob'] is bob
 			assert alice is not bob
+			assert library.__short_name__ == alice.__short_name__ == bob.__short_name__ == 'almasi_fork_fixture'
+			assert vars(alice)['__short_name__'] is library.__short_name__
+			assert vars(bob)['__short_name__'] is library.__short_name__
 			assert error is not None
 			assert sys.modules[library.__name__] is library
 
