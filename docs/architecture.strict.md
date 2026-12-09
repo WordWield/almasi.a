@@ -48,7 +48,7 @@ except a.exceptions.StrictInputError:
 
 ## Framework contract
 
-`@classmethod __cast_in__(cls, annotation, value)` is the single specialization
+`@classmethod __cast__(cls, annotation, value)` is the single specialization
 hook used for inputs and outputs. It returns the compatible or converted value
 or raises a conversion error. Core uses `a.Annotation`; storage-aware
 specializations provide their own conversion without replacing checked

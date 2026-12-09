@@ -50,7 +50,7 @@ class Strict(a.Module):
 	# Convert a value at either boundary without replacing a compatible value.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def __cast_in__(cls, annotation, value):
+	def __cast__(cls, annotation, value):
 		declaration = a.Annotation(annotation)
 		return value if declaration.matches(value) else declaration.cast(value)
 
@@ -78,11 +78,11 @@ class Strict(a.Module):
 				kind       = parameter.get('kind')
 
 				if kind == 'var_positional':
-					value = tuple(cls.__cast_in__(annotation, item) for item in value)
+					value = tuple(cls.__cast__(annotation, item) for item in value)
 				elif kind == 'var_keyword':
-					value = {key: cls.__cast_in__(annotation, item) for key, item in value.items()}
+					value = {key: cls.__cast__(annotation, item) for key, item in value.items()}
 				elif value is not None or parameter.get('default', a.Undefined) is not None:
-					value = cls.__cast_in__(annotation, value)
+					value = cls.__cast__(annotation, value)
 
 				bound.arguments[name] = value
 		except (TypeError, ValueError, OverflowError) as error:
@@ -95,7 +95,7 @@ class Strict(a.Module):
 	@classmethod
 	def _cast_output(cls, signature, output):
 		try:
-			result = cls.__cast_in__(signature['output']['type'], output)
+			result = cls.__cast__(signature['output']['type'], output)
 		except (TypeError, ValueError, OverflowError) as error:
 			raise a.exceptions.StrictOutputError(str(error)) from error
 
