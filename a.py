@@ -206,6 +206,12 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	def __repr__(self):
 		return f'<Library `{self.__name__}`>'
 
+	# Provide the unqualified library name without duplicating identity state.
+	# ----------------------------------------------------------------------
+	@property
+	def __short_name__(self) -> str:
+		return self.__name__.rsplit('.', 1)[-1]
+
 	# Discover only the components supplied by this library's own root.
 	# ----------------------------------------------------------------------
 	def __iter__(self):
