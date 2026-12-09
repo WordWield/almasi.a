@@ -85,7 +85,8 @@ Approved public observation API:
 - `is_done() -> bool`: true exactly for CANCELLED, FAILED and SUCCEEDED.
 
 The predicate is derived from the authoritative lifecycle status, not
-maintained independently. Terminal outcomes are immutable. No separate
+maintained independently. Terminal outcomes are immutable. Once terminal, both public result publication
+and cancellation leave the outcome unchanged. No separate
 public execution status or per-status predicates are required.
 ENGAGED deliberately unifies scheduled and executing work; Thread still
 owns and distinguishes its internal scheduling phases when necessary.
@@ -201,7 +202,12 @@ Future:
 - `Future()`: independent FREE result.
 - `status`: read-only lifecycle coordinate with the six I4 constants.
 - `is_done()`: derived terminal predicate.
-- `set_result(value)`: publish a successful value of any type (I9).
+- `set_result(value)`: publish a successful value of any type (I9) from FREE,
+  return None; a terminal Future ignores subsequent publication attempts.
+  ENGAGED and CANCELLING reject external publication with RuntimeError.
+  Competing publication and cancellation of a standalone Future establish
+  one immutable terminal outcome; later attempts do not raise solely because
+  the outcome is already terminal.
 - `get_result(timeout=None)`, `aget_result(timeout=None)`: equivalent
   synchronous/asynchronous result retrieval (I2-I3).
 - `cancel(exception=None)`, `acancel(exception=None)`: request cancellation

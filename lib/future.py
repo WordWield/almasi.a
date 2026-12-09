@@ -222,17 +222,18 @@ class Future:
 	def is_done(self) -> bool:
 		return self._status in self._terminal
 
-	# Publish a successful independent result, including exception objects.
+	# Publish a successful independent result without changing any terminal outcome.
 	# ----------------------------------------------------------------------
 	def set_result(
 		self,
 		value  # Any successful value.
 	) -> None:
-		with self._lock:
-			if self._status == self.FREE:
-				self._publish(self.SUCCEEDED, value)
-			else:
-				raise RuntimeError('Only a free Future accepts a public result')
+		if not self.is_done():
+			with self._lock:
+				if self._status == self.FREE:
+					self._publish(self.SUCCEEDED, value)
+				elif not self.is_done():
+					raise RuntimeError('Only a free Future accepts a public result')
 
 	# Obtain the outcome without changing it.
 	# ----------------------------------------------------------------------

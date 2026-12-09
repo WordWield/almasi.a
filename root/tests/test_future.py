@@ -85,6 +85,51 @@ class TestFuture(a.Tester):
 		assert release.wait(5)
 		return 42
 
+	# Compete for an independent result without coordinating producers.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _publish_race(future, barrier, value, errors):
+		try:
+			barrier.wait(timeout=5)
+			if isinstance(value, BaseException):
+				assert future.cancel(value) is None
+			else:
+				assert future.set_result(value) is None
+		except BaseException as error:
+			errors.append(error)
+
+	# Observe the winning publication while competing native threads finish.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _check_publication_race(cls, values):
+		future  = a.Future()
+		barrier = Barrier(len(values) + 1)
+		errors  = []
+		workers = [NativeThread(target=cls._publish_race, args=(future, barrier, value, errors)) for value in values]
+		waiter  = asyncio.create_task(future.aget_result(timeout=5))
+
+		await asyncio.sleep(0)
+		for worker in workers:
+			worker.start()
+
+		try:
+			barrier.wait(timeout=5)
+			try:
+				result = await waiter
+				assert future.status == a.Future.SUCCEEDED
+				assert any(result is value for value in values if not isinstance(value, BaseException))
+				assert future.get_result() is result
+			except ValueError as error:
+				assert future.status == a.Future.CANCELLED
+				assert any(error is value for value in values)
+		finally:
+			for worker in workers:
+				worker.join(timeout=5)
+				assert not worker.is_alive()
+
+		assert not errors
+		assert future.is_done()
+
 	# Verify the observer sees actual cleanup, not immediate result cancellation.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -100,6 +145,13 @@ class TestFuture(a.Tester):
 			cancellation = asyncio.create_task(future.acancel())
 			assert await asyncio.to_thread(cleaning.wait, 5)
 			assert future.status == a.Future.CANCELLING
+			try:
+				future.set_result(None)
+			except RuntimeError:
+				assert future.status == a.Future.CANCELLING
+			else:
+				assert False, 'External publication replaced cancelling execution'
+
 			assert not cancellation.done()
 
 			waiter = asyncio.create_task(a.await_all(future))
@@ -347,7 +399,15 @@ class TestFuture(a.Tester):
 			entered = a.Future()
 			future  = thread.run(cls._cancel_outcome, entered, error)
 			await entered.aget_result(timeout=5)
+			try:
+				future.set_result(None)
+			except RuntimeError:
+				assert future.status == a.Future.ENGAGED
+			else:
+				assert False, 'External publication replaced engaged execution'
+
 			assert await future.acancel() is None
+			assert future.set_result(None) is None
 
 			if error is None:
 				assert future.status == a.Future.SUCCEEDED
@@ -443,6 +503,14 @@ class TestFuture(a.Tester):
 	def test_group_ownership(cls):
 		asyncio.run(cls._group_ownership())
 
+	# Preserve one outcome across competing publishers and cancellation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_publication_race(cls):
+		for _ in range(30):
+			asyncio.run(cls._check_publication_race((object(), object(), object())))
+			asyncio.run(cls._check_publication_race((object(), object(), ValueError('cancel reason'))))
+
 	# Check the cancellation reason and immutable independent outcomes.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -461,12 +529,22 @@ class TestFuture(a.Tester):
 		else:
 			assert False, 'Cancellation reason was lost'
 
+		assert future.set_result(1) is None
+		assert future.status == a.Future.CANCELLED
+
 		try:
-			future.set_result(1)
-		except RuntimeError:
-			assert future.status == a.Future.CANCELLED
+			future.get_result()
+		except ValueError as error:
+			assert error is reason
 		else:
-			assert False, 'Terminal outcome changed'
+			assert False, 'Late publication changed the cancellation reason'
+
+		succeeded = a.Future()
+		assert succeeded.set_result(1) is None
+		assert succeeded.set_result(2) is None
+		assert succeeded.cancel() is None
+		assert succeeded.status == a.Future.SUCCEEDED
+		assert succeeded.get_result() == 1
 
 		try:
 			future.status = a.Future.FREE

@@ -13,8 +13,13 @@ SUCCEEDED. The read-only `status` property is authoritative; `is_done()`
 is true exactly for the last three terminal outcomes.
 
 - `set_result(value)` publishes a successful value from a FREE Future,
-  including None and exception objects. A producer cannot replace an
-  engaged or terminal outcome.
+  including None and exception objects, and returns None. A terminal Future
+  ignores later publication attempts, just as it ignores cancellation.
+  Competing publishers and cancellation of a standalone Future establish
+  one terminal outcome atomically; later attempts do not change it or raise
+  solely because it is terminal. ENGAGED and CANCELLING reject external
+  publication with RuntimeError: only the execution owner may publish its
+  actual outcome. This operation is safe across threads.
 - `get_result(timeout=None)` and `await aget_result(timeout=None)` return
   the same successful value or raise the terminal exception. Timeout is a
   consumer-local duration in seconds; expiration raises TimeoutError and
