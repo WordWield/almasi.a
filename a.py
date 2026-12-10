@@ -152,6 +152,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 
 	await_all   = staticmethod(Thread.__await_all__)    # Direct alias for collective execution completion.
 	await_first = staticmethod(Thread.__await_first__)  # Direct alias for first execution completion.
+	cancel_all  = staticmethod(Thread.__cancel_all__)   # Cancel a group and wait for actual completion.
 
 	__app__      = None  # Active application selected by the entry module.
 	__fallback__ = None  # Optional namespace for unresolved public attributes.

@@ -117,6 +117,12 @@ class Thread:
 	def __await_first__(*operations):
 		return Thread._wait_group(operations, False)
 
+	# Cancel a group and wait for actual completion.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def __cancel_all__(*futures: Future) -> None:
+		await Thread.__await_all__(*(future.acancel() for future in futures))
+
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================

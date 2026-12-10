@@ -146,13 +146,16 @@ two empty sets.
 Group waiting does not raise individual result errors or implicitly cancel
 pending work, including when its observer is cancelled. First mode waits
 for at least one terminal result. All mode waits for every result.
-Read each result separately. Group cancellation requires no extra API:
+Read each result separately. `await a.cancel_all(*futures) -> None` composes `await_all` and `acancel()`.
+Supply only Almasi Futures you are authorized to cancel, excluding your own
+Future and executions depending on your completion. If the caller is cancelled,
+admitted cancellation operations continue independently.
 
 ```python
 from almasi import a
 
 async def finish_requests(futures):
-	await a.await_all(*(future.acancel() for future in futures))
+	await a.cancel_all(*futures)
 	# Actual outcomes are terminal, including owned cleanup.
 ```
 

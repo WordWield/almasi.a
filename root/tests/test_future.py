@@ -49,7 +49,10 @@ class TestFuture(a.Tester):
 		assert remaining == {pending, native}
 		assert not pending.is_done() and not native.done()
 
-		await pending.acancel(ValueError('failure'))
+		await a.cancel_all(pending, pending, ready)
+		assert await a.cancel_all() is None
+		assert pending.status == a.Future.CANCELLED
+		assert ready.get_result() == 7
 		native.cancel()
 		done, remaining = await a.await_all(ready, pending, native)
 		assert done == {ready, pending, native}

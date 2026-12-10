@@ -170,7 +170,7 @@ and group cancellation contract are not finalized by this decision.
 The owner approved extending `a.await_all(*operations)` and
 `a.await_first(*operations)` to accept existing Futures and coroutine
 objects, including mixed inputs and coroutine calls such as
-`future.acancel()`. No separate group cancellation API is needed.
+`future.acancel()`. The owner subsequently approved `a.cancel_all(*futures)` as the composition of these operations.
 Asyncio is an implementation dependency of Future and Thread, not an API
 that Almasi consumers must use. Existing native Future/Task interoperability
 is not removed by this decision. Waiting must preserve I3 and I5.
@@ -237,8 +237,8 @@ Thread:
 Group operations: `a.await_all(*operations)`, `a.await_first(*operations)`
 accept Futures and coroutines (I8). Preserve the done/pending result shape.
 H9 remains the detailed normalization proposal; native handle interoperability
-requires consumer audit. Group cancellation uses await_all over acancel
-coroutines, not a new group cancellation method.
+requires consumer audit. `await a.cancel_all(*futures) -> None` composes await_all over acancel
+coroutines. Pass only authorized Almasi Futures, excluding self and cyclic dependencies.
 
 No public on_cancel constructor parameter, engage, add_done_callback,
 set_exception, exception, running, cancelled, done, or native protocol aliases.
