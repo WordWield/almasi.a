@@ -80,3 +80,8 @@ class FilesystemItem(Module):
 	# --------------------------------------------------------------------------
 	def get_stem(self):
 		return os.path.splitext(self.get_name())[0]
+
+	# Return the final filename extension, including its leading dot.
+	# --------------------------------------------------------------------------
+	def get_extension(self):
+		return os.path.splitext(self.get_name())[1]

@@ -142,6 +142,12 @@ class TestFilesystem(a.Tester):
 			assert a.Directory.get_route is a.File.get_route
 			assert a.Directory.get_lib is a.File.get_lib
 			assert a.Directory.get_name is a.File.get_name
+			assert a.Directory.get_extension is a.File.get_extension
+			assert directory.get_extension() == ''
+
+			for name, extension in (('notes.txt', '.txt'), ('archive.tar.gz', '.gz'), ('README', ''), ('.gitignore', ''), ('image.PNG', '.PNG')):
+				file = a.File(a, os.path.join(root, name), 'almasi.file')
+				assert file.get_extension() == extension
 
 	# Keep a legitimate null result memoized without freshness probes.
 	# ----------------------------------------------------------------------
