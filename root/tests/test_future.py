@@ -249,6 +249,80 @@ class TestFuture(a.Tester):
 		asyncio.run(cls._partition())
 		asyncio.run(cls._cancel_waiter())
 
+	# Exercise group cancellation without delaying delivery to other Futures.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_group(cls):
+		thread  = a.Thread.get_current()
+		ready  = a.Future()
+		ready.set_result(7)
+		free = a.Future()
+
+		for interrupt in (False, True):
+			release  = a.Future()
+			entered  = [asyncio.Event(), asyncio.Event()]
+			cleaning = [asyncio.Event(), asyncio.Event()]
+			cleaned  = [asyncio.Event(), asyncio.Event()]
+			futures = [thread.run(cls._hold, entered[i], cleaning[i], release, cleaned[i]) for i in range(2)]
+			for event in entered:
+				await asyncio.wait_for(event.wait(), 5)
+
+			waiter = asyncio.create_task(a.cancel_all(*futures, futures[0], ready, free))
+			try:
+				for event in cleaning:
+					await asyncio.wait_for(event.wait(), 5)
+
+				assert not waiter.done()
+				assert all(future.status == a.Future.CANCELLING for future in futures)
+				if interrupt:
+					waiter.cancel()
+					await asyncio.gather(waiter, return_exceptions=True)
+					assert waiter.cancelled()
+					assert all(not future.is_done() for future in futures)
+			finally:
+				release.set_result(None)
+				await a.await_all(*futures)
+
+			if not interrupt:
+				assert await waiter is None
+
+			assert all(event.is_set() for event in cleaned)
+			assert all(future.status == a.Future.CANCELLED for future in futures)
+			assert ready.get_result() == 7
+			assert free.status == a.Future.CANCELLED
+
+		assert await a.cancel_all() is None
+		untouched = a.Future()
+		for invalid, error in ((None, TypeError), (a.Future.get_current(), RuntimeError)):
+			try:
+				await a.cancel_all(untouched, invalid)
+			except error:
+				assert not untouched.is_done()
+			else:
+				assert False, 'Invalid group was accepted'
+
+		for error in (None, ValueError('cleanup failed')):
+			entered = a.Future()
+			future  = thread.run(cls._cancel_outcome, entered, error)
+			await entered.aget_result(timeout=5)
+			assert await a.cancel_all(future) is None
+			if error is None:
+				assert future.get_result() == 42
+			else:
+				assert future.status == a.Future.FAILED
+				try:
+					future.get_result()
+				except ValueError as failure:
+					assert failure is error
+				else:
+					assert False, 'Cleanup failure was lost'
+
+	# Verify group cancellation through native execution and observation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_cancel_all(cls):
+		asyncio.run(cls._cancel_group())
+
 	# Preserve the lifetime of cancelled async and synchronous executions.
 	# ----------------------------------------------------------------------
 	@classmethod

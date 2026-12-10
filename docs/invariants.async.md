@@ -237,8 +237,11 @@ Thread:
 Group operations: `a.await_all(*operations)`, `a.await_first(*operations)`
 accept Futures and coroutines (I8). Preserve the done/pending result shape.
 H9 remains the detailed normalization proposal; native handle interoperability
-requires consumer audit. Group cancellation uses await_all over acancel
-coroutines, not a new group cancellation method.
+requires consumer audit. The owner subsequently approved `await a.cancel_all(*futures)`:
+request cancellation of existing Almasi Futures as a group and wait for all
+actual terminal outcomes, returning None. Preserve I3 and I5: group waiting
+remains observational, while explicit group cancellation requests termination.
+See the current Thread contract for input validation, interruption and outcomes.
 
 No public on_cancel constructor parameter, engage, add_done_callback,
 set_exception, exception, running, cancelled, done, or native protocol aliases.
