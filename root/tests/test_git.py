@@ -103,11 +103,9 @@ class TestGit(a.Tester):
 				try:
 					asyncio.run(git.replace_local(('owner', 'target'), checkout))
 				except RuntimeError:
-					assert True
+					clone.assert_not_called()
 				else:
-					raise AssertionError('Expected RuntimeError')
-
-				clone.assert_not_called()
+					raise AssertionError('Dirty checkout was accepted for replacement')
 
 			first = asyncio.run(git.stash(checkout))
 			assert first == cls._git(checkout, 'rev-parse', 'refs/stash')
@@ -145,9 +143,9 @@ class TestGit(a.Tester):
 			try:
 				asyncio.run(git.unstash(checkout, 'unknown'))
 			except LookupError:
-				assert True
+				assert cls._git(checkout, 'stash', 'list')
 			else:
-				raise AssertionError('Expected LookupError')
+				raise AssertionError('Unknown stash handle was accepted')
 
 			link = os.path.join(root, 'link')
 			os.symlink(checkout, link)
@@ -155,9 +153,9 @@ class TestGit(a.Tester):
 			try:
 				asyncio.run(git.replace_local(('owner', 'target'), link))
 			except ValueError:
-				assert True
+				assert os.path.islink(link)
 			else:
-				raise AssertionError('Expected ValueError')
+				raise AssertionError('Symbolic link was accepted for replacement')
 
 			assert os.path.isdir(checkout)
 			assert cls._git(checkout, 'stash', 'list')
@@ -182,8 +180,9 @@ class TestGit(a.Tester):
 		git = a.services.Git
 
 		with tempfile.TemporaryDirectory() as directory:
-			module   = os.path.join(directory, 'module')
-			checkout = os.path.join(directory, 'checkout')
+			directory = os.path.realpath(directory)
+			module    = os.path.join(directory, 'module')
+			checkout  = os.path.join(directory, 'checkout')
 
 			for path in (module, checkout):
 				subprocess.run(['git', 'init', '--quiet', path], check=True)

@@ -23,13 +23,14 @@ from almasi import a
 
 class Git(a.Singleton):
 
-	_HOST               = 'github.com'                           # GitHub host for remote operations.
-	_OWNER_PATTERN      = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]*')  # Repository owner syntax.
-	_NAME_PATTERN       = re.compile(r'[A-Za-z0-9_.-]+')           # Repository name syntax.
-	_RESERVED_NAMES     = ('.', '..')                             # Invalid filesystem-like repository names.
-	_TOKEN_PATTERN      = re.compile(r'\S+')                      # Nonempty credentials without whitespace.
-	_NOT_FOUND_PATTERN  = re.compile(r'HTTP/\S+ 404\b')            # GitHub repository lookup returned 404.
-	_DIRTY_TRACKED      = 'Uncommitted tracked files prevent Git synchronization'  # Exact pull refusal.
+	_HOST              = 'github.com'                             # GitHub host for remote operations.
+	_OWNER_PATTERN     = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]*')  # Repository owner syntax.
+	_NAME_PATTERN      = re.compile(r'[A-Za-z0-9_.-]+')           # Repository name syntax.
+	_RESERVED_NAMES    = ('.', '..')                              # Invalid filesystem-like repository names.
+	_TOKEN_PATTERN     = re.compile(r'\S+')                       # Nonempty credentials without whitespace.
+	_NOT_FOUND_PATTERN = re.compile(r'HTTP/\S+ 404\b')            # GitHub repository lookup returned 404.
+
+	_DIRTY_TRACKED = 'Uncommitted tracked files prevent Git synchronization'  # Exact pull refusal.
 
 	_REMOTE_URL_PATTERN = re.compile(  # Supported GitHub upstream URL forms.
 		r'(?:https://{host}/|ssh://git@{host}/|git@{host}:)([^/]+)/([^/]+)'.format(host=re.escape(_HOST))
