@@ -47,6 +47,41 @@ else:
 
 ## Local checkout operations
 
+- `await is_clean(path: str) -> bool`: True only when the working tree
+  and index have no changes, including untracked non-ignored files.
+  Requires an exact Git checkout; invalid paths raise.
+- `await stash(path: str) -> str | None`: native stash push including
+  untracked non-ignored files; return the stable stash commit SHA, or None
+  when already clean. Git identity and a valid HEAD are required when saving.
+  Ignored files are not saved. Native failures propagate.
+- `await unstash(path: str, handle: str | None = None) -> None`:
+  restore the selected stash and its index using native stash pop --index.
+  None selects the latest stash. A SHA selects the matching entry even if
+  newer entries exist. Successful restoration consumes that entry;
+  conflicts propagate and retain the stash. Missing entries raise LookupError.
+- `await replace_local(remote: tuple[str, str], local_path: str, *, token=None) -> str`:
+  remote is (owner, name), never a URL. Normalize the path and reject symbolic
+  links; require an existing destination to be a clean Git checkout.
+  Delete that checkout, then invoke the existing clone operation.
+  An absent destination is cloned directly. Return the absolute path.
+  The remote is never created or modified. **Replacement destroys the old
+  .git directory, including local-only commits, branches and existing stashes,
+  and removes ignored files.** Stash presence does not prohibit replacement.
+  If clone fails after deletion, the old checkout is gone. The caller must
+  own the destination and exclude competing mutations. The existing clone
+  and filesystem deletion are synchronous; the async method does not introduce
+  worker threads or locks.
+
+```python
+if await git.is_clean(path):
+	await git.replace_local(('owner', 'repository'), path)
+
+handle = await git.stash(path)
+if handle is not None:
+	await git.unstash(path, handle)
+```
+
+
 - `clone(owner, name, path, timeout=None, *, token=None) -> str`: clone the GitHub
   repository over HTTPS into a missing or empty path and return that path.
   The caller determines whether to reuse an existing checkout.

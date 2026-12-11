@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+from unittest      import TestCase
 from unittest.mock import AsyncMock, patch
 
 from almasi import a
@@ -52,6 +53,116 @@ class TestGit(a.Tester):
 		assert isinstance(git, a.Singleton)
 		assert git is a.services.Git
 		assert git is type(git)()
+
+	# Verify native stash handles, clean-tree checks and destructive replacement.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_replace_local_and_stash(cls):
+		git = a.services.Git
+
+		with tempfile.TemporaryDirectory() as directory:
+			root     = os.path.realpath(directory)
+			origin   = os.path.join(root, 'origin')
+			target   = os.path.join(root, 'target')
+			checkout = os.path.join(root, 'checkout')
+
+			for path, value in ((origin, 'original'), (target, 'replacement')):
+				subprocess.run(['git', 'init', '--quiet', path], check=True)
+				cls._git(path, 'config', 'user.name', 'Test')
+				cls._git(path, 'config', 'user.email', 'test@example.org')
+				cls._git(path, 'config', 'commit.gpgSign', 'false')
+
+				with open(os.path.join(path, 'file.txt'), 'w') as stream:
+					stream.write(value)
+
+				git.commit(path, 'Initial')
+
+			with patch.object(git, '_to_url', return_value=origin):
+				assert asyncio.run(git.replace_local(('owner', 'origin'), checkout)) == checkout
+
+			cls._git(checkout, 'config', 'user.name', 'Test')
+			cls._git(checkout, 'config', 'user.email', 'test@example.org')
+			cls._git(checkout, 'config', 'commit.gpgSign', 'false')
+
+			assert asyncio.run(git.is_clean(checkout))
+			assert asyncio.run(git.stash(checkout)) is None
+
+			filename = os.path.join(checkout, 'file.txt')
+			untracked = os.path.join(checkout, 'new.txt')
+
+			with open(filename, 'w') as stream:
+				stream.write('first')
+
+			cls._git(checkout, 'add', 'file.txt')
+
+			with open(untracked, 'w') as stream:
+				stream.write('untracked')
+
+			assert not asyncio.run(git.is_clean(checkout))
+
+			with patch.object(git, 'clone') as clone:
+				with TestCase().assertRaises(RuntimeError):
+					asyncio.run(git.replace_local(('owner', 'target'), checkout))
+
+				clone.assert_not_called()
+
+			first = asyncio.run(git.stash(checkout))
+			assert first == cls._git(checkout, 'rev-parse', 'refs/stash')
+			assert asyncio.run(git.is_clean(checkout))
+
+			with open(filename, 'w') as stream:
+				stream.write('second')
+
+			second = asyncio.run(git.stash(checkout))
+			assert first != second
+
+			asyncio.run(git.unstash(checkout, first))
+			assert cls._git(checkout, 'diff', '--cached', '--name-only') == 'file.txt'
+
+			with open(filename) as stream:
+				assert stream.read() == 'first'
+
+			with open(untracked) as stream:
+				assert stream.read() == 'untracked'
+
+			assert cls._git(checkout, 'stash', 'list', '--format=%H') == second
+
+			third = asyncio.run(git.stash(checkout))
+			assert asyncio.run(git.is_clean(checkout))
+			asyncio.run(git.unstash(checkout))
+
+			with open(filename) as stream:
+				assert stream.read() == 'first'
+
+			assert cls._git(checkout, 'stash', 'list', '--format=%H') == second
+
+			asyncio.run(git.stash(checkout))
+			assert asyncio.run(git.is_clean(checkout))
+
+			with TestCase().assertRaises(LookupError):
+				asyncio.run(git.unstash(checkout, 'unknown'))
+
+			link = os.path.join(root, 'link')
+			os.symlink(checkout, link)
+
+			with TestCase().assertRaises(ValueError):
+				asyncio.run(git.replace_local(('owner', 'target'), link))
+
+			assert os.path.isdir(checkout)
+			assert cls._git(checkout, 'stash', 'list')
+
+			with patch.object(git, '_to_url', return_value=target):
+				assert asyncio.run(git.replace_local(('owner', 'target'), checkout)) == checkout
+
+			assert asyncio.run(git.is_clean(checkout))
+			assert cls._git(checkout, 'stash', 'list') == ''
+			assert cls._git(checkout, 'remote', 'get-url', 'origin') == target
+			assert cls._git(checkout, 'rev-parse', 'HEAD') == cls._git(target, 'rev-parse', 'HEAD')
+
+			with open(filename) as stream:
+				assert stream.read() == 'replacement'
+
+			assert not os.path.exists(untracked)
 
 	# Exercise clone, fast-forward pull and checkout recognition with real Git.
 	# ----------------------------------------------------------------------

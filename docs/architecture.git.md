@@ -13,6 +13,17 @@ acquisition and is not part of this contract.
 
 ## Local lifecycle
 
+The owner-approved local replacement contract is check, delete, clone.
+`replace_local` reuses `is_clean` and the existing `clone`; it never
+provisions a remote or reimplements pull. Stash and unstash are explicit
+native Git operations with stable SHA handles, not a framework registry.
+A clean checkout may be replaced even when it contains stashes or local
+commits; those and ignored files are deleted with the old checkout.
+The caller owns that destructive intent. No new locks or execution
+destinations are introduced. The new methods are async, using the existing
+async command runner; clone and directory deletion retain their synchronous
+implementation. See git.md for exact signatures and failure behavior.
+
 - Clone derives the HTTPS address of the GitHub repository and returns the
   selected checkout path. Git creates necessary parent directories. Existing
   nonempty destinations are rejected by Git; reuse is the caller's decision.

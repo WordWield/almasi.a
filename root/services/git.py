@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from weakref import WeakValueDictionary
@@ -227,6 +228,78 @@ class Git(a.Singleton):
 		self._run(['git', 'clone', '--quiet', '--', url, path], timeout=timeout, token=token)
 
 		return path
+
+	# Check staged, unstaged and untracked changes before replacing a checkout.
+	# ----------------------------------------------------------------------
+	async def is_clean(
+		self,
+		path : str  # Exact working checkout root.
+	) -> bool:
+		command = self._checkout(path)
+		status  = await self._run_async([*command, 'status', '--porcelain', '--untracked-files=all'])
+
+		return not status
+
+	# Save the working tree and index using the native Git stash stack.
+	# ----------------------------------------------------------------------
+	async def stash(
+		self,
+		path : str  # Exact working checkout root.
+	) -> str | None:
+		result = None
+
+		if not await self.is_clean(path):
+			command = self._checkout(path)
+			await self._run_async([*command, 'stash', 'push', '--include-untracked'])
+			result = await self._run_async([*command, 'rev-parse', '--verify', 'refs/stash'])
+
+		return result
+
+	# Restore and consume the selected native stash, including its index.
+	# ----------------------------------------------------------------------
+	async def unstash(
+		self,
+		path   : str,               # Exact working checkout root.
+		handle : str | None = None  # Stash commit SHA; None selects the latest.
+	) -> None:
+		command = self._checkout(path)
+		stashes = (await self._run_async([*command, 'stash', 'list', '--format=%H'])).splitlines()
+
+		if stashes:
+			if handle is None or handle in stashes:
+				index = stashes.index(handle) if handle is not None else 0
+				await self._run_async([*command, 'stash', 'pop', '--index', f'stash@{{{index}}}'])
+			else:
+				raise LookupError(f'Unknown stash: {handle}')
+		else:
+			raise LookupError('No stash to restore')
+
+	# Replace a clean local checkout with a fresh clone of the selected remote.
+	# ----------------------------------------------------------------------
+	async def replace_local(
+		self,
+		remote     : tuple[str, str],   # GitHub repository owner and name.
+		local_path : str,               # Destination checkout path.
+		*,
+		token      : str | None = None  # Operation-specific credentials.
+	) -> str:
+		owner, name = remote
+		path        = os.path.abspath(os.path.expanduser(local_path))
+
+		self._get_slug(owner, name)
+
+		if os.path.realpath(path) == path:
+			if os.path.lexists(path):
+				if await self.is_clean(path):
+					shutil.rmtree(path)
+				else:
+					raise RuntimeError(f'Uncommitted changes prevent replacement: {path}')
+
+			result = self.clone(owner, name, path, token=token)
+		else:
+			raise ValueError(f'Symbolic link in checkout path: {path}')
+
+		return result
 
 	# Resolve the GitHub identity of the checkout's configured upstream.
 	# ----------------------------------------------------------------------
