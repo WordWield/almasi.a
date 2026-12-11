@@ -253,7 +253,7 @@ class TestGit(a.Tester):
 				blocked = subprocess.run(arguments, capture_output=True, text=True)
 				assert blocked.returncode != 0
 
-				asyncio.run(git._run(arguments))
+				asyncio.run(git._run(arguments[3:], path=checkout))
 
 				assert os.environ['GIT_CONFIG_COUNT'] == '1'
 				assert os.environ['GIT_CONFIG_VALUE_0'] == hooks
@@ -269,7 +269,7 @@ class TestGit(a.Tester):
 				run.return_value.returncode = 0
 				run.return_value.communicate.return_value = (b'', b'')
 
-				asyncio.run(git._gh(['repo', 'create', 'owner/repo', '--private']))
+				asyncio.run(git._run(['repo', 'create', 'owner/repo', '--private'], executable='gh'))
 
 				assert list(run.call_args.args) == ['gh', 'repo', 'create', 'owner/repo', '--private']
 
@@ -324,13 +324,14 @@ class TestGit(a.Tester):
 	def test_create_destination_token(cls):
 		git = a.services.Git
 
-		with patch.object(git, 'clone') as clone, patch.object(git, '_gh') as gh, patch.object(git, '_run') as run:
+		with patch.object(git, 'clone') as clone, patch.object(git, '_run') as run:
 			asyncio.run(git.create_remote('owner', 'new', from_owner='base', from_name='old', description='Application description', token='scoped-test-token'))
 
 			owner, name, path = clone.call_args.args
 			clone.assert_called_once_with('base', 'old', path)
-			gh.assert_called_once_with(['repo', 'create', 'owner/new', '--private', '--description', 'Application description'], token='scoped-test-token')
-			run.assert_called_once_with(['git', '-C', path, 'push', '--quiet', '--', 'https://github.com/owner/new.git', 'HEAD'], token='scoped-test-token')
+			run.assert_any_await(['repo', 'create', 'owner/new', '--private', '--description', 'Application description'], executable='gh', token='scoped-test-token')
+			run.assert_any_await(['push', '--quiet', '--', 'https://github.com/owner/new.git', 'HEAD'], path=path, token='scoped-test-token')
+			assert run.await_count == 2
 
 	# Verify the token reaches each authenticated operation.
 	# ----------------------------------------------------------------------
@@ -339,11 +340,12 @@ class TestGit(a.Tester):
 		git   = a.services.Git
 		token = 'scoped-test-token'
 
-		with patch.object(git, '_gh') as gh:
-			gh.return_value = subprocess.CompletedProcess([], 0, '["one",null]', '')
+		with patch.object(git, '_run') as gh:
+			gh.return_value = '["one",null]'
 			asyncio.run(git.list_remotes('owner', token=token))
 			assert gh.call_args.kwargs['token'] == token
 
+			gh.return_value = subprocess.CompletedProcess([], 0, '', '')
 			asyncio.run(git.exists_remote('owner', 'repo', token=token))
 			assert gh.call_args.kwargs['token'] == token
 
@@ -391,7 +393,7 @@ class TestGit(a.Tester):
 		git = a.services.Git
 
 		try:
-			asyncio.run(git._run([sys.executable, '-c', 'import sys; print("rejected", file=sys.stderr); sys.exit(1)']))
+			asyncio.run(git._run(['-c', 'import sys; print("rejected", file=sys.stderr); sys.exit(1)'], executable=sys.executable))
 		except subprocess.CalledProcessError as error:
 			assert error.returncode == 1
 			assert 'rejected' in error.__notes__
@@ -404,8 +406,8 @@ class TestGit(a.Tester):
 	def test_list_remotes(cls):
 		git = a.services.Git
 
-		with patch.object(git, '_gh') as gh:
-			gh.return_value = subprocess.CompletedProcess([], 0, '["one","Weather"]\n["two",null]\n', '')
+		with patch.object(git, '_run') as gh:
+			gh.return_value = '["one","Weather"]\n["two",null]\n'
 			assert asyncio.run(git.list_remotes('owner')) == {'one': 'Weather', 'two': None}
 
 			arguments = gh.call_args.args[0]
@@ -438,7 +440,7 @@ class TestGit(a.Tester):
 	def test_exists_remote(cls):
 		git = a.services.Git
 
-		with patch.object(git, '_gh') as gh:
+		with patch.object(git, '_run') as gh:
 			gh.return_value = subprocess.CompletedProcess([], 0, 'HTTP/2 200 OK', '')
 			assert asyncio.run(git.exists_remote('owner', 'repo')) is True
 
@@ -469,17 +471,17 @@ class TestGit(a.Tester):
 	def test_create_empty(cls):
 		git = a.services.Git
 
-		with patch.object(git, '_gh') as gh:
+		with patch.object(git, '_run') as gh:
 			assert asyncio.run(git.create_remote('owner', 'repo')) is None
-			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--private'], token=None)
+			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--private'], executable='gh', token=None)
 
-		with patch.object(git, '_gh') as gh:
+		with patch.object(git, '_run') as gh:
 			asyncio.run(git.create_remote('owner', 'repo', private=False))
-			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--public'], token=None)
+			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--public'], executable='gh', token=None)
 
-		with patch.object(git, '_gh') as gh:
+		with patch.object(git, '_run') as gh:
 			asyncio.run(git.create_remote('owner', 'repo', description='An application with spaces'))
-			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--private', '--description', 'An application with spaces'], token=None)
+			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--private', '--description', 'An application with spaces'], executable='gh', token=None)
 
 	# Seed from an ordinary repository, without requiring GitHub template flags.
 	# ----------------------------------------------------------------------
@@ -487,13 +489,14 @@ class TestGit(a.Tester):
 	def test_create_from_repository(cls):
 		git = a.services.Git
 
-		with patch.object(git, 'clone') as clone, patch.object(git, '_gh') as gh, patch.object(git, '_run') as run:
+		with patch.object(git, 'clone') as clone, patch.object(git, '_run') as run:
 			assert asyncio.run(git.create_remote('owner', 'new', from_owner='base', from_name='old')) is None
 
 			owner, name, path = clone.call_args.args
 			assert (owner, name) == ('base', 'old')
-			gh.assert_called_once_with(['repo', 'create', 'owner/new', '--private'], token=None)
-			run.assert_called_once_with(['git', '-C', path, 'push', '--quiet', '--', 'https://github.com/owner/new.git', 'HEAD'], token=None)
+			run.assert_any_await(['repo', 'create', 'owner/new', '--private'], executable='gh', token=None)
+			run.assert_any_await(['push', '--quiet', '--', 'https://github.com/owner/new.git', 'HEAD'], path=path, token=None)
+			assert run.await_count == 2
 
 	# Delete only the explicit remote and propagate provider failures.
 	# ----------------------------------------------------------------------
@@ -501,9 +504,9 @@ class TestGit(a.Tester):
 	def test_delete_remote(cls):
 		git = a.services.Git
 
-		with patch.object(git, '_gh') as gh:
+		with patch.object(git, '_run') as gh:
 			assert asyncio.run(git.delete_remote('owner', 'repo')) is None
-			gh.assert_called_once_with(['api', '--hostname', git._HOST, '--method', 'DELETE', 'repos/owner/repo'], token=None)
+			gh.assert_called_once_with(['api', '--hostname', git._HOST, '--method', 'DELETE', 'repos/owner/repo'], executable='gh', token=None)
 			gh.reset_mock()
 
 			for owner, name in (('', 'repo'), ('owner', '..'), ('owner', 'repo/extra'), ('https://github.com/owner', 'repo')):
@@ -529,9 +532,9 @@ class TestGit(a.Tester):
 	def test_rename_remote(cls):
 		git = a.services.Git
 
-		with patch.object(git, '_gh') as gh:
+		with patch.object(git, '_run') as gh:
 			assert asyncio.run(git.rename_remote('owner', 'old', 'new.name')) is None
-			gh.assert_called_once_with(['api', '--hostname', git._HOST, '--method', 'PATCH', 'repos/owner/old', '-f', 'name=new.name'], token=None)
+			gh.assert_called_once_with(['api', '--hostname', git._HOST, '--method', 'PATCH', 'repos/owner/old', '-f', 'name=new.name'], executable='gh', token=None)
 			gh.reset_mock()
 
 			for owner, name, new_name in (('', 'old', 'new'), ('owner', 'old', 'other/new'), ('owner', 'old', '..'), ('owner', 'old', ''), ('owner', 'old', None)):
@@ -610,7 +613,7 @@ class TestGit(a.Tester):
 	def test_create_requires_source_coordinates(cls):
 		git = a.services.Git
 
-		with patch.object(git, '_gh') as gh, patch.object(git, 'clone') as clone:
+		with patch.object(git, '_run') as gh, patch.object(git, 'clone') as clone:
 			for owner, name in (('base', None), (None, 'old')):
 				try:
 					asyncio.run(git.create_remote('owner', 'new', from_owner=owner, from_name=name))
@@ -628,7 +631,7 @@ class TestGit(a.Tester):
 
 		with patch.object(git, '_run') as run:
 			assert asyncio.run(git.clone('owner', 'repo.name', '/checkout', timeout=5)) == '/checkout'
-			run.assert_called_once_with(['git', 'clone', '--quiet', '--', 'https://github.com/owner/repo.name.git', '/checkout'], timeout=5, token=None)
+			run.assert_called_once_with(['clone', '--quiet', '--', 'https://github.com/owner/repo.name.git', '/checkout'], timeout=5, token=None)
 
 	# Reject ambiguous names before invoking the CLI.
 	# ----------------------------------------------------------------------
@@ -636,7 +639,7 @@ class TestGit(a.Tester):
 	def test_invalid_repository(cls):
 		git = a.services.Git
 
-		with patch.object(git, '_gh') as gh:
+		with patch.object(git, '_run') as gh:
 			try:
 				asyncio.run(git.exists_remote('', 'repo'))
 			except ValueError:
@@ -807,7 +810,7 @@ class TestGit(a.Tester):
 			with patch.object(git, '_run', wraps=git._run) as run:
 				assert asyncio.run(git.push(checkout, timeout=5, token='scoped-test-token')) == first
 				network, = [call for call in run.await_args_list if call.kwargs.get('token') == 'scoped-test-token']
-				assert network.kwargs == {'timeout': 5, 'token': 'scoped-test-token'}
+				assert network.kwargs == {'path': os.path.realpath(checkout), 'timeout': 5, 'token': 'scoped-test-token'}
 				assert network.args[0][-2:] == ['publish', 'HEAD:refs/heads/other']
 
 			cls._git(checkout, 'checkout', '-qb', 'ambiguous')

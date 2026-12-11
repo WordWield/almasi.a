@@ -61,15 +61,25 @@ class Git(a.Singleton):
 
 		return environment
 
-	# Execute Git commands with native results and cancellation of the subprocess.
+	# Execute Git or GitHub commands and return text or an unchecked native result.
 	# ----------------------------------------------------------------------
 	async def _run(
 		self,
-		arguments,
-		timeout = None,
-		check   = True,
-		token   = None
+		cmd,
+		*,
+		path       = None,
+		executable = 'git',
+		timeout    = None,
+		check      = True,
+		token      = None
 	):
+		arguments = [executable]
+
+		if path is not None:
+			path = os.path.realpath(path)
+			arguments.extend(['-C', path, '--git-dir=.git', '--work-tree=.'])
+
+		arguments.extend(cmd)
 		process = await asyncio.create_subprocess_exec(
 			*arguments,
 			env    = self._environment(token),
@@ -93,39 +103,32 @@ class Git(a.Singleton):
 			stderr.decode('utf-8', errors='replace')
 		)
 
-		if check and result.returncode:
-			try:
-				result.check_returncode()
-			except subprocess.CalledProcessError as error:
-				for output in (error.stdout, error.stderr):
-					if output and output.strip():
-						error.add_note(output.strip())
+		if check:
+			if result.returncode == 0:
+				value = result.stdout.strip()
+			else:
+				if path is None or await self.is_cloned(path):
+					try:
+						result.check_returncode()
+					except subprocess.CalledProcessError as error:
+						for output in (error.stdout, error.stderr):
+							if output and output.strip():
+								error.add_note(output.strip())
 
-				raise
-
-		return result
-
-	# Execute a command in the exact checkout and return its stripped output.
-	# ----------------------------------------------------------------------
-	async def _command(self, path, cmd, **kwargs):
-		path = os.path.realpath(path)
-
-		if await self.is_cloned(path):
-			result = await self._run(
-				['git', '-C', path, '--git-dir=.git', '--work-tree=.', *cmd],
-				**kwargs
-			)
+						raise
+				else:
+					raise ValueError(f'Expected a Git working checkout root: {path}')
 		else:
-			raise ValueError(f'Expected a Git working checkout root: {path}')
+			value = result
 
-		return result.stdout.strip()
+		return value
 
 	# Resolve the configured upstream and its remote on each operation.
 	# ----------------------------------------------------------------------
 	async def _upstream(self, path):
-		upstream = await self._command(path, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
-		branch   = (await self._command(path, ['symbolic-ref', 'HEAD'])).removeprefix('refs/heads/')
-		remote   = await self._command(path, ['config', '--get', f'branch.{branch}.remote'])
+		upstream = await self._run(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], path=path)
+		branch   = (await self._run(['symbolic-ref', 'HEAD'], path=path)).removeprefix('refs/heads/')
+		remote   = await self._run(['config', '--get', f'branch.{branch}.remote'], path=path)
 
 		return upstream, remote
 
@@ -178,16 +181,6 @@ class Git(a.Singleton):
 
 		return owner, name
 
-	# Use the authenticated GitHub CLI without interactive prompts.
-	# ----------------------------------------------------------------------
-	async def _gh(
-		self,
-		arguments,
-		check = True,
-		token = None
-	):
-		return await self._run(['gh', *arguments], check=check, token=token)
-
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -204,7 +197,7 @@ class Git(a.Singleton):
 		token   : str   | None  = None
 	) -> str:
 		url = self._to_url(owner, name)
-		await self._run(['git', 'clone', '--quiet', '--', url, path], timeout=timeout, token=token)
+		await self._run(['clone', '--quiet', '--', url, path], timeout=timeout, token=token)
 
 		return path
 
@@ -214,7 +207,7 @@ class Git(a.Singleton):
 		self,
 		path : str  # Exact working checkout root.
 	) -> bool:
-		return not await self._command(path, ['status', '--porcelain', '--untracked-files=all'])
+		return not await self._run(['status', '--porcelain', '--untracked-files=all'], path=path)
 
 	# Save the working tree and index using the native Git stash stack.
 	# ----------------------------------------------------------------------
@@ -225,8 +218,8 @@ class Git(a.Singleton):
 		result = None
 
 		if not await self.is_clean(path):
-			await self._command(path, ['stash', 'push', '--include-untracked'])
-			result = await self._command(path, ['rev-parse', '--verify', 'refs/stash'])
+			await self._run(['stash', 'push', '--include-untracked'], path=path)
+			result = await self._run(['rev-parse', '--verify', 'refs/stash'], path=path)
 
 		return result
 
@@ -237,12 +230,12 @@ class Git(a.Singleton):
 		path   : str,               # Exact working checkout root.
 		handle : str | None = None  # Stash commit SHA; None selects the latest.
 	) -> None:
-		stashes = (await self._command(path, ['stash', 'list', '--format=%H'])).splitlines()
+		stashes = (await self._run(['stash', 'list', '--format=%H'], path=path)).splitlines()
 
 		if stashes:
 			if handle is None or handle in stashes:
 				index = stashes.index(handle) if handle is not None else 0
-				await self._command(path, ['stash', 'pop', '--index', f'stash@{{{index}}}'])
+				await self._run(['stash', 'pop', '--index', f'stash@{{{index}}}'], path=path)
 			else:
 				raise LookupError(f'Unknown stash: {handle}')
 		else:
@@ -282,7 +275,7 @@ class Git(a.Singleton):
 		path : str  # Exact working checkout root.
 	) -> tuple[str, str]:
 		_, remote = await self._upstream(path)
-		url       = await self._command(path, ['config', '--get', f'remote.{remote}.url'])
+		url       = await self._run(['config', '--get', f'remote.{remote}.url'], path=path)
 
 		return self._from_url(url)
 
@@ -297,7 +290,7 @@ class Git(a.Singleton):
 		url       = self._to_url(owner, name)
 		_, remote = await self._upstream(path)
 
-		await self._command(path, ['remote', 'set-url', '--', remote, url])
+		await self._run(['remote', 'set-url', '--', remote, url], path=path)
 
 	# Update one checkout using the requested upstream synchronization policy.
 	# ----------------------------------------------------------------------
@@ -313,24 +306,24 @@ class Git(a.Singleton):
 
 		async with self._checkout_lock(path):
 			if exact:
-				if not await self._command(path, ['status', '--porcelain', '--untracked-files=no']):
+				if not await self._run(['status', '--porcelain', '--untracked-files=no'], path=path):
 					upstream, remote = await self._upstream(path)
-					await self._command(path, ['fetch', '--quiet', '--no-tags', remote], timeout=timeout, token=token)
+					await self._run(['fetch', '--quiet', '--no-tags', remote], path=path, timeout=timeout, token=token)
 
-					if not await self._command(path, ['status', '--porcelain', '--untracked-files=no']):
-						commit  = await self._command(path, ['rev-parse', '--verify', upstream + '^{commit}'])
-						current = await self._command(path, ['rev-parse', 'HEAD'])
+					if not await self._run(['status', '--porcelain', '--untracked-files=no'], path=path):
+						commit  = await self._run(['rev-parse', '--verify', upstream + '^{commit}'], path=path)
+						current = await self._run(['rev-parse', 'HEAD'], path=path)
 
 						if current != commit:
-							await self._command(path, ['reset', '--hard', '--quiet', commit])
+							await self._run(['reset', '--hard', '--quiet', commit], path=path)
 					else:
 						raise RuntimeError('Uncommitted tracked files prevent Git synchronization')
 				else:
 					raise RuntimeError('Uncommitted tracked files prevent Git synchronization')
 			else:
-				await self._command(path, ['pull', '--ff-only', '--quiet'], timeout=timeout, token=token)
+				await self._run(['pull', '--ff-only', '--quiet'], path=path, timeout=timeout, token=token)
 
-			result = await self._command(path, ['rev-parse', 'HEAD'])
+			result = await self._run(['rev-parse', 'HEAD'], path=path)
 
 		return result
 
@@ -342,9 +335,9 @@ class Git(a.Singleton):
 		message: str   # Commit message.
 	) -> str:
 		if isinstance(message, str) and message.strip():
-			await self._command(path, ['add', '--all', '--', '.'])
-			await self._command(path, ['commit', '--quiet', '-m', message])
-			result = await self._command(path, ['rev-parse', '--verify', 'HEAD'])
+			await self._run(['add', '--all', '--', '.'], path=path)
+			await self._run(['commit', '--quiet', '-m', message], path=path)
+			result = await self._run(['rev-parse', '--verify', 'HEAD'], path=path)
 		else:
 			raise ValueError('Expected a nonempty commit message')
 
@@ -362,30 +355,27 @@ class Git(a.Singleton):
 		path = os.path.realpath(path)
 
 		async with self._checkout_lock(path):
-			branch = await self._command(path, ['symbolic-ref', 'HEAD'])
+			branch = await self._run(['symbolic-ref', 'HEAD'], path=path)
 			name   = branch.removeprefix('refs/heads/')
 			remote, merge = [
-				await self._run(
-					['git', '-C', path, '--git-dir=.git', '--work-tree=.', 'config', '--get', f'branch.{name}.{key}'],
-					check = False
-				)
+				await self._run(['config', '--get', f'branch.{name}.{key}'], path=path, check=False)
 				for key in ('remote', 'merge')
 			]
 
 			if remote.returncode == merge.returncode == 0:
 				target, ref = remote.stdout.strip(), merge.stdout.strip()
 			elif remote.returncode == merge.returncode == 1:
-				target, = (await self._command(path, ['remote'])).splitlines()
+				target, = (await self._run(['remote'], path=path)).splitlines()
 				ref = branch
 			else:
 				raise ValueError('Incomplete or invalid branch upstream configuration')
 
 			if target and ref.startswith('refs/heads/'):
-				result = await self._command(path, ['rev-parse', '--verify', 'HEAD'])
-				await self._command(path, [
+				result = await self._run(['rev-parse', '--verify', 'HEAD'], path=path)
+				await self._run([
 					'push', '--quiet', '--no-force', '--no-follow-tags',
 					'--set-upstream', '--', target, f'HEAD:{ref}'
-				], timeout=timeout, token=token)
+				], path=path, timeout=timeout, token=token)
 			else:
 				raise ValueError('Expected a configured remote and upstream branch')
 
@@ -401,8 +391,9 @@ class Git(a.Singleton):
 
 		if os.path.exists(os.path.join(path, '.git')):
 			probe = await self._run(
-				['git', '-C', path, '--git-dir=.git', '--work-tree=.', 'rev-parse', '--is-inside-work-tree'],
-				check=False
+				['rev-parse', '--is-inside-work-tree'],
+				path  = path,
+				check = False
 			)
 			result = probe.returncode == 0 and probe.stdout.strip() == 'true'
 
@@ -425,12 +416,12 @@ class Git(a.Singleton):
 					}
 				}
 			}'''
-			response = await self._gh([
+			response = await self._run([
 				'api', 'graphql', '--hostname', self._HOST, '--paginate',
 				'-f', f'query={query}', '-f', f'owner={owner}',
 				'--jq', '.data.repositoryOwner.repositories.nodes[] | [.name, .description] | @json'
-			], token=token)
-			result = dict(json.loads(line) for line in response.stdout.splitlines())
+			], executable='gh', token=token)
+			result = dict(json.loads(line) for line in response.splitlines())
 		else:
 			raise ValueError(f'Expected GitHub owner: {owner!r}')
 
@@ -446,7 +437,7 @@ class Git(a.Singleton):
 		token : str | None = None  # Operation-specific credentials.
 	) -> bool:
 		slug  = self._get_slug(owner, name)
-		probe = await self._gh(['api', '--hostname', self._HOST, '--include', f'repos/{slug}'], check=False, token=token)
+		probe = await self._run(['api', '--hostname', self._HOST, '--include', f'repos/{slug}'], executable='gh', check=False, token=token)
 
 		if probe.returncode == 0:
 			result = True
@@ -478,12 +469,12 @@ class Git(a.Singleton):
 			arguments.extend(['--description', description])
 
 		if from_owner is None and from_name is None:
-			await self._gh(arguments, token=token)
+			await self._run(arguments, executable='gh', token=token)
 		elif from_owner is not None and from_name is not None:
 			with tempfile.TemporaryDirectory(prefix='almasi_git_') as path:
 				await self.clone(from_owner, from_name, path)
-				await self._gh(arguments, token=token)
-				await self._run(['git', '-C', path, 'push', '--quiet', '--', self._to_url(owner, name), 'HEAD'], token=token)
+				await self._run(arguments, executable='gh', token=token)
+				await self._run(['push', '--quiet', '--', self._to_url(owner, name), 'HEAD'], path=path, token=token)
 		else:
 			raise ValueError('Source owner and name must be supplied together')
 
@@ -497,7 +488,7 @@ class Git(a.Singleton):
 		token : str | None = None  # Operation-specific credentials.
 	) -> None:
 		slug = self._get_slug(owner, name)
-		await self._gh(['api', '--hostname', self._HOST, '--method', 'DELETE', f'repos/{slug}'], token=token)
+		await self._run(['api', '--hostname', self._HOST, '--method', 'DELETE', f'repos/{slug}'], executable='gh', token=token)
 
 	# Rename a repository within its existing owner, preserving its history.
 	# ----------------------------------------------------------------------
@@ -511,4 +502,4 @@ class Git(a.Singleton):
 	) -> None:
 		slug = self._get_slug(owner, name)
 		self._get_slug(owner, new_name)
-		await self._gh(['api', '--hostname', self._HOST, '--method', 'PATCH', f'repos/{slug}', '-f', f'name={new_name}'], token=token)
+		await self._run(['api', '--hostname', self._HOST, '--method', 'PATCH', f'repos/{slug}', '-f', f'name={new_name}'], executable='gh', token=token)

@@ -45,8 +45,12 @@ async command runner; directory deletion remains synchronous. See git.md for exa
   is absent). Explicit refspecs avoid push.default changing the destination.
   No force push; native non-fast-forward rejection is preserved.
 
-All public operations are async and share one command runner, which cancels
-its active subprocess on cancellation. Timeout is in seconds per network
+All public operations are async and share one command runner for Git and gh.
+A checkout path constrains native commands to that exact .git and working tree.
+Successful commands return stripped text; explicit unchecked probes retain the
+native exit status and diagnostics. Failed checkout commands distinguish an
+invalid checkout from a native operation failure without redundant checkout
+probes before every command. Cancellation stops the active subprocess. Timeout is in seconds per network
 command; None means no explicit timeout. Git failures propagate as
 subprocess.CalledProcessError with diagnostics, asyncio.TimeoutError for
 timeouts, or OSError for execution failures. Operations use argument vectors, not shells.
