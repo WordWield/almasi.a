@@ -20,8 +20,8 @@ from almasi import a
 
 class Constants(a.Singleton):
 
-	_KEY_PATTERN = r'[A-Z][A-Z0-9_]*'  # Configuration attribute names, separate from framework members.
-	_OPEN_FLAGS  = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK  # Reject symlinks and avoid blocking on special files.
+	_KEY_PATTERN = r'[A-Z][A-Z0-9_]*'                           # Configuration keys cannot shadow framework members.
+	_OPEN_FLAGS  = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK  # Open only without following links or blocking on special files.
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -37,17 +37,20 @@ class Constants(a.Singleton):
 		values = {}
 
 		with os.fdopen(os.open(path, self._OPEN_FLAGS), 'r', encoding='utf-8') as file:
-			mode = os.fstat(file.fileno()).st_mode
+			mode       = os.fstat(file.fileno()).st_mode
+			is_private = stat.S_ISREG(mode) and not mode & (stat.S_IRWXG | stat.S_IRWXO)
 
-			if stat.S_ISREG(mode) and not mode & (stat.S_IRWXG | stat.S_IRWXO):
+			if is_private:
 				try:
 					for binding in parse_stream(file):
-						if not binding.error:
-							if binding.key is not None:
-								if re.fullmatch(self._KEY_PATTERN, binding.key) and binding.value is not None:
-									values[binding.key] = binding.value
-								else:
-									raise ValueError(f'Invalid configuration in {path}, line {binding.original.line}')
+						has_key  = binding.key is not None
+						is_valid = not binding.error and (not has_key or (
+							re.fullmatch(self._KEY_PATTERN, binding.key) is not None and binding.value is not None
+						))
+
+						if is_valid:
+							if has_key:
+								values[binding.key] = binding.value
 						else:
 							raise ValueError(f'Invalid configuration in {path}, line {binding.original.line}')
 				except UnicodeError:
