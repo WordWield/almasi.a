@@ -1,0 +1,58 @@
+# ==============================================================================
+# CONSTANTS
+# ==============================================================================
+# PURPOSE:
+# Extend library defaults with explicit process configuration.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Secure configuration reading and instance-level overrides.
+# Delegates: Canonical identity and initialization lifecycle to Singleton.
+# ==============================================================================
+
+import os
+import re
+import stat
+
+from dotenv.parser import parse_stream
+
+from almasi import a
+
+
+class Constants(a.Singleton):
+
+	_KEY_PATTERN = r'[A-Z][A-Z0-9_]*'  # Configuration attribute names, separate from framework members.
+	_OPEN_FLAGS  = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK  # Reject symlinks and avoid blocking on special files.
+
+	# ======================================================================
+	# PUBLIC METHODS
+	# ======================================================================
+
+	# Read a private configuration file once, overriding declared defaults.
+	# ----------------------------------------------------------------------
+	def initialize(
+		self,
+		env_path : str  # Path to the configuration file.
+	) -> None:
+		path   = os.path.abspath(os.path.expanduser(env_path))
+		values = {}
+
+		with os.fdopen(os.open(path, self._OPEN_FLAGS), 'r', encoding='utf-8') as file:
+			mode = os.fstat(file.fileno()).st_mode
+
+			if stat.S_ISREG(mode) and not mode & (stat.S_IRWXG | stat.S_IRWXO):
+				try:
+					for binding in parse_stream(file):
+						if not binding.error:
+							if binding.key is not None:
+								if re.fullmatch(self._KEY_PATTERN, binding.key) and binding.value is not None:
+									values[binding.key] = binding.value
+								else:
+									raise ValueError(f'Invalid configuration in {path}, line {binding.original.line}')
+						else:
+							raise ValueError(f'Invalid configuration in {path}, line {binding.original.line}')
+				except UnicodeError:
+					raise ValueError(f'Invalid UTF-8 configuration in {path}') from None
+			else:
+				raise PermissionError(f'Expected a private regular configuration file: {path}')
+
+		self.__dict__.update(values)
