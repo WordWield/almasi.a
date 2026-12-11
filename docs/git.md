@@ -50,11 +50,15 @@ else:
 
 - `await is_clean(path: str) -> bool`: True only when the working tree
   and index have no changes, including untracked non-ignored files.
+  Includes submodule changes even when local configuration hides them.
   Requires an exact Git checkout; invalid paths raise.
 - `await stash(path: str) -> str | None`: native stash push including
   untracked non-ignored files; return the stable stash commit SHA, or None
   when already clean. Git identity and a valid HEAD are required when saving.
-  Ignored files are not saved. Native failures propagate.
+  Ignored files are not saved. Native failures propagate. Git cannot stash
+  changes inside submodules; if the working tree remains dirty after stash,
+  raise RuntimeError rather than return a misleading handle. Any stash
+  created by Git before that refusal remains available.
 - `await unstash(path: str, handle: str | None = None) -> None`:
   restore the selected stash and its index using native stash pop --index.
   None selects the latest stash. A SHA selects the matching entry even if

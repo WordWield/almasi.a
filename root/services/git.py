@@ -23,7 +23,31 @@ from almasi import a
 
 class Git(a.Singleton):
 
-	_HOST           = 'github.com'          # GitHub host for remote operations.
+	_HOST               = 'github.com'                           # GitHub host for remote operations.
+	_OWNER_PATTERN      = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]*')  # Repository owner syntax.
+	_NAME_PATTERN       = re.compile(r'[A-Za-z0-9_.-]+')           # Repository name syntax.
+	_RESERVED_NAMES     = ('.', '..')                             # Invalid filesystem-like repository names.
+	_TOKEN_PATTERN      = re.compile(r'\S+')                      # Nonempty credentials without whitespace.
+	_NOT_FOUND_PATTERN  = re.compile(r'HTTP/\S+ 404\b')            # GitHub repository lookup returned 404.
+	_DIRTY_TRACKED      = 'Uncommitted tracked files prevent Git synchronization'  # Exact pull refusal.
+
+	_REMOTE_URL_PATTERN = re.compile(  # Supported GitHub upstream URL forms.
+		r'(?:https://{host}/|ssh://git@{host}/|git@{host}:)([^/]+)/([^/]+)'.format(host=re.escape(_HOST))
+	)
+
+	_REPOSITORIES_QUERY = (  # Paginated discovery of repository names and descriptions.
+		'''query($owner: String!, $endCursor: String) {
+			repositoryOwner(login: $owner) {
+				repositories(first: 100, after: $endCursor, ownerAffiliations: OWNER) {
+					nodes { name description }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}'''
+	)
+
+	_REPOSITORIES_PROJECTION = '.data.repositoryOwner.repositories.nodes[] | [.name, .description] | @json'  # Native gh output format.
+
 	_checkout_locks = WeakValueDictionary()  # Serialize async network updates per checkout.
 
 	# ======================================================================
@@ -43,7 +67,9 @@ class Git(a.Singleton):
 		settings = [('core.hooksPath', os.devnull)]
 
 		if token is not None:
-			if isinstance(token, str) and token and not any(character.isspace() for character in token):
+			is_token = isinstance(token, str) and self._TOKEN_PATTERN.fullmatch(token) is not None
+
+			if is_token:
 				environment['GH_TOKEN'] = token
 				credential              = f'credential.https://{self._HOST}.helper'
 				settings.extend([(credential, ''), (credential, '!gh auth git-credential')])
@@ -107,12 +133,14 @@ class Git(a.Singleton):
 			if result.returncode == 0:
 				value = result.stdout.strip()
 			else:
-				if path is None or await self.is_cloned(path):
+				is_valid_path = path is None or await self.is_cloned(path)
+
+				if is_valid_path:
 					try:
 						result.check_returncode()
 					except subprocess.CalledProcessError as error:
 						for output in (error.stdout, error.stderr):
-							if output and output.strip():
+							if output.strip():
 								error.add_note(output.strip())
 
 						raise
@@ -143,21 +171,21 @@ class Git(a.Singleton):
 
 		return lock
 
-	# Validate the two coordinates before forming a GitHub repository slug.
+	# Validate the coordinates of an owner or one repository.
 	# ----------------------------------------------------------------------
-	def _get_slug(self, owner, name):
-		is_valid = (
-			isinstance(owner, str)
-			and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*', owner)
-			and isinstance(name, str)
-			and re.fullmatch(r'[A-Za-z0-9_.-]+', name)
-			and name not in ('.', '..')
+	def _get_slug(self, owner, *names):
+		is_owner = isinstance(owner, str) and self._OWNER_PATTERN.fullmatch(owner) is not None
+		is_name  = len(names) <= 1 and all(
+			isinstance(name, str)
+			and self._NAME_PATTERN.fullmatch(name) is not None
+			and name not in self._RESERVED_NAMES
+			for name in names
 		)
 
-		if is_valid:
-			result = f'{owner}/{name}'
+		if is_owner and is_name:
+			result = '/'.join((owner, *names))
 		else:
-			raise ValueError(f'Expected GitHub owner and name: {owner!r}, {name!r}')
+			raise ValueError(f'Invalid GitHub repository coordinates: {owner!r}, {names!r}')
 
 		return result
 
@@ -169,8 +197,7 @@ class Git(a.Singleton):
 	# Recover repository coordinates from supported GitHub remote addresses.
 	# ----------------------------------------------------------------------
 	def _from_url(self, url):
-		host  = re.escape(self._HOST)
-		match = re.fullmatch(rf'(?:https://{host}/|ssh://git@{host}/|git@{host}:)([^/]+)/([^/]+)', url)
+		match = self._REMOTE_URL_PATTERN.fullmatch(url)
 
 		if match is not None:
 			owner, name = match.groups()
@@ -189,12 +216,12 @@ class Git(a.Singleton):
 	# ----------------------------------------------------------------------
 	async def clone(
 		self,
-		owner   : str,
-		name    : str,
-		path    : str,
-		timeout : float | None = None,
+		owner   : str,                  # Repository owner.
+		name    : str,                  # Repository name.
+		path    : str,                  # Destination checkout path.
+		timeout : float | None = None,  # Network command timeout in seconds.
 		*,
-		token   : str   | None  = None
+		token   : str | None   = None   # Operation-specific credentials.
 	) -> str:
 		url = self._to_url(owner, name)
 		await self._run(['clone', '--quiet', '--', url, path], timeout=timeout, token=token)
@@ -207,7 +234,7 @@ class Git(a.Singleton):
 		self,
 		path : str  # Exact working checkout root.
 	) -> bool:
-		return not await self._run(['status', '--porcelain', '--untracked-files=all'], path=path)
+		return not await self._run(['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'], path=path)
 
 	# Save the working tree and index using the native Git stash stack.
 	# ----------------------------------------------------------------------
@@ -219,7 +246,11 @@ class Git(a.Singleton):
 
 		if not await self.is_clean(path):
 			await self._run(['stash', 'push', '--include-untracked'], path=path)
-			result = await self._run(['rev-parse', '--verify', 'refs/stash'], path=path)
+
+			if await self.is_clean(path):
+				result = await self._run(['rev-parse', '--verify', 'refs/stash'], path=path)
+			else:
+				raise RuntimeError('Working tree remains dirty after stash')
 
 		return result
 
@@ -296,11 +327,11 @@ class Git(a.Singleton):
 	# ----------------------------------------------------------------------
 	async def pull(
 		self,
-		path    : str,
+		path    : str,                   # Exact working checkout root.
 		*,
-		exact   : bool         = False,
-		timeout : float | None = None,
-		token   : str   | None = None
+		exact   : bool         = False,  # Match upstream HEAD, including rewinds.
+		timeout : float | None = None,   # Network command timeout in seconds.
+		token   : str | None   = None    # Operation-specific credentials.
 	) -> str:
 		path = os.path.realpath(path)
 
@@ -317,9 +348,9 @@ class Git(a.Singleton):
 						if current != commit:
 							await self._run(['reset', '--hard', '--quiet', commit], path=path)
 					else:
-						raise RuntimeError('Uncommitted tracked files prevent Git synchronization')
+						raise RuntimeError(self._DIRTY_TRACKED)
 				else:
-					raise RuntimeError('Uncommitted tracked files prevent Git synchronization')
+					raise RuntimeError(self._DIRTY_TRACKED)
 			else:
 				await self._run(['pull', '--ff-only', '--quiet'], path=path, timeout=timeout, token=token)
 
@@ -331,10 +362,12 @@ class Git(a.Singleton):
 	# ----------------------------------------------------------------------
 	async def commit(
 		self,
-		path   : str,  # Exact working checkout root.
-		message: str   # Commit message.
+		path    : str,  # Exact working checkout root.
+		message : str   # Commit message.
 	) -> str:
-		if isinstance(message, str) and message.strip():
+		is_message = isinstance(message, str) and bool(message.strip())
+
+		if is_message:
 			await self._run(['add', '--all', '--', '.'], path=path)
 			await self._run(['commit', '--quiet', '-m', message], path=path)
 			result = await self._run(['rev-parse', '--verify', 'HEAD'], path=path)
@@ -347,10 +380,10 @@ class Git(a.Singleton):
 	# ----------------------------------------------------------------------
 	async def push(
 		self,
-		path    : str,                 # Exact working checkout root.
+		path    : str,                  # Exact working checkout root.
 		*,
 		timeout : float | None = None,  # Network command timeout in seconds.
-		token   : str   | None = None   # Optional operation-scoped HTTPS credential.
+		token   : str | None   = None   # Operation-specific credentials.
 	) -> str:
 		path = os.path.realpath(path)
 
@@ -370,7 +403,9 @@ class Git(a.Singleton):
 			else:
 				raise ValueError('Incomplete or invalid branch upstream configuration')
 
-			if target and ref.startswith('refs/heads/'):
+			is_upstream = bool(target) and ref.startswith('refs/heads/')
+
+			if is_upstream:
 				result = await self._run(['rev-parse', '--verify', 'HEAD'], path=path)
 				await self._run([
 					'push', '--quiet', '--no-force', '--no-follow-tags',
@@ -407,25 +442,14 @@ class Git(a.Singleton):
 		*,
 		token : str | None = None  # Operation-specific credentials.
 	) -> dict[str, str | None]:
-		if isinstance(owner, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*', owner):
-			query = '''query($owner: String!, $endCursor: String) {
-				repositoryOwner(login: $owner) {
-					repositories(first: 100, after: $endCursor, ownerAffiliations: OWNER) {
-						nodes { name description }
-						pageInfo { hasNextPage endCursor }
-					}
-				}
-			}'''
-			response = await self._run([
-				'api', 'graphql', '--hostname', self._HOST, '--paginate',
-				'-f', f'query={query}', '-f', f'owner={owner}',
-				'--jq', '.data.repositoryOwner.repositories.nodes[] | [.name, .description] | @json'
-			], executable='gh', token=token)
-			result = dict(json.loads(line) for line in response.splitlines())
-		else:
-			raise ValueError(f'Expected GitHub owner: {owner!r}')
+		owner    = self._get_slug(owner)
+		response = await self._run([
+			'api', 'graphql', '--hostname', self._HOST, '--paginate',
+			'-f', f'query={self._REPOSITORIES_QUERY}', '-f', f'owner={owner}',
+			'--jq', self._REPOSITORIES_PROJECTION
+		], executable='gh', token=token)
 
-		return result
+		return dict(json.loads(line) for line in response.splitlines())
 
 	# Check repository visibility to the authenticated GitHub identity.
 	# ----------------------------------------------------------------------
@@ -441,7 +465,7 @@ class Git(a.Singleton):
 
 		if probe.returncode == 0:
 			result = True
-		elif re.match(r'HTTP/\S+ 404\b', probe.stdout):
+		elif self._NOT_FOUND_PATTERN.match(probe.stdout):
 			result = False
 		else:
 			raise RuntimeError(f'GitHub lookup failed for {slug}: {probe.stderr.strip()}')
@@ -468,9 +492,12 @@ class Git(a.Singleton):
 		if description is not None:
 			arguments.extend(['--description', description])
 
-		if from_owner is None and from_name is None:
+		is_empty    = from_owner is None and from_name is None
+		is_complete = from_owner is not None and from_name is not None
+
+		if is_empty:
 			await self._run(arguments, executable='gh', token=token)
-		elif from_owner is not None and from_name is not None:
+		elif is_complete:
 			with tempfile.TemporaryDirectory(prefix='almasi_git_') as path:
 				await self.clone(from_owner, from_name, path)
 				await self._run(arguments, executable='gh', token=token)

@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 
-from unittest      import TestCase
 from unittest.mock import patch
 
 from almasi import a
@@ -101,8 +100,12 @@ class TestGit(a.Tester):
 			assert not asyncio.run(git.is_clean(checkout))
 
 			with patch.object(git, 'clone') as clone:
-				with TestCase().assertRaises(RuntimeError):
+				try:
 					asyncio.run(git.replace_local(('owner', 'target'), checkout))
+				except RuntimeError:
+					assert True
+				else:
+					raise AssertionError('Expected RuntimeError')
 
 				clone.assert_not_called()
 
@@ -139,14 +142,22 @@ class TestGit(a.Tester):
 			asyncio.run(git.stash(checkout))
 			assert asyncio.run(git.is_clean(checkout))
 
-			with TestCase().assertRaises(LookupError):
+			try:
 				asyncio.run(git.unstash(checkout, 'unknown'))
+			except LookupError:
+				assert True
+			else:
+				raise AssertionError('Expected LookupError')
 
 			link = os.path.join(root, 'link')
 			os.symlink(checkout, link)
 
-			with TestCase().assertRaises(ValueError):
+			try:
 				asyncio.run(git.replace_local(('owner', 'target'), link))
+			except ValueError:
+				assert True
+			else:
+				raise AssertionError('Expected ValueError')
 
 			assert os.path.isdir(checkout)
 			assert cls._git(checkout, 'stash', 'list')
@@ -163,6 +174,59 @@ class TestGit(a.Tester):
 				assert stream.read() == 'replacement'
 
 			assert not os.path.exists(untracked)
+
+	# Reject destructive replacement when Git configuration hides dirty submodules.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_dirty_submodule(cls):
+		git = a.services.Git
+
+		with tempfile.TemporaryDirectory() as directory:
+			module   = os.path.join(directory, 'module')
+			checkout = os.path.join(directory, 'checkout')
+
+			for path in (module, checkout):
+				subprocess.run(['git', 'init', '--quiet', path], check=True)
+				cls._git(path, 'config', 'user.name', 'Test')
+				cls._git(path, 'config', 'user.email', 'test@example.org')
+				cls._git(path, 'config', 'commit.gpgSign', 'false')
+
+				with open(os.path.join(path, 'file.txt'), 'w') as stream:
+					stream.write('original')
+
+				cls._git(path, 'add', '.')
+				cls._git(path, 'commit', '-qm', 'Initial')
+
+			cls._git(checkout, '-c', 'protocol.file.allow=always', 'submodule', 'add', '--', module, 'child')
+			cls._git(checkout, 'commit', '-qm', 'Submodule')
+			cls._git(checkout, 'config', 'submodule.child.ignore', 'all')
+			assert asyncio.run(git.is_clean(checkout))
+
+			filename = os.path.join(checkout, 'child', 'file.txt')
+
+			with open(filename, 'w') as stream:
+				stream.write('uncommitted')
+
+			assert not cls._git(checkout, 'status', '--porcelain', '--untracked-files=all')
+			assert not asyncio.run(git.is_clean(checkout))
+
+			with patch.object(git, 'clone') as clone:
+				try:
+					asyncio.run(git.replace_local(('owner', 'target'), checkout))
+				except RuntimeError:
+					clone.assert_not_called()
+				else:
+					raise AssertionError('Dirty submodule was accepted for replacement')
+
+			try:
+				asyncio.run(git.stash(checkout))
+			except RuntimeError as error:
+				assert 'remains dirty' in str(error)
+			else:
+				raise AssertionError('Dirty submodule was incorrectly stashed')
+
+			with open(filename) as stream:
+				assert stream.read() == 'uncommitted'
 
 	# Exercise clone, fast-forward pull and checkout recognition with real Git.
 	# ----------------------------------------------------------------------
@@ -418,12 +482,13 @@ class TestGit(a.Tester):
 
 			gh.reset_mock()
 
-			try:
-				asyncio.run(git.list_remotes('owner/repo'))
-			except ValueError:
-				gh.assert_not_called()
-			else:
-				assert False, 'Only an owner is accepted'
+			for owner in ('', None, 42, 'owner/repo', '-owner', 'owner name'):
+				try:
+					asyncio.run(git.list_remotes(owner))
+				except ValueError:
+					gh.assert_not_called()
+				else:
+					raise AssertionError('Only a valid owner is accepted')
 
 			gh.side_effect = subprocess.CalledProcessError(1, ['gh'])
 
@@ -509,7 +574,7 @@ class TestGit(a.Tester):
 			gh.assert_called_once_with(['api', '--hostname', git._HOST, '--method', 'DELETE', 'repos/owner/repo'], executable='gh', token=None)
 			gh.reset_mock()
 
-			for owner, name in (('', 'repo'), ('owner', '..'), ('owner', 'repo/extra'), ('https://github.com/owner', 'repo')):
+			for owner, name in (('', 'repo'), (None, 'repo'), ('owner', None), ('owner', '.'), ('owner', '..'), ('owner', 'repo/extra'), ('https://github.com/owner', 'repo')):
 				try:
 					asyncio.run(git.delete_remote(owner, name))
 				except ValueError:
