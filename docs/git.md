@@ -22,8 +22,8 @@ else:
 
 ## Remote operations
 
-- `list_remotes(owner: str, *, token=None) -> list[str]`: list all repository names
-  visible under the specified GitHub owner, including accessible private
+- `list_remotes(owner: str, *, token=None) -> dict[str, str | None]`: map repository names to their GitHub descriptions
+  (None when absent), for all repositories visible under the specified GitHub owner, including accessible private
   repositories. Reads all pages; no checkout or remote mutation.
 - `exists_remote(owner: str, name: str, *, token=None) -> bool`: True means the remote is
   visible; False means GitHub returned HTTP 404, which can also indicate

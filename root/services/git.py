@@ -10,6 +10,7 @@
 # ==============================================================================
 
 import asyncio
+import json
 import os
 import re
 import subprocess
@@ -358,12 +359,12 @@ class Git(a.Singleton):
 
 	# List all repositories visible to the authenticated identity under one owner.
 	# ----------------------------------------------------------------------
-	def list_remotes(self, owner: str, *, token: str | None = None) -> list[str]:
+	def list_remotes(self, owner: str, *, token: str | None = None) -> dict[str, str | None]:
 		if isinstance(owner, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*', owner):
 			query = '''query($owner: String!, $endCursor: String) {
 				repositoryOwner(login: $owner) {
 					repositories(first: 100, after: $endCursor, ownerAffiliations: OWNER) {
-						nodes { name }
+						nodes { name description }
 						pageInfo { hasNextPage endCursor }
 					}
 				}
@@ -371,9 +372,9 @@ class Git(a.Singleton):
 			response = self._gh([
 				'api', 'graphql', '--hostname', self._HOST, '--paginate',
 				'-f', f'query={query}', '-f', f'owner={owner}',
-				'--jq', '.data.repositoryOwner.repositories.nodes[].name'
+				'--jq', '.data.repositoryOwner.repositories.nodes[] | [.name, .description] | @json'
 			], token=token)
-			result = response.stdout.splitlines()
+			result = dict(json.loads(line) for line in response.stdout.splitlines())
 		else:
 			raise ValueError(f'Expected GitHub owner: {owner!r}')
 
