@@ -223,7 +223,7 @@ class TestGit(a.Tester):
 		token = 'scoped-test-token'
 
 		with patch.object(git, '_gh') as gh:
-			gh.return_value = subprocess.CompletedProcess([], 0, 'HTTP/2 200 OK', '')
+			gh.return_value = subprocess.CompletedProcess([], 0, '["one",null]\n'.replace('\n', '\\n') if False else '["one",null]', '')
 			git.list_remotes('owner', token=token)
 			assert gh.call_args.kwargs['token'] == token
 
@@ -283,13 +283,14 @@ class TestGit(a.Tester):
 		git = a.services.Git
 
 		with patch.object(git, '_gh') as gh:
-			gh.return_value = subprocess.CompletedProcess([], 0, 'one\ntwo\n', '')
-			assert git.list_remotes('owner') == ['one', 'two']
+			gh.return_value = subprocess.CompletedProcess([], 0, '["one","Weather"]\n["two",null]\n', '')
+			assert git.list_remotes('owner') == {'one': 'Weather', 'two': None}
 
 			arguments = gh.call_args.args[0]
 			assert arguments[:5] == ['api', 'graphql', '--hostname', git._HOST, '--paginate']
 			assert 'owner=owner' in arguments
 			assert 'pageInfo { hasNextPage endCursor }' in arguments[6]
+			assert 'nodes { name description }' in arguments[6]
 
 			gh.reset_mock()
 
