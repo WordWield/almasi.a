@@ -399,17 +399,21 @@ class Git(a.Singleton):
 	# ----------------------------------------------------------------------
 	def create_remote(
 		self,
-		owner      : str,
-		name       : str,
-		from_owner : str | None = None,
-		from_name  : str | None = None,
-		private    : bool       = True,
+		owner       : str,                # Destination repository owner.
+		name        : str,                # Destination repository name.
+		from_owner  : str | None = None,  # Optional source repository owner.
+		from_name   : str | None = None,  # Optional source repository name.
+		private     : bool       = True,  # Whether the repository is private.
 		*,
-		token      : str | None = None
+		description : str | None = None,  # Optional GitHub repository description.
+		token       : str | None = None   # Operation-specific credentials.
 	) -> None:
 		slug       = self._get_slug(owner, name)
 		visibility = '--private' if private else '--public'
 		arguments  = ['repo', 'create', slug, visibility]
+
+		if description is not None:
+			arguments.extend(['--description', description])
 
 		if from_owner is None and from_name is None:
 			self._gh(arguments, token=token)

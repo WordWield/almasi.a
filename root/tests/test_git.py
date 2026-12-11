@@ -208,11 +208,11 @@ class TestGit(a.Tester):
 		git = a.services.Git
 
 		with patch.object(git, 'clone') as clone, patch.object(git, '_gh') as gh, patch.object(git, '_run') as run:
-			git.create_remote('owner', 'new', from_owner='base', from_name='old', token='scoped-test-token')
+			git.create_remote('owner', 'new', from_owner='base', from_name='old', description='Application description', token='scoped-test-token')
 
 			owner, name, path = clone.call_args.args
 			clone.assert_called_once_with('base', 'old', path)
-			gh.assert_called_once_with(['repo', 'create', 'owner/new', '--private'], token='scoped-test-token')
+			gh.assert_called_once_with(['repo', 'create', 'owner/new', '--private', '--description', 'Application description'], token='scoped-test-token')
 			run.assert_called_once_with(['git', '-C', path, 'push', '--quiet', '--', 'https://github.com/owner/new.git', 'HEAD'], token='scoped-test-token')
 
 	# Verify the token reaches each authenticated operation.
@@ -354,6 +354,10 @@ class TestGit(a.Tester):
 		with patch.object(git, '_gh') as gh:
 			git.create_remote('owner', 'repo', private=False)
 			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--public'], token=None)
+
+		with patch.object(git, '_gh') as gh:
+			git.create_remote('owner', 'repo', description='An application with spaces')
+			gh.assert_called_once_with(['repo', 'create', 'owner/repo', '--private', '--description', 'An application with spaces'], token=None)
 
 	# Seed from an ordinary repository, without requiring GitHub template flags.
 	# ----------------------------------------------------------------------

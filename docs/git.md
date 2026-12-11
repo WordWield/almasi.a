@@ -28,13 +28,14 @@ else:
 - `exists_remote(owner: str, name: str, *, token=None) -> bool`: True means the remote is
   visible; False means GitHub returned HTTP 404, which can also indicate
   insufficient visibility. Other failures propagate.
-- `create_remote(owner, name, from_owner=None, from_name=None, private=True, *, token=None) -> None`:
+- `create_remote(owner, name, from_owner=None, from_name=None, private=True, *, description=None, token=None) -> None`:
   create an empty repository when both source coordinates are omitted.
   When both are supplied, clone the source's default branch into a temporary
   checkout and push its history to the new independent repository, including
   across owners. Supplying just one source coordinate is invalid.
   No GitHub template or fork is required; the source is not modified.
-  Explicit private=False requests public visibility. If the initial push
+  Explicit private=False requests public visibility. Optional description is
+  the native GitHub repository description; None omits the description flag. If the initial push
   fails after creation, inspect the destination before retrying.
 - `delete_remote(owner: str, name: str, *, token=None) -> None`: permanently delete the
   selected repository, without an interactive confirmation, retry or

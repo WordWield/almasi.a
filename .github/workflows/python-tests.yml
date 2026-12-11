@@ -1,4 +1,5 @@
 name: Core Python tests
+run-name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:Core Python tests'
 
 on:
   push:
@@ -37,7 +38,7 @@ jobs:
       cancel-in-progress: true
     env:
       THREAD_BASELINE: ${{ inputs.baseline_ref || (contains(github.event.pull_request.labels.*.name, 'benchmark-thread') && github.event.pull_request.base.sha) || '' }}
-    name: 'almasi.a: ${{ inputs.scope == ''thread'' && ''Thread tests'' || ''Core tests'' }} (Python ${{ matrix.python-version }})'
+    name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:${{ inputs.scope == ''thread'' && ''Thread tests'' || ''Core tests'' }} (Python ${{ matrix.python-version }})'
     runs-on: self-hosted
     strategy:
       fail-fast: false
