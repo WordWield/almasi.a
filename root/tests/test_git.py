@@ -223,7 +223,7 @@ class TestGit(a.Tester):
 		token = 'scoped-test-token'
 
 		with patch.object(git, '_gh') as gh:
-			gh.return_value = subprocess.CompletedProcess([], 0, '["one",null]\n'.replace('\n', '\\n') if False else '["one",null]', '')
+			gh.return_value = subprocess.CompletedProcess([], 0, '["one",null]', '')
 			git.list_remotes('owner', token=token)
 			assert gh.call_args.kwargs['token'] == token
 
