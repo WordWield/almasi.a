@@ -47,6 +47,30 @@ else:
 
 ## Local checkout operations
 
+- `await acquire(owner, name, path, *, from_owner, from_name, token=None) -> str`:
+  normalize the local path to absolute form and reject symbolic links in its
+  components. An existing checkout must have the exact requested GitHub
+  upstream; update it using ordinary fast-forward pull. For a missing path,
+  create the remote from the supplied source only if it is not visible, then
+  clone it. Return the absolute checkout path. Source coordinates are required
+  for provisioning and unused when the destination already exists. Propagate
+  native failures, including partial remote creation; do not retry or roll back
+  automatically. Run outside the serving Thread because create and clone are
+  synchronous. The caller must own the destination and exclude competing
+  checkout mutations. Credentials follow the existing operation contracts.
+  
+```python
+path = await git.acquire(
+	'cloud',
+	'project',
+	'/checkout/project',
+	from_owner = 'templates',
+	from_name  = 'starter',
+	token      = cloud_token
+)
+```
+
+
 - `clone(owner, name, path, timeout=None, *, token=None) -> str`: clone the GitHub
   repository over HTTPS into a missing or empty path and return that path.
   The caller determines whether to reuse an existing checkout.

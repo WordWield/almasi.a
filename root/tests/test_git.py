@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+from unittest      import TestCase
 from unittest.mock import AsyncMock, patch
 
 from almasi import a
@@ -52,6 +53,71 @@ class TestGit(a.Tester):
 		assert isinstance(git, a.Singleton)
 		assert git is a.services.Git
 		assert git is type(git)()
+
+	# Verify every acquisition branch and rejection before repository effects.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_acquire(cls):
+		git = a.services.Git
+
+		with tempfile.TemporaryDirectory() as directory:
+			root = os.path.realpath(directory)
+			path = os.path.join(root, 'checkout')
+
+			arguments = {
+				'from_owner' : 'templates',
+				'from_name'  : 'starter',
+				'token'      : 'test-token'
+			}
+
+			with (
+				patch.object(git, 'exists_remote') as exists,
+				patch.object(git, 'create_remote') as create,
+				patch.object(git, 'clone') as clone,
+				patch.object(git, 'get_remote') as remote,
+				patch.object(git, 'pull', new_callable=AsyncMock) as pull
+			):
+				for visible in (True, False):
+					exists.return_value = visible
+
+					assert asyncio.run(git.acquire('owner', 'repo', path, **arguments)) == path
+					exists.assert_called_once_with('owner', 'repo', token='test-token')
+					clone.assert_called_once_with('owner', 'repo', path, token='test-token')
+
+					if visible:
+						create.assert_not_called()
+					else:
+						create.assert_called_once_with('owner', 'repo', **arguments)
+
+					remote.assert_not_called()
+					pull.assert_not_called()
+					exists.reset_mock()
+					create.reset_mock()
+					clone.reset_mock()
+
+				os.mkdir(path)
+				remote.return_value = ('owner', 'repo')
+
+				assert asyncio.run(git.acquire('owner', 'repo', path, **arguments)) == path
+				remote.assert_called_once_with(path)
+				pull.assert_awaited_once_with(path, token='test-token')
+
+				pull.reset_mock()
+				remote.return_value = ('other', 'repo')
+
+				with TestCase().assertRaises(ValueError):
+					asyncio.run(git.acquire('owner', 'repo', path, **arguments))
+
+				link = os.path.join(root, 'link')
+				os.symlink(path, link)
+
+				with TestCase().assertRaises(ValueError):
+					asyncio.run(git.acquire('owner', 'repo', link, **arguments))
+
+				pull.assert_not_called()
+				exists.assert_not_called()
+				create.assert_not_called()
+				clone.assert_not_called()
 
 	# Exercise clone, fast-forward pull and checkout recognition with real Git.
 	# ----------------------------------------------------------------------

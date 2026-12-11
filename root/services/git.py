@@ -212,6 +212,42 @@ class Git(a.Singleton):
 	# PUBLIC METHODS
 	# ======================================================================
 
+	# Acquire a checkout from its remote, creating the remote only when absent.
+	# ----------------------------------------------------------------------
+	async def acquire(
+		self,
+		owner      : str,               # Destination repository owner.
+		name       : str,               # Destination repository name.
+		path       : str,               # Local checkout path.
+		*,
+		from_owner : str,               # Source owner for a missing repository.
+		from_name  : str,               # Source name for a missing repository.
+		token      : str | None = None  # Operation-specific credentials.
+	) -> str:
+		path = os.path.abspath(os.path.expanduser(path))
+
+		if os.path.realpath(path) == path:
+			if os.path.lexists(path):
+				if self.get_remote(path) == (owner, name):
+					await self.pull(path, token=token)
+				else:
+					raise ValueError(f'Unexpected checkout remote: {path}')
+			else:
+				if not self.exists_remote(owner, name, token=token):
+					self.create_remote(
+						owner,
+						name,
+						from_owner = from_owner,
+						from_name  = from_name,
+						token      = token
+					)
+
+				self.clone(owner, name, path, token=token)
+		else:
+			raise ValueError(f'Symbolic link in checkout path: {path}')
+
+		return path
+
 	# Clone an explicitly named GitHub repository into the selected path.
 	# ----------------------------------------------------------------------
 	def clone(
