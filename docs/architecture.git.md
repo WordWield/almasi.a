@@ -21,8 +21,7 @@ A clean checkout may be replaced even when it contains stashes or local
 commits; those and ignored files are deleted with the old checkout.
 The caller owns that destructive intent. No new locks or execution
 destinations are introduced. The new methods are async, using the existing
-async command runner; clone and directory deletion retain their synchronous
-implementation. See git.md for exact signatures and failure behavior.
+async command runner; directory deletion remains synchronous. See git.md for exact signatures and failure behavior.
 
 - Clone derives the HTTPS address of the GitHub repository and returns the
   selected checkout path. Git creates necessary parent directories. Existing
@@ -46,11 +45,11 @@ implementation. See git.md for exact signatures and failure behavior.
   is absent). Explicit refspecs avoid push.default changing the destination.
   No force push; native non-fast-forward rejection is preserved.
 
-Clone and commit block; pull and push are asynchronous and cancel their active Git subprocess on
-cancellation. Timeout is in seconds per network command; None means no explicit
-timeout. Git failures propagate as subprocess.CalledProcessError with captured
-diagnostics, subprocess.TimeoutExpired (clone), asyncio.TimeoutError (pull/push),
-or OSError for execution failures. Operations use argument vectors, not shells.
+All public operations are async and share one command runner, which cancels
+its active subprocess on cancellation. Timeout is in seconds per network
+command; None means no explicit timeout. Git failures propagate as
+subprocess.CalledProcessError with diagnostics, asyncio.TimeoutError for
+timeouts, or OSError for execution failures. Operations use argument vectors, not shells.
 
 ## Responsibility boundaries
 
