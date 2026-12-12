@@ -388,7 +388,7 @@ class TestGit(a.Tester):
 		git = a.services.Git
 
 		with patch.object(git, 'clone') as clone, patch.object(git, '_run') as run:
-			asyncio.run(git.create_remote('owner', 'new', from_owner='base', from_name='old', description='Application description', token='scoped-test-token'))
+			asyncio.run(git.create_remote('owner', 'new', from_owner='base', from_name='old', description='Application description', to_token='scoped-test-token'))
 
 			owner, name, path = clone.call_args.args
 			clone.assert_called_once_with('base', 'old', path, token=None)
@@ -412,7 +412,7 @@ class TestGit(a.Tester):
 			asyncio.run(git.exists_remote('owner', 'repo', token=token))
 			assert gh.call_args.kwargs['token'] == token
 
-			asyncio.run(git.create_remote('owner', 'repo', token=token))
+			asyncio.run(git.create_remote('owner', 'repo', to_token=token))
 			assert gh.call_args.kwargs['token'] == token
 
 			asyncio.run(git.rename_remote('owner', 'repo', 'new', token=token))
@@ -724,7 +724,7 @@ class TestGit(a.Tester):
 						from_name  = 'old',
 						history    = False,
 						from_token = 'source-token',
-						token      = 'destination-token'
+						to_token   = 'destination-token'
 					))
 					assert clone.call_args.kwargs == {'token': 'source-token'}
 

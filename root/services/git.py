@@ -487,7 +487,7 @@ class Git(a.Singleton):
 		description : str | None = None,  # Optional GitHub repository description.
 		history     : bool       = True,  # Preserve source ancestry; False creates a fresh root.
 		from_token  : str | None = None,  # Optional source read credentials.
-		token       : str | None = None   # Destination operation credentials.
+		to_token    : str | None = None   # Destination operation credentials.
 	) -> None:
 		slug       = self._get_slug(owner, name)
 		visibility = '--private' if private else '--public'
@@ -500,7 +500,7 @@ class Git(a.Singleton):
 		is_complete = from_owner is not None and from_name is not None
 
 		if is_empty:
-			await self._run(arguments, executable='gh', token=token)
+			await self._run(arguments, executable='gh', token=to_token)
 		elif is_complete:
 			with tempfile.TemporaryDirectory(prefix='almasi_git_') as path:
 				await self.clone(from_owner, from_name, path, token=from_token)
@@ -509,8 +509,8 @@ class Git(a.Singleton):
 					root = await self._run(['commit-tree', 'HEAD^{tree}', '-m', self._INITIAL_COMMIT], path=path)
 					await self._run(['update-ref', 'HEAD', root], path=path)
 
-				await self._run(arguments, executable='gh', token=token)
-				await self._run(['push', '--quiet', '--no-follow-tags', '--', self._to_url(owner, name), 'HEAD'], path=path, token=token)
+				await self._run(arguments, executable='gh', token=to_token)
+				await self._run(['push', '--quiet', '--no-follow-tags', '--', self._to_url(owner, name), 'HEAD'], path=path, token=to_token)
 		else:
 			raise ValueError('Source owner and name must be supplied together')
 

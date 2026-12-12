@@ -29,7 +29,7 @@ else:
 - `await exists_remote(owner: str, name: str, *, token=None) -> bool`: True means the remote is
   visible; False means GitHub returned HTTP 404, which can also indicate
   insufficient visibility. Other failures propagate.
-- `await create_remote(owner, name, from_owner=None, from_name=None, private=True, *, description=None, history=True, from_token=None, token=None) -> None`:
+- `await create_remote(owner, name, from_owner=None, from_name=None, private=True, *, description=None, history=True, from_token=None, to_token=None) -> None`:
   create an empty repository when both source coordinates are omitted.
   When both are supplied, clone the source's default branch into a temporary
   checkout and push its current branch to the new independent repository,
@@ -148,7 +148,8 @@ permission. No credential registry is introduced.
 
 ## Operation credentials
 
-All network operations accept an optional keyword-only `token: str | None`.
+Network operations accept an optional keyword-only `token: str | None`,
+except `create_remote`, which uses `from_token` and `to_token`.
 With None, existing Git and gh authentication is unchanged. With a token,
 only the operation's child environment receives GH_TOKEN and a GitHub HTTPS
 credential helper override using gh. No global environment or persistent Git
@@ -156,7 +157,7 @@ configuration is modified. The token is not added to command arguments or
 remote URLs. A token must be a nonempty string without whitespace.
 
 For `create_remote` from a source, `from_token` scopes authentication to the
-source clone (None uses ordinary credentials); `token` applies to destination
+source clone (None uses ordinary credentials); `to_token` applies to destination
 creation and push. This allows reading a
 private template with existing credentials and writing the destination with
 an independently scoped token. For `pull`, the override applies to its network
@@ -165,7 +166,7 @@ SSH remotes continue to use SSH credentials. Do not pass secrets to untrusted
 checkouts or processes. Example:
 
 ```python
-await git.create_remote('cloud', 'project', from_owner='base', from_name='starter', token=cloud_token)
+await git.create_remote('cloud', 'project', from_owner='base', from_name='starter', to_token=cloud_token)
 await git.clone('cloud', 'project', path, token=cloud_token)
 await git.pull(path, token=cloud_token)
 ```
