@@ -4,31 +4,32 @@
 Remote repositories are identified by two separate strings, `owner` and
 `name`, on github.com. A local checkout is identified by its filesystem
 `path`. The service derives Git URLs internally. The installer's private
-Git implementation is independent.
+Git implementation is independent. All public Git methods are async;
+await every operation. No synchronous API or compatibility wrappers.
 
 ```python
 from almasi import a
 
 git = a.services.Git
 
-if not git.exists_remote('owner', 'project'):
-	git.create_remote('owner', 'project', from_owner='base', from_name='starter')
+if not await git.exists_remote('owner', 'project'):
+	await git.create_remote('owner', 'project', from_owner='base', from_name='starter')
 
-if not git.is_cloned('./project'):
-	git.clone('owner', 'project', './project')
+if not await git.is_cloned('./project'):
+	await git.clone('owner', 'project', './project')
 else:
 	await git.pull('./project')
 ```
 
 ## Remote operations
 
-- `list_remotes(owner: str, *, token=None) -> dict[str, str | None]`: map repository names to their GitHub descriptions
+- `await list_remotes(owner: str, *, token=None) -> dict[str, str | None]`: map repository names to their GitHub descriptions
   (None when absent), for all repositories visible under the specified GitHub owner, including accessible private
   repositories. Reads all pages; no checkout or remote mutation.
-- `exists_remote(owner: str, name: str, *, token=None) -> bool`: True means the remote is
+- `await exists_remote(owner: str, name: str, *, token=None) -> bool`: True means the remote is
   visible; False means GitHub returned HTTP 404, which can also indicate
   insufficient visibility. Other failures propagate.
-- `create_remote(owner, name, from_owner=None, from_name=None, private=True, *, description=None, token=None) -> None`:
+- `await create_remote(owner, name, from_owner=None, from_name=None, private=True, *, description=None, token=None) -> None`:
   create an empty repository when both source coordinates are omitted.
   When both are supplied, clone the source's default branch into a temporary
   checkout and push its history to the new independent repository, including
@@ -37,26 +38,64 @@ else:
   Explicit private=False requests public visibility. Optional description is
   the native GitHub repository description; None omits the description flag. If the initial push
   fails after creation, inspect the destination before retrying.
-- `delete_remote(owner: str, name: str, *, token=None) -> None`: permanently delete the
+- `await delete_remote(owner: str, name: str, *, token=None) -> None`: permanently delete the
   selected repository, without an interactive confirmation, retry or
   local deletion. Requires administration permission (or classic token
   delete_repo scope). All failures, including 404, propagate.
-- `rename_remote(owner: str, name: str, new_name: str, *, token=None) -> None`: rename
+- `await rename_remote(owner: str, name: str, new_name: str, *, token=None) -> None`: rename
   within the same owner, preserving the repository and its Git history.
   Local checkouts are not moved or modified.
 
 ## Local checkout operations
 
-- `clone(owner, name, path, timeout=None, *, token=None) -> str`: clone the GitHub
+- `await is_clean(path: str) -> bool`: True only when the working tree
+  and index have no changes, including untracked non-ignored files.
+  Includes submodule changes even when local configuration hides them.
+  Requires an exact Git checkout; invalid paths raise.
+- `await stash(path: str) -> str | None`: native stash push including
+  untracked non-ignored files; return the stable stash commit SHA, or None
+  when already clean. Git identity and a valid HEAD are required when saving.
+  Ignored files are not saved. Native failures propagate. Git cannot stash
+  changes inside submodules; if the working tree remains dirty after stash,
+  raise RuntimeError rather than return a misleading handle. Any stash
+  created by Git before that refusal remains available.
+- `await unstash(path: str, handle: str | None = None) -> None`:
+  restore the selected stash and its index using native stash pop --index.
+  None selects the latest stash. A SHA selects the matching entry even if
+  newer entries exist. Successful restoration consumes that entry;
+  conflicts propagate and retain the stash. Missing entries raise LookupError.
+- `await replace_local(remote: tuple[str, str], local_path: str, *, token=None) -> str`:
+  remote is (owner, name), never a URL. Normalize the path and reject symbolic
+  links; require an existing destination to be a clean Git checkout.
+  Delete that checkout, then invoke the existing clone operation.
+  An absent destination is cloned directly. Return the absolute path.
+  The remote is never created or modified. **Replacement destroys the old
+  .git directory, including local-only commits, branches and existing stashes,
+  and removes ignored files.** Stash presence does not prohibit replacement.
+  If clone fails after deletion, the old checkout is gone. The caller must
+  own the destination and exclude competing mutations. Filesystem deletion is synchronous; clone is asynchronous. No worker
+  threads or additional locks are introduced.
+
+```python
+if await git.is_clean(path):
+	await git.replace_local(('owner', 'repository'), path)
+
+handle = await git.stash(path)
+if handle is not None:
+	await git.unstash(path, handle)
+```
+
+
+- `await clone(owner, name, path, timeout=None, *, token=None) -> str`: clone the GitHub
   repository over HTTPS into a missing or empty path and return that path.
   The caller determines whether to reuse an existing checkout.
-- `is_cloned(path: str) -> bool`: recognize an exact working checkout
+- `await is_cloned(path: str) -> bool`: recognize an exact working checkout
   root, including one created by git init or a linked worktree.
 - `await pull(path, *, exact=False, timeout=None, token=None) -> str`: return the final
   commit SHA. Default is fast-forward only. With exact=True, match upstream
   HEAD including rewinds, rejecting dirty tracked files. Use exact mode
   only for dedicated deployment checkouts.
-- `commit(path: str, message: str) -> str`: stage all changes in the exact
+- `await commit(path: str, message: str) -> str`: stage all changes in the exact
   checkout (including new non-ignored files, renames and deletions), create a
   local commit and return its SHA. Requires configured Git author identity;
   a nonempty message is required. Native Git signing and ignore rules apply.
@@ -69,11 +108,11 @@ else:
   Incomplete tracking or ambiguous remotes are rejected. Detached HEAD and
   unborn branches fail. Never force-push; a divergent remote rejects the update.
   Uncommitted changes are not published. Timeout and token follow pull's contract.
-- `get_remote(path: str) -> tuple[str, str]`: return (owner, name) from the
+- `await get_remote(path: str) -> tuple[str, str]`: return (owner, name) from the
   current branch's configured GitHub upstream (HTTPS or standard SSH).
   Requires an exact checkout root and a configured upstream. Unsupported
   hosts and local repository paths raise ValueError.
-- `set_remote(path: str, owner: str, name: str) -> None`: update that
+- `await set_remote(path: str, owner: str, name: str) -> None`: update that
   upstream remote's fetch URL to the specified GitHub repository, preserving
   branch tracking and working files. Explicit push URLs are unchanged.
   Does not contact the remote.
@@ -81,18 +120,18 @@ else:
 Publish a complete checkout, including a newly cloned empty repository:
 
 ```python
-git.create_remote('cloud', 'temporary', token=cloud_token)
-git.clone('cloud', 'temporary', path, token=cloud_token)
+await git.create_remote('cloud', 'temporary', token=cloud_token)
+await git.clone('cloud', 'temporary', path, token=cloud_token)
 # Write the desired files into the checkout.
-commit = git.commit(path, 'Initial files')
+commit = await git.commit(path, 'Initial files')
 assert await git.push(path, token=cloud_token) == commit
 ```
 
 For an authorized coordinated rename:
 
 ```python
-git.rename_remote('owner', 'old', 'new')
-git.set_remote(path, 'owner', 'new')
+await git.rename_remote('owner', 'old', 'new')
+await git.set_remote(path, 'owner', 'new')
 ```
 
 The caller owns target authorization, coordination of local and remote
@@ -120,8 +159,8 @@ SSH remotes continue to use SSH credentials. Do not pass secrets to untrusted
 checkouts or processes. Example:
 
 ```python
-git.create_remote('cloud', 'project', from_owner='base', from_name='starter', token=cloud_token)
-git.clone('cloud', 'project', path, token=cloud_token)
+await git.create_remote('cloud', 'project', from_owner='base', from_name='starter', token=cloud_token)
+await git.clone('cloud', 'project', path, token=cloud_token)
 await git.pull(path, token=cloud_token)
 ```
 
