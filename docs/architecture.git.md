@@ -66,8 +66,10 @@ coordinated by callers.
 Optional per-operation tokens override authentication in the child process
 only; the service stores no credentials. GitHub HTTPS uses a process-local
 credential helper override, while gh receives GH_TOKEN. Source acquisition
-in create_remote uses ordinary authentication; the token applies to the
-destination. See the API documentation for exact contracts.
+in create_remote accepts independent from_token credentials; token applies
+to the destination. With history=False, the existing temporary clone's HEAD
+is replaced with a parentless commit over its exact tree before publishing.
+No source repository mutation, filesystem copying, new method or registry. See the API documentation for exact contracts.
 
 Automated commands disable client-side hooks and terminal prompts through
 their subprocess environment. Git children inherit that setting; manual

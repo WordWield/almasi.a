@@ -30,7 +30,8 @@ class Git(a.Singleton):
 	_TOKEN_PATTERN     = re.compile(r'\S+')                       # Nonempty credentials without whitespace.
 	_NOT_FOUND_PATTERN = re.compile(r'HTTP/\S+ 404\b')            # GitHub repository lookup returned 404.
 
-	_DIRTY_TRACKED = 'Uncommitted tracked files prevent Git synchronization'  # Exact pull refusal.
+	_DIRTY_TRACKED  = 'Uncommitted tracked files prevent Git synchronization'  # Exact pull refusal.
+	_INITIAL_COMMIT = 'Initial commit'                                        # Message for independent source snapshots.
 
 	_REMOTE_URL_PATTERN = re.compile(  # Supported GitHub upstream URL forms.
 		r'(?:https://{host}/|ssh://git@{host}/|git@{host}:)([^/]+)/([^/]+)'.format(host=re.escape(_HOST))
@@ -484,7 +485,9 @@ class Git(a.Singleton):
 		private     : bool       = True,  # Whether the repository is private.
 		*,
 		description : str | None = None,  # Optional GitHub repository description.
-		token       : str | None = None   # Operation-specific credentials.
+		history     : bool       = True,  # Preserve source ancestry; False creates a fresh root.
+		from_token  : str | None = None,  # Optional source read credentials.
+		token       : str | None = None   # Destination operation credentials.
 	) -> None:
 		slug       = self._get_slug(owner, name)
 		visibility = '--private' if private else '--public'
@@ -500,9 +503,14 @@ class Git(a.Singleton):
 			await self._run(arguments, executable='gh', token=token)
 		elif is_complete:
 			with tempfile.TemporaryDirectory(prefix='almasi_git_') as path:
-				await self.clone(from_owner, from_name, path)
+				await self.clone(from_owner, from_name, path, token=from_token)
+
+				if not history:
+					root = await self._run(['commit-tree', 'HEAD^{tree}', '-m', self._INITIAL_COMMIT], path=path)
+					await self._run(['update-ref', 'HEAD', root], path=path)
+
 				await self._run(arguments, executable='gh', token=token)
-				await self._run(['push', '--quiet', '--', self._to_url(owner, name), 'HEAD'], path=path, token=token)
+				await self._run(['push', '--quiet', '--no-follow-tags', '--', self._to_url(owner, name), 'HEAD'], path=path, token=token)
 		else:
 			raise ValueError('Source owner and name must be supplied together')
 

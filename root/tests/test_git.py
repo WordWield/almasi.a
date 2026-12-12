@@ -391,9 +391,9 @@ class TestGit(a.Tester):
 			asyncio.run(git.create_remote('owner', 'new', from_owner='base', from_name='old', description='Application description', token='scoped-test-token'))
 
 			owner, name, path = clone.call_args.args
-			clone.assert_called_once_with('base', 'old', path)
+			clone.assert_called_once_with('base', 'old', path, token=None)
 			run.assert_any_await(['repo', 'create', 'owner/new', '--private', '--description', 'Application description'], executable='gh', token='scoped-test-token')
-			run.assert_any_await(['push', '--quiet', '--', 'https://github.com/owner/new.git', 'HEAD'], path=path, token='scoped-test-token')
+			run.assert_any_await(['push', '--quiet', '--no-follow-tags', '--', 'https://github.com/owner/new.git', 'HEAD'], path=path, token='scoped-test-token')
 			assert run.await_count == 2
 
 	# Verify the token reaches each authenticated operation.
@@ -559,7 +559,7 @@ class TestGit(a.Tester):
 			owner, name, path = clone.call_args.args
 			assert (owner, name) == ('base', 'old')
 			run.assert_any_await(['repo', 'create', 'owner/new', '--private'], executable='gh', token=None)
-			run.assert_any_await(['push', '--quiet', '--', 'https://github.com/owner/new.git', 'HEAD'], path=path, token=None)
+			run.assert_any_await(['push', '--quiet', '--no-follow-tags', '--', 'https://github.com/owner/new.git', 'HEAD'], path=path, token=None)
 			assert run.await_count == 2
 
 	# Delete only the explicit remote and propagate provider failures.
@@ -670,6 +670,74 @@ class TestGit(a.Tester):
 				assert asyncio.run(git.get_remote(checkout)) == ('owner', 'renamed')
 			else:
 				assert False, 'An exact checkout root is required'
+
+	# Copy a native Git tree into a fresh root without its original commits or tags.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_create_without_history(cls):
+		git = a.services.Git
+
+		with tempfile.TemporaryDirectory() as directory:
+			source      = os.path.join(directory, 'source')
+			destination = os.path.join(directory, 'destination')
+			gh          = os.path.join(directory, 'gh')
+
+			subprocess.run(['git', 'init', '--quiet', '--initial-branch=main', source], check=True)
+			subprocess.run(['git', 'init', '--quiet', '--bare', '--initial-branch=main', destination], check=True)
+
+			with open(gh, 'w') as stream:
+				stream.write('#!/bin/sh\n[ "$1" = repo ] && [ "$2" = create ] && [ "$GH_TOKEN" = destination-token ]\n')
+
+			os.chmod(gh, 0o755)
+
+			with patch.dict(os.environ, {
+				'PATH'                : directory + os.pathsep + os.environ['PATH'],
+				'GIT_AUTHOR_NAME'     : 'Test',
+				'GIT_AUTHOR_EMAIL'    : 'test@example.org',
+				'GIT_COMMITTER_NAME'  : 'Test',
+				'GIT_COMMITTER_EMAIL' : 'test@example.org'
+			}):
+				cls._git(source, 'config', 'commit.gpgSign', 'false')
+
+				with open(os.path.join(source, 'old.txt'), 'w') as stream:
+					stream.write('historical content')
+
+				asyncio.run(git.commit(source, 'Old'))
+				old = cls._git(source, 'rev-parse', 'HEAD')
+				os.remove(os.path.join(source, 'old.txt'))
+
+				filename = os.path.join(source, 'run.sh')
+				with open(filename, 'w') as stream:
+					stream.write('#!/bin/sh\nexit 0\n')
+
+				os.chmod(filename, 0o755)
+				os.symlink('run.sh', os.path.join(source, 'link'))
+				asyncio.run(git.commit(source, 'Current'))
+				head = cls._git(source, 'rev-parse', 'HEAD')
+				tree = cls._git(source, 'rev-parse', 'HEAD^{tree}')
+				cls._git(source, 'tag', '-a', 'source-tag', '-m', 'Source')
+
+				with patch.object(git, '_to_url', side_effect=[source, destination]), patch.object(git, 'clone', wraps=git.clone) as clone:
+					asyncio.run(git.create_remote(
+						'owner', 'new',
+						from_owner = 'base',
+						from_name  = 'old',
+						history    = False,
+						from_token = 'source-token',
+						token      = 'destination-token'
+					))
+					assert clone.call_args.kwargs == {'token': 'source-token'}
+
+				assert cls._git(destination, 'rev-parse', 'HEAD^{tree}') == tree
+				assert cls._git(destination, 'rev-list', '--count', 'HEAD') == '1'
+				assert not cls._git(destination, 'tag', '--list')
+
+				for commit in (old, head):
+					probe = subprocess.run(['git', '-C', destination, 'cat-file', '-e', commit], capture_output=True)
+					assert probe.returncode != 0
+
+				assert cls._git(source, 'rev-parse', 'HEAD') == head
+				assert cls._git(source, 'rev-list', '--count', 'HEAD') == '2'
 
 	# Reject incomplete source identities before creating a repository.
 	# ----------------------------------------------------------------------

@@ -29,11 +29,16 @@ else:
 - `await exists_remote(owner: str, name: str, *, token=None) -> bool`: True means the remote is
   visible; False means GitHub returned HTTP 404, which can also indicate
   insufficient visibility. Other failures propagate.
-- `await create_remote(owner, name, from_owner=None, from_name=None, private=True, *, description=None, token=None) -> None`:
+- `await create_remote(owner, name, from_owner=None, from_name=None, private=True, *, description=None, history=True, from_token=None, token=None) -> None`:
   create an empty repository when both source coordinates are omitted.
   When both are supplied, clone the source's default branch into a temporary
-  checkout and push its history to the new independent repository, including
-  across owners. Supplying just one source coordinate is invalid.
+  checkout and push its current branch to the new independent repository,
+  including across owners. With history=True (default), preserve its ancestry.
+  With history=False, create one fresh root commit from the exact source Git
+  tree and publish only that branch, without the original commits or tags.
+  This mode requires configured Git author and committer identities. It copies
+  tracked source content, not local changes; committed secrets, data, LFS pointers
+  and submodule references are not automatically filtered. Supplying just one source coordinate is invalid.
   No GitHub template or fork is required; the source is not modified.
   Explicit private=False requests public visibility. Optional description is
   the native GitHub repository description; None omits the description flag. If the initial push
@@ -150,8 +155,9 @@ credential helper override using gh. No global environment or persistent Git
 configuration is modified. The token is not added to command arguments or
 remote URLs. A token must be a nonempty string without whitespace.
 
-For `create_remote` from a source, the source clone uses ordinary credentials;
-`token` applies to destination creation and push. This allows reading a
+For `create_remote` from a source, `from_token` scopes authentication to the
+source clone (None uses ordinary credentials); `token` applies to destination
+creation and push. This allows reading a
 private template with existing credentials and writing the destination with
 an independently scoped token. For `pull`, the override applies to its network
 command, not local inspection or reset. Tokens authenticate HTTPS, not SSH;
