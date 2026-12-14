@@ -10,7 +10,6 @@
 # ==============================================================================
 
 import os
-import sys
 import tempfile
 import time
 
@@ -30,23 +29,19 @@ class TestDocker(a.Tester):
 	_FLAG  = 'ALMASI_TEST_DOCKER'          # Opt in to real Engine operations.
 	_LABEL = 'almasi.test.docker'         # Unique test-owned container selection.
 
-	_SOURCE = '''import signal
+	_SOURCE = '''import os
+import signal
 import sys
 import time
 
 def stop(signum, frame):
-	print('stopped', flush=True)
 	sys.exit(7)
 
 signal.signal(signal.SIGTERM, stop)
-print('first é', flush=True)
-print('error first', file=sys.stderr, flush=True)
-time.sleep(0.3)
-print('second', flush=True)
-print('error second', file=sys.stderr, flush=True)
+open('/tmp/ready', 'w').close()
 while True:
 	time.sleep(0.05)
-'''  # Distinct streams, ordered timestamps and graceful termination.
+'''  # Native graceful termination.
 
 	_APP_SOURCE = '''import sys
 from almasi import a
@@ -58,8 +53,6 @@ child.start()
 assert child.wait(timeout=10) == 0
 assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
 assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
-print('ALMASI PROCESS OK', flush=True)
-print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 '''  # Actual application and its child Process retain their existing Log contract.
 
 	# ======================================================================
@@ -78,7 +71,13 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 
 		identifier = await service.create(
 			name, cls._IMAGE, command=['python', '-u', '-c', cls._SOURCE],
-			labels=labels, log_config={'type': 'json-file'}
+			labels=labels, tty=True,
+			healthcheck={
+				'test'     : ['CMD', 'python', '-c', 'import os; assert os.path.exists("/tmp/ready")'],
+				'interval' : 100000000,
+				'timeout'  : 1000000000,
+				'retries'  : 3
+			}
 		)
 
 		try:
@@ -89,24 +88,10 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 
 			deadline = time.monotonic() + 20
 
-			while True:
-				stdout = await service.get_stdout(name)
-				stderr = await service.get_stderr(name)
-
-				if len(stdout) >= 2 and len(stderr) >= 2:
-					break
-
+			while (await service.get_state(name))['Health']['Status'] != 'healthy':
 				assert time.monotonic() < deadline
 				await a.Thread.get_current().run(time.monotonic, delay=0.05).aget_result()
 
-			assert [text for _, text in stdout] == ['first é\n', 'second\n']
-			assert [text for _, text in stderr] == ['error first\n', 'error second\n']
-			assert stdout[0][0] < stdout[1][0]
-			assert stderr[0][0] < stderr[1][0]
-			assert await service.get_stdout(name, stdout[1][0]) == stdout[1:]
-			assert await service.get_stderr(name, stderr[1][0]) == stderr[1:]
-			assert await service.get_stdout(name, time.time() + 60) == []
-			assert await service.get_stdout(name, 0) == stdout
 			assert (await service.get_state(name))['Running']
 
 			try:
@@ -119,24 +104,18 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 			await service.stop(name)
 			state = await service.get_state(name)
 			assert state['Status'] == 'exited' and state['ExitCode'] == 7
-			assert (await service.get_stdout(name))[-1][1] == 'stopped\n'
-			assert await service.get_stderr(name) == stderr
 			assert [item['Id'] for item in await service.list(labels)] == [identifier]
 
 			with closing(docker.from_env()) as client:
 				native = client.containers.get(identifier)
 				assert state == native.attrs['State']
-				assert ''.join(text for _, text in await service.get_stdout(name)) == native.logs(
-					stdout=True, stderr=False
-				).decode()
-				assert ''.join(text for _, text in stderr) == native.logs(stdout=False, stderr=True).decode()
 
 			await service.delete(name)
 			assert await service.get(name) is None
 			assert await service.get_state(name) is None
 			assert await service.list(labels) == []
 
-			print('PASS Docker lifecycle, independent logs, timestamps and native state', flush=True)
+			print('PASS Docker lifecycle, native state and TTY options', flush=True)
 		finally:
 			with closing(docker.from_env()) as client:
 				try:
@@ -165,8 +144,7 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 				core:      {'bind': '/libs/almasi.a', 'mode': 'ro'},
 				loader:    {'bind': '/loader/almasi', 'mode': 'ro'},
 				directory: {'bind': '/probe',        'mode': 'ro'}
-			},
-			log_config={'type': 'json-file'}
+			}
 		)
 
 		try:
@@ -179,14 +157,7 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 				await a.Thread.get_current().run(time.monotonic, delay=0.1).aget_result()
 				state = await service.get_state(name)
 
-			stdout = ''.join(text for _, text in await service.get_stdout(name))
-			stderr = ''.join(text for _, text in await service.get_stderr(name))
-
-			assert state['ExitCode'] == 0, stderr
-			assert stdout == 'ALMASI PROCESS OK\n'
-			assert 'ALMASI STDERR OK\n' in stderr
-			assert 'ALMASI PROCESS OK' not in stderr
-			assert 'diagnostic' not in stderr
+			assert state['ExitCode'] == 0
 			await service.delete(name)
 
 			print('PASS real Almasi application and native child Process logs inside Docker', flush=True)
@@ -208,8 +179,11 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 		service = a.services.Docker
 		assert service is a.services.Docker
 
-		for name in ('create', 'start', 'stop', 'delete', 'get', 'list', 'get_state', 'get_stdout', 'get_stderr'):
+		for name in ('create', 'start', 'stop', 'delete', 'get', 'list', 'get_state'):
 			assert callable(getattr(service, name))
+
+		assert not hasattr(type(service), 'get_stdout')
+		assert not hasattr(type(service), 'get_stderr')
 
 	# Run real Docker integration only where the environment explicitly owns the Engine.
 	# ----------------------------------------------------------------------

@@ -2,19 +2,15 @@
 # DOCKER SERVICE
 # ==============================================================================
 # PURPOSE:
-# Manage independent Docker containers and read their native output records.
+# Manage independent Docker containers.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: SDK execution and translation of timestamped output into Log records.
-# Delegates: Container identity, lifecycle, state and retention to Docker.
+# Owns: SDK execution for container operations.
+# Delegates: Container identity, lifecycle and state to Docker.
 # ==============================================================================
 
-from __future__ import annotations
-
 from contextlib import closing
-from datetime   import datetime
 from functools  import partial
-from math       import floor, isfinite
 
 import docker
 from docker.errors            import NotFound
@@ -55,37 +51,6 @@ class Docker(a.Singleton):
 
 		return result
 
-	# Preserve Docker's original timestamps and the selected output stream.
-	# ----------------------------------------------------------------------
-	def _read_log(self, container, since, stdout):
-		if since is None or (type(since) in (int, float) and isfinite(since)):
-			if not container.attrs['Config']['Tty']:
-				lower  = floor(since) if since is not None and since >= 1 else None
-				output = container.logs(stdout=stdout, stderr=not stdout, timestamps=True, since=lower)
-				result = []
-				lines  = output.split(b'\n')
-
-				for index, line in enumerate(lines):
-					if line:
-						stamp, text = line.split(b' ', 1)
-						seconds, dot, fraction = stamp.removesuffix(b'Z').partition(b'.')
-						timestamp = datetime.fromisoformat(seconds.decode() + '+00:00').timestamp()
-
-						if dot:
-							timestamp += float(b'0.' + fraction)
-
-						if since is None or timestamp >= since:
-							if index < len(lines) - 1:
-								text += b'\n'
-
-							result.append((timestamp, text.decode('utf-8', errors='replace')))
-			else:
-				raise ValueError('Docker TTY combines stdout and stderr')
-		else:
-			raise ValueError('since must be a finite Unix timestamp or None')
-
-		return result
-
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -98,10 +63,7 @@ class Docker(a.Singleton):
 		image : str,  # Existing image reference.
 		**options     # Native Docker SDK container creation options.
 	) -> str:
-		if not options.get('tty'):
-			container = await self._run(ContainerCollection.create, image, name=name, **options)
-		else:
-			raise ValueError('Docker TTY combines stdout and stderr')
+		container = await self._run(ContainerCollection.create, image, name=name, **options)
 
 		return container.id
 
@@ -167,20 +129,3 @@ class Docker(a.Singleton):
 
 		return container['State'] if container is not None else None
 
-	# Read the retained standard output as timestamped text records.
-	# ----------------------------------------------------------------------
-	async def get_stdout(
-		self,
-		name  : str,                 # Container name or ID.
-		since : float | None = None  # Inclusive Unix timestamp in seconds.
-	) -> list[tuple[float, str]]:
-		return await self._run(self._read_log, since, True, container=name)
-
-	# Read the retained diagnostic output through the same Log contract.
-	# ----------------------------------------------------------------------
-	async def get_stderr(
-		self,
-		name  : str,                 # Container name or ID.
-		since : float | None = None  # Inclusive Unix timestamp in seconds.
-	) -> list[tuple[float, str]]:
-		return await self._run(self._read_log, since, False, container=name)
