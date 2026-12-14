@@ -439,7 +439,8 @@ class Thread:
 
 						self._operations[future] = loop, schedule(self._execute, future, operation, args, kwargs, loop, deadline)
 					else:
-						raise RuntimeError('Thread is stopping or stopped')
+						future = Future()
+						future.cancel()
 			else:
 				raise ValueError('Thread delay must be finite and nonnegative')
 		else:

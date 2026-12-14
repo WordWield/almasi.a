@@ -12,6 +12,7 @@ import tempfile
 import weakref
 from functools     import partial
 from queue         import Queue
+from threading     import Event
 from time          import sleep
 from unittest.mock import Mock, patch
 
@@ -276,6 +277,54 @@ class TestView(a.Tester):
 				callback.assert_called_once_with(view, {'new_branch.inherited': a.DataManager.ADDED})
 
 				callback.reset_mock()
+
+	# Hold a published callback until its destination has terminated.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _deliver_after_stop(worker, entered, release, outcomes, called, view, changes):
+		assert view['probe'] == 'changed'
+		assert changes['probe'] == a.DataManager.CHANGED
+		entered.set()
+		assert release.wait(10)
+		outcomes.append(worker.run(called.set))
+
+	# A retained callback may arrive after its consumer releases the View.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_shutdown_delivery(cls):
+		worker   = a.Thread()
+		entered  = Event()
+		release  = Event()
+		called   = Event()
+		outcomes = []
+		worker.start()
+
+		with tempfile.TemporaryDirectory(dir=a.__path__) as root:
+			directory = a.Directory(a, root, 'almasi.' + os.path.basename(root))
+			directory.save('probe.txt', 'initial')
+			path     = directory.join('probe.txt')
+			callback = partial(cls._deliver_after_stop, worker, entered, release, outcomes, called)
+
+			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				view = directory.view('*.txt', callback)
+				assert view['probe'] == 'initial'
+				directory.save('probe.txt', 'changed')
+				publisher = a.Thread()
+				publisher.start()
+
+				try:
+					delivery = publisher.run(cls._publish, Change.modified, path)
+					assert entered.wait(10)
+					del view
+					worker.stop()
+				finally:
+					release.set()
+					publisher.stop()
+					worker.stop()
+
+				assert delivery.is_done()
+				assert len(outcomes) == 1 and not called.is_set()
+				assert outcomes[0].status == a.Future.CANCELLED
 
 	# Keep the observation alive exactly as long as its consumer retains the view.
 	# ----------------------------------------------------------------------

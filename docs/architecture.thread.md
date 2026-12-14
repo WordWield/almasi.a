@@ -89,7 +89,12 @@ thread lazily. Neither getter starts a thread or allocates an event loop.
   A stopping or stopped destination cannot be restarted. The initial start
   of an adopted destination must occur on its own OS thread outside a
   running event loop.
-- `run(operation, *args, delay=0, **kwargs)` returns an engaged Future.
+- `run(operation, *args, delay=0, **kwargs)` returns a Future. An admitted
+  operation is engaged unless already terminal. If the destination is
+  stopping or stopped, a valid submission returns a terminal CANCELLED
+  Future without invoking the callable or scheduling work. Invalid callable
+  or delay arguments still raise synchronously. A returned Future alone
+  does not establish admission.
   It accepts a callable returning a value or awaitable; work can be queued
   before start. Delay is a finite nonnegative duration in seconds measured
   from submission. The name delay is reserved; use functools.partial to
