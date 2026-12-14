@@ -229,7 +229,10 @@ Thread:
   Preserve worker and adopted-thread behavior on initial start.
 - `run(operation, *args, delay=0, **kwargs)`: admit callable and return
   its Future, preserving pre-start admission, finite nonnegative delay,
-  thread affinity, and direct synchronous execution.
+  thread affinity, and direct synchronous execution. Valid submissions after
+  shutdown admission closes return terminal CANCELLED Futures, without
+  execution. Invalid arguments still raise synchronously. Owner approved
+  after the native baseline/candidate experiment in PR #74.
 - `stop()`, `astop()`: request shutdown and wait for completion externally;
   when invoked on the destination itself, request shutdown and return,
   because an operation cannot await its own termination.

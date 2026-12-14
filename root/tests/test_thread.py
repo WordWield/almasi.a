@@ -100,6 +100,28 @@ class TestThread(a.Tester):
 		await cleaned.wait()
 		assert future.status == a.Future.CANCELLED
 
+	# Exercise admission from inside the destination after requesting shutdown.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _submit_after_stop(thread, operation):
+		thread.stop()
+
+		return thread.run(operation)
+
+	# Observe a cancelled admission without starting its operation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _observe_cancelled_admission(future):
+		done, pending = await a.await_all(future)
+		assert done == {future} and not pending
+
+		try:
+			await future.aget_result()
+		except asyncio.CancelledError:
+			assert future.status == a.Future.CANCELLED
+		else:
+			assert False, 'Cancelled admission produced a value'
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -235,6 +257,51 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 		assert cancelled.status == a.Future.CANCELLED
 		assert cleaned.is_set()
 		assert not called.is_set()
+
+	# Express unavailable execution as cancellation on both sides of shutdown.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_shutdown_admission(cls):
+		thread  = a.Thread()
+		called  = Event()
+		pending = thread.run(called.set, delay=60)
+		thread.start()
+
+		try:
+			inside = thread.run(cls._submit_after_stop, thread, called.set).get_result(timeout=5)
+		finally:
+			thread.stop()
+
+		outside = thread.run(called.set)
+		assert not called.is_set()
+
+		for future in (pending, inside, outside):
+			assert future.is_done() and future.status == a.Future.CANCELLED
+			future.set_result(42)
+			future.cancel()
+			try:
+				future.get_result(timeout=0)
+			except asyncio.CancelledError:
+				assert future.status == a.Future.CANCELLED
+			else:
+				assert False, 'Cancelled admission produced a value'
+
+			asyncio.run(cls._observe_cancelled_admission(future))
+
+		for operation, delay, error_type in ((None, 0, TypeError), (bool, -1, ValueError)):
+			try:
+				thread.run(operation, delay=delay)
+			except error_type:
+				assert True
+			else:
+				assert False, 'Invalid admission succeeded'
+
+		try:
+			thread.start()
+		except RuntimeError:
+			assert not called.is_set()
+		else:
+			assert False, 'Stopped Thread restarted'
 
 	# Cancel an active operation while allowing its cleanup to finish.
 	# ----------------------------------------------------------------------
