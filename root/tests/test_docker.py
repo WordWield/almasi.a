@@ -159,12 +159,12 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 
 		identifier = await service.create(
 			name, cls._IMAGE,
-			command=['python', '-u', '/probe/probe.py'],
+			command=['sh', '-c', 'cp -a /probe /tmp/application && exec python -u /tmp/application/probe.py'],
 			environment={'PYTHONPATH': '/loader', 'ALMASI_PATH': '/libs', 'PYTHONDONTWRITEBYTECODE': '1'},
 			volumes={
 				core:      {'bind': '/libs/almasi.a', 'mode': 'ro'},
 				loader:    {'bind': '/loader/almasi', 'mode': 'ro'},
-				directory: {'bind': '/probe',         'mode': 'rw'}
+				directory: {'bind': '/probe',        'mode': 'ro'}
 			},
 			log_config={'type': 'json-file'}
 		)
