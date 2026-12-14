@@ -18,7 +18,7 @@ from contextlib import closing
 from uuid       import uuid4
 
 import docker
-from docker.errors import APIError, DockerException, NotFound
+from docker.errors import APIError, NotFound
 
 import almasi
 from almasi import a
@@ -52,7 +52,8 @@ while True:
 from almasi import a
 
 application = a.extend('probe')
-child = a.Process('petal', [sys.executable, '-c', 'import sys; print("petal"); print("diagnostic", file=sys.stderr)'])
+child = a.Process('petal', [sys.executable, '-c',
+	'import sys; print("petal"); print("diagnostic", file=sys.stderr)'])
 child.start()
 assert child.wait(timeout=10) == 0
 assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
@@ -149,7 +150,7 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 	async def _verify_application(cls, name, directory):
 		service = a.services.Docker
 		core    = os.path.dirname(a.__path__)
-		loader  = os.path.dirname(os.path.dirname(almasi.__file__))
+		loader  = os.path.dirname(almasi.__file__)
 
 		os.mkdir(os.path.join(directory, 'root'))
 
@@ -162,7 +163,7 @@ print('ALMASI STDERR OK', file=sys.stderr, flush=True)
 			environment={'PYTHONPATH': '/loader', 'ALMASI_PATH': '/libs', 'PYTHONDONTWRITEBYTECODE': '1'},
 			volumes={
 				core:      {'bind': '/libs/almasi.a', 'mode': 'ro'},
-				loader:    {'bind': '/loader',        'mode': 'ro'},
+				loader:    {'bind': '/loader/almasi', 'mode': 'ro'},
 				directory: {'bind': '/probe',         'mode': 'rw'}
 			},
 			log_config={'type': 'json-file'}

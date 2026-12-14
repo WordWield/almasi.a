@@ -9,6 +9,8 @@
 # Delegates: Container identity, lifecycle, state and retention to Docker.
 # ==============================================================================
 
+from __future__ import annotations
+
 from contextlib import closing
 from datetime   import datetime
 from functools  import partial
