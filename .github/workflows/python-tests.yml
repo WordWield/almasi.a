@@ -90,6 +90,30 @@ jobs:
           (a.tests.TestThread if environ['CORE_TEST_SCOPE'] == 'thread' else a.tester).run()
           PY
 
+      - name: Verify native Thread shutdown cancellation symmetry
+        if: inputs.scope != 'thread'
+        env:
+          ALMASI_PATH: ${{ env.CI_ROOT }}
+        run: |
+          cd "$CI_ROOT"
+          python "$GITHUB_WORKSPACE/core/experiments/thread_shutdown_symmetry.py" rejected
+          mkdir "$CI_ROOT/candidate"
+          cp -a "$CI_ROOT/almasi.a" "$CI_ROOT/candidate/almasi.a"
+          python - <<'PY'
+          import os
+          path = os.path.join(os.environ['CI_ROOT'], 'candidate/almasi.a/lib/thread.py')
+          with open(path) as file:
+              source = file.read()
+          old = "\t\t\t\t\t\traise RuntimeError('Thread is stopping or stopped')"
+          new = "\t\t\t\t\t\tfuture = Future()\n\t\t\t\t\t\tfuture.cancel()"
+          assert source.count(old) == 1
+          with open(path, 'w') as file:
+              file.write(source.replace(old, new))
+          PY
+          export ALMASI_PATH="$CI_ROOT/candidate"
+          python "$GITHUB_WORKSPACE/core/experiments/thread_shutdown_symmetry.py" cancelled
+          python -c 'from almasi import a; a.tester.run()'
+
       - name: Compare Thread execution with the selected baseline
         if: env.THREAD_BASELINE != ''
         env:
