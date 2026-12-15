@@ -13,9 +13,11 @@ import asyncio
 
 from functools import partial
 from inspect   import isawaitable, iscoroutine, getcoroutinestate, CORO_CREATED
+from itertools import count
 from math      import isfinite
 from threading import Lock, Thread as NativeThread, current_thread, local, main_thread
 from typing    import Callable
+from weakref   import ref
 
 from .future import Future
 
@@ -24,6 +26,7 @@ class Thread:
 
 	_main    = None     # Canonical destination for the process main thread.
 	_current = local()  # Canonical destination associated with each OS thread.
+	_ids     = count(1) # Instance identities, never reused within this process.
 
 	_owns_thread = None   # Whether shutdown must join a worker created here.
 	_daemon      = False  # Whether a created worker permits process exit.
@@ -144,6 +147,19 @@ class Thread:
 		self._finished    = Future()
 		self._operations  = {}
 		self._state       = 'new'
+
+	# Associate discovery with the native thread's actual lifetime.
+	# ----------------------------------------------------------------------
+	def _bind(self):
+		identifier = next(self._ids)
+		binding    = partial(tuple, (identifier, self))
+
+		if self._owns_thread or self._thread is main_thread():
+			self._binding = binding
+		else:
+			self._current.binding = binding
+
+		self._thread.almasi_thread = ref(binding)
 
 	# Run the loop and drain admitted work before closing it.
 	# ----------------------------------------------------------------------
@@ -457,6 +473,7 @@ class Thread:
 			if thread is None:
 				thread = object.__new__(cls)
 				thread._initialize(current_thread())
+				thread._bind()
 				cls._current.thread = thread
 
 		return thread
@@ -474,6 +491,7 @@ class Thread:
 
 						if self._thread is None:
 							self._thread = NativeThread(target=self._serve, daemon=self._daemon)
+							self._bind()
 							self._thread.start()
 					else:
 						raise RuntimeError('An adopted Thread cannot start inside a running loop')
@@ -544,3 +562,4 @@ class Thread:
 # ------------------------------------------------------------------------------
 Thread._main = object.__new__(Thread)
 Thread._main._initialize(main_thread())
+Thread._main._bind()

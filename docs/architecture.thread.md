@@ -81,6 +81,10 @@ them before interpreter finalization. `get_main()`
 returns the canonical main OS thread destination; `get_current()` returns
 the calling OS thread's canonical destination, adopting an external OS
 thread lazily. Neither getter starts a thread or allocates an event loop.
+`a.Process.get_current().threads` derives its snapshot from native thread
+bindings without a separate thread registry. A borrowed native thread's
+binding lives in its existing thread-local lifetime, so an externally
+retained Thread handle cannot keep a retired thread discoverable.
 
 - `start()` launches a new destination once. A created worker launches its
   owned loop and returns; an adopted OS thread serves its own loop until

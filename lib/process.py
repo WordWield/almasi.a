@@ -16,13 +16,18 @@ import subprocess
 import sys
 from functools import partial
 from io        import TextIOWrapper
-from threading import Lock, Thread, current_thread
+from threading import Lock, Thread, current_thread, enumerate as enumerate_threads
 from typing    import BinaryIO, Callable
+
+from .thread import Thread as AlmasiThread
 
 
 class Process:
 
 	_CHUNK_SIZE = 65536
+
+	_current      = None  # Canonical handle of the calling process.
+	_current_lock = Lock() # Serialize adoption from different threads.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -113,6 +118,39 @@ class Process:
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Return the canonical handle of this process without launching a child.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def get_current(cls) -> 'Process':
+		with cls._current_lock:
+			pid = os.getpid()
+			if cls._current is None or cls._current._pid != pid:
+				process      = cls(str(pid), ())
+				process._pid = pid
+				cls._current = process
+
+			result = cls._current
+
+		return result
+
+	# Derive a fresh mapping of live Almasi threads from native thread bindings.
+	# ----------------------------------------------------------------------
+	@property
+	def threads(self) -> dict[int, AlmasiThread]:
+		if self is self.get_current():
+			result = {}
+			for thread in enumerate_threads():
+				reference = getattr(thread, 'almasi_thread', None)
+				if reference is not None:
+					binding = reference()
+					if binding is not None:
+						identifier, destination = binding()
+						result[identifier] = destination
+		else:
+			raise NotImplementedError('Thread discovery is available only in the current process')
+
+		return result
 
 	# Expose the child's native binary input pipe after launch.
 	# ----------------------------------------------------------------------
