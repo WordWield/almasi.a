@@ -122,9 +122,101 @@ class TestThread(a.Tester):
 		else:
 			assert False, 'Cancelled admission produced a value'
 
+	# Return the native thread and reserved keywords without changing their meaning.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _thread_arguments(value, *, delay, method):
+		return current_thread(), value, delay, method
+
+	# Keep async cleanup suspended until the caller has requested cancellation twice.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _hold_thread(entered, cleaning, release):
+		try:
+			entered.set_result(current_thread())
+			await asyncio.Future()
+		finally:
+			cleaning.set_result(None)
+			await release.aget_result()
+
+	# Keep synchronous work active until its caller permits real termination.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _hold_sync_thread(entered, release):
+		entered.set_result(current_thread())
+		assert release.wait(5)
+		return 42
+
+	# Verify one-shot execution, forwarding, outcomes and actual worker retirement.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_run_in_thread(cls):
+		assert a.run_in_thread == a.Thread.run_in_thread
+		worker, value, delay, method = await a.run_in_thread(cls._thread_arguments, 7, delay=8, method=9)
+		assert (value, delay, method) == (7, 8, 9)
+		assert worker is not current_thread() and not worker.is_alive()
+		assert await a.run_in_thread(cls._identify) != get_ident()
+
+		try:
+			await a.run_in_thread(int, 'invalid')
+		except ValueError:
+			assert True
+		else:
+			assert False, 'Operation failure was not propagated'
+
+		entered  = a.Future()
+		cleaning = a.Future()
+		release  = a.Future()
+		task     = asyncio.create_task(a.run_in_thread(cls._hold_thread, entered, cleaning, release))
+
+		try:
+			worker = await entered.aget_result(timeout=5)
+			task.cancel()
+			await cleaning.aget_result(timeout=5)
+			task.cancel()
+			await asyncio.sleep(0)
+			assert not task.done() and worker.is_alive()
+		finally:
+			release.set_result(None)
+
+		try:
+			await task
+		except asyncio.CancelledError:
+			assert not worker.is_alive()
+		else:
+			assert False, 'Caller cancellation was lost'
+
+		entered = a.Future()
+		release = Event()
+		task    = asyncio.create_task(a.run_in_thread(cls._hold_sync_thread, entered, release))
+
+		try:
+			worker = await entered.aget_result(timeout=5)
+			task.cancel()
+			await asyncio.sleep(0)
+			task.cancel()
+			await asyncio.sleep(0)
+			assert not task.done() and worker.is_alive()
+		finally:
+			release.set()
+
+		try:
+			await task
+		except asyncio.CancelledError:
+			assert not worker.is_alive()
+		else:
+			assert False, 'Synchronous worker was abandoned'
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Verify temporary worker execution and cancellation on actual OS threads.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_run_in_thread(cls):
+		asyncio.run(cls._verify_run_in_thread())
+
 
 	# Resolve current destinations without creating another OS thread.
 	# ----------------------------------------------------------------------

@@ -371,6 +371,36 @@ class Thread:
 	# PUBLIC METHODS
 	# ======================================================================
 
+	# Execute one operation on a private worker and await its actual termination.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def run_in_thread(
+		cls,
+		method : Callable,  # Callable producing a value or awaitable.
+		/,                  # Preserve all caller-supplied keyword names.
+		*args,              # Positional operation arguments.
+		**kwargs            # Keyword operation arguments.
+	):
+		operation = partial(method, *args, **kwargs)
+		worker    = cls()
+		worker.start()
+
+		try:
+			result = await worker.run(operation).aget_result()
+		finally:
+			cancelled = None
+			while True:
+				try:
+					await worker.astop()
+					break
+				except asyncio.CancelledError as error:
+					cancelled = error
+
+			if cancelled is not None:
+				raise cancelled
+
+		return result
+
 	# Return the canonical execution destination for the main OS thread.
 	# ----------------------------------------------------------------------
 	@classmethod

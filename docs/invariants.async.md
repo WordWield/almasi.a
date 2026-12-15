@@ -548,3 +548,13 @@ Record each newly accepted invariant and public API decision here as the
 discussion proceeds. Keep unapproved proposals separate. Establish
 necessity before implementation; verify existing capabilities, correctness
 and performance before replacing the current contract.
+
+## Accepted one-shot Thread execution
+
+Owner-approved addition to I10: `await a.Thread.run_in_thread(method, /, *args, **kwargs)`
+(classmethod), directly aliased as `a.run_in_thread`. The operation owns one
+fresh worker and its full shutdown. All callable arguments are forwarded;
+results and errors propagate only after actual worker termination. Cancellation,
+including repeated cancellation during shutdown, cannot abandon that worker.
+Running synchronous code must finish naturally. Existing Thread and Future
+contracts remain unchanged; no executor pool or new lifecycle object is required.
