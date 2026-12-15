@@ -139,6 +139,14 @@ class TestThread(a.Tester):
 			cleaning.set_result(None)
 			await release.aget_result()
 
+	# Keep synchronous work active until its caller permits real termination.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _hold_sync_thread(entered, release):
+		entered.set_result(current_thread())
+		assert release.wait(5)
+		return 42
+
 	# Verify one-shot execution, forwarding, outcomes and actual worker retirement.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -177,6 +185,27 @@ class TestThread(a.Tester):
 			assert not worker.is_alive()
 		else:
 			assert False, 'Caller cancellation was lost'
+
+		entered = a.Future()
+		release = Event()
+		task    = asyncio.create_task(a.run_in_thread(cls._hold_sync_thread, entered, release))
+
+		try:
+			worker = await entered.aget_result(timeout=5)
+			task.cancel()
+			await asyncio.sleep(0)
+			task.cancel()
+			await asyncio.sleep(0)
+			assert not task.done() and worker.is_alive()
+		finally:
+			release.set()
+
+		try:
+			await task
+		except asyncio.CancelledError:
+			assert not worker.is_alive()
+		else:
+			assert False, 'Synchronous worker was abandoned'
 
 	# ======================================================================
 	# PUBLIC METHODS
