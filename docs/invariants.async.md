@@ -558,3 +558,12 @@ results and errors propagate only after actual worker termination. Cancellation,
 including repeated cancellation during shutdown, cannot abandon that worker.
 Running synchronous code must finish naturally. Existing Thread and Future
 contracts remain unchanged; no executor pool or new lifecycle object is required.
+
+## Accepted asynchronous pause
+
+Owner-approved addition to I10: `await a.sleep(delay, result=None)`, a direct
+alias of asyncio.sleep. Suspension belongs to the current asynchronous
+execution, not a Thread instance or a separate Future. Preserve native delay,
+result, cancellation and zero-delay yielding semantics; introduce no additional
+scheduler, operation or lifecycle. Thread.run retains independent delayed
+execution. See architecture.thread.md for usage and constraints.

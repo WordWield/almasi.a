@@ -161,6 +161,26 @@ async def calculate():
 	return await a.run_in_thread(pow, 2, 3)
 ```
 
+## Current execution pause
+
+`await a.sleep(delay, result=None)` directly aliases the native asyncio sleep
+coroutine. It suspends only the calling asynchronous execution for a duration
+in seconds, without blocking its OS thread or creating another Core operation.
+It works inside a managed Thread or an existing native event loop. Zero delay
+(and native nonpositive delay) yields control to the loop. Use finite
+nonnegative durations for portable code; native argument handling is preserved.
+The optional result is returned unchanged, defaulting to None. Cancellation
+interrupts the pause in the current execution; it does not cancel unrelated
+operations. Use `Thread.run(operation, delay=...)` for independently scheduled
+work or a deadline that needs a separate Future.
+
+```python
+from almasi import a
+
+async def pause():
+	await a.sleep(0.05)
+```
+
 ## Group waiting
 
 `await a.await_all(*operations)` and
