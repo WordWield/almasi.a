@@ -90,7 +90,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 
 			while (await service.get_state(name))['Health']['Status'] != 'healthy':
 				assert time.monotonic() < deadline
-				await a.Thread.get_current().run(time.monotonic, delay=0.05).aget_result()
+				await a.sleep(0.05)
 
 			assert (await service.get_state(name))['Running']
 
@@ -154,7 +154,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 
 			while state['Running']:
 				assert time.monotonic() < deadline
-				await a.Thread.get_current().run(time.monotonic, delay=0.1).aget_result()
+				await a.sleep(0.1)
 				state = await service.get_state(name)
 
 			assert state['ExitCode'] == 0

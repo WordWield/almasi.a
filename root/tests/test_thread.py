@@ -207,9 +207,53 @@ class TestThread(a.Tester):
 		else:
 			assert False, 'Synchronous worker was abandoned'
 
+	# Verify that a pause suspends only its current execution and preserves identity.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_sleep(cls):
+		assert a.sleep is asyncio.sleep
+		identity = a.Future.get_current()
+		thread   = a.Thread.get_current()
+		peer     = thread.run(get_ident)
+		started  = monotonic()
+
+		assert await a.sleep(0.02) is None
+		assert monotonic() >= started + 0.02
+		assert peer.is_done() and await peer.aget_result() == get_ident()
+		assert a.Future.get_current() is identity
+		assert a.Thread.get_current() is thread
+
+		ready = asyncio.Event()
+		task  = asyncio.create_task(a.sleep(60))
+		asyncio.get_running_loop().call_soon(ready.set)
+		await a.sleep(0)
+		assert ready.is_set() and not task.done()
+		task.cancel()
+
+		try:
+			await task
+		except asyncio.CancelledError:
+			assert task.cancelled()
+		else:
+			assert False, 'Sleep must propagate cancellation'
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Verify the direct alias in both a native loop and an owned Core Thread.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_sleep(cls):
+		asyncio.run(cls._verify_sleep())
+		worker = a.Thread()
+		worker.start()
+
+		try:
+			worker.run(cls._verify_sleep).get_result(timeout=5)
+		finally:
+			worker.stop()
+
 
 	# Verify temporary worker execution and cancellation on actual OS threads.
 	# ----------------------------------------------------------------------

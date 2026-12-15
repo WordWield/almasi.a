@@ -4,6 +4,7 @@
 # Build canonical libraries with inherited filesystem namespaces.
 # ==============================================================================
 
+import asyncio
 import builtins
 import copy
 import logging
@@ -154,6 +155,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	await_first   = staticmethod(Thread.__await_first__)  # Direct alias for first execution completion.
 	cancel_all    = staticmethod(Thread.__cancel_all__)   # Cancel a group and wait for actual completion.
 	run_in_thread = staticmethod(Thread.run_in_thread)    # Run once on an owned temporary worker.
+	sleep         = staticmethod(asyncio.sleep)           # Suspend only the current asynchronous execution.
 
 	__app__      = None  # Active application selected by the entry module.
 	__fallback__ = None  # Optional namespace for unresolved public attributes.
