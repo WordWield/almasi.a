@@ -6,9 +6,12 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Launch configuration and the identity of the selected instance.
-# Delegates: Native lifecycle and inspection to the existing Docker API.
+# Delegates: Physical lifecycle and state to Docker Engine.
 # ==============================================================================
 
+from contextlib import closing
+
+import docker
 from docker.errors import NotFound
 
 from almasi import a
@@ -34,6 +37,80 @@ class Container(a.Module):
 		self._id      = None
 
 	# ======================================================================
+	# PRIVATE METHODS
+	# ======================================================================
+
+	# Resolve only native instances whose removal can preserve volumes.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _get_native(containers, identifier):
+		try:
+			native = containers.get(identifier)
+		except NotFound:
+			native = None
+
+		if native is None or not native.attrs['HostConfig']['AutoRemove']:
+			result = native
+		else:
+			raise ValueError('Automatic removal cannot guarantee volume preservation')
+
+		return result
+
+	# Bind a handle to a running instance without retaining a native connection.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _find(cls, name):
+		with closing(docker.from_env()) as client:
+			native = cls._get_native(client.containers, name)
+			result = None
+
+			if native is not None and native.attrs['State']['Running']:
+				result     = cls(native.name, native.attrs['Image'])
+				result._id = native.id
+
+		return result
+
+	# Acquire a running environment or replace a stopped native leftover.
+	# ----------------------------------------------------------------------
+	def _start(self):
+		if self._id is None:
+			if not self._options.get('auto_remove'):
+				with closing(docker.from_env()) as client:
+					native = self._get_native(client.containers, self._name)
+
+					if native is not None and not native.attrs['State']['Running']:
+						native.remove(force=False, v=False)
+						native = None
+
+					if native is None:
+						native   = client.containers.create(self._image, name=self._name, **self._options)
+						self._id = native.id
+						native.start()
+					else:
+						self._id = native.id
+			else:
+				raise ValueError('Automatic removal cannot guarantee volume preservation')
+		else:
+			raise RuntimeError('Container instance has already been acquired')
+
+	# Remove only the acquired instance after requesting graceful shutdown.
+	# ----------------------------------------------------------------------
+	def _stop(self):
+		if self._id is not None:
+			with closing(docker.from_env()) as client:
+				native = self._get_native(client.containers, self._id)
+
+				if native is not None:
+					try:
+						if native.attrs['State']['Running']:
+							native.stop()
+
+						native.remove(force=False, v=False)
+					except NotFound:
+						if self._get_native(client.containers, self._id) is not None:
+							raise
+
+	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
@@ -56,51 +133,14 @@ class Container(a.Module):
 		cls,
 		name: str  # Logical Docker container name.
 	) -> 'Container | None':
-		native = await a.services.Docker.get(name)
-		result = None
-
-		if native is not None and native['State']['Running']:
-			result     = cls(native['Name'].lstrip('/'), native['Image'])
-			result._id = native['Id']
-
-		return result
+		return await a.run_in_thread(cls._find, name)
 
 	# Acquire a live instance, provisioning an environment if necessary.
 	# ----------------------------------------------------------------------
 	async def start(self) -> None:
-		docker = a.services.Docker
-
-		if self._id is None:
-			if not self._options.get('auto_remove'):
-				native = await docker.get(self._name)
-
-				if native is not None and not native['State']['Running']:
-					await docker.delete(native['Id'])
-					native = None
-
-				if native is None:
-					self._id = await docker.create(self._name, self._image, **self._options)
-					await docker.start(self._id)
-				else:
-					self._id = native['Id']
-			else:
-				raise ValueError('Automatic removal cannot guarantee volume preservation')
-		else:
-			raise RuntimeError('Container instance has already been acquired')
+		await a.run_in_thread(self._start)
 
 	# Stop the selected execution environment and remove only its container.
 	# ----------------------------------------------------------------------
 	async def stop(self) -> None:
-		if self._id is not None:
-			docker = a.services.Docker
-			native = await docker.get(self._id)
-
-			if native is not None:
-				try:
-					if native['State']['Running']:
-						await docker.stop(self._id)
-
-					await docker.delete(self._id)
-				except NotFound:
-					if await docker.get(self._id) is not None:
-						raise
+		await a.run_in_thread(self._stop)

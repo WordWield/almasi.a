@@ -3,17 +3,22 @@
 # ==============================================================================
 # PURPOSE:
 # Verify native container identity, lifecycle and external data preservation.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Disposable native integration fixtures and assertions.
+# Delegates: Lifecycle to Container and fixture inspection to Docker Engine.
 # ==============================================================================
 
 import os
 import tempfile
-
+import time
 from contextlib import closing
 from uuid       import uuid4
 
 import docker
 from docker.errors import NotFound
 
+import almasi
 from almasi import a
 
 
@@ -21,6 +26,17 @@ class TestContainer(a.Tester):
 
 	_IMAGE = 'python:3.11-slim'  # Existing integration image.
 	_FLAG  = 'ALMASI_TEST_DOCKER' # Enable real Engine integration.
+	_APP_SOURCE = '''import sys
+from almasi import a
+
+application = a.extend('probe')
+child = a.Process('petal', [sys.executable, '-c',
+	'import sys; print("petal"); print("diagnostic", file=sys.stderr)'])
+child.start()
+assert child.wait(timeout=10) == 0
+assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
+assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
+'''  # Native Process logging in a container.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -49,7 +65,13 @@ class TestContainer(a.Tester):
 
 			await found.stop()
 			assert await a.Container.get(name) is None
-			assert await a.services.Docker.get(identifier) is None
+			with closing(docker.from_env()) as client:
+				try:
+					client.containers.get(identifier)
+				except NotFound:
+					assert await a.Container.get(name) is None
+				else:
+					assert False, 'Physical container was not removed'
 
 			replacement = a.Container(name, cls._IMAGE, command=command)
 			await replacement.start()
@@ -69,6 +91,67 @@ class TestContainer(a.Tester):
 					client.containers.get(name).remove(force=True, v=False)
 				except NotFound:
 					assert await a.Container.get(name) is None
+
+	# Reject auto-removing instances on both acquisition paths without stopping them.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_auto_remove(cls, name):
+		command = ['python', '-u', '-c', 'import time; time.sleep(600)']
+
+		with closing(docker.from_env()) as client:
+			native = client.containers.run(cls._IMAGE, name=name, command=command,
+				detach=True, auto_remove=True, volumes=['/anonymous'])
+
+			try:
+				for operation in (a.Container.get(name), a.Container(name, cls._IMAGE).start()):
+					try:
+						await operation
+					except ValueError:
+						native.reload()
+						assert native.attrs['State']['Running']
+					else:
+						assert False, 'Auto-removing container was acquired'
+			finally:
+				native.stop()
+
+	# Verify that an actual Almasi application retains native child Process logs.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_application(cls, name, directory):
+		core   = os.path.dirname(a.__path__)
+		loader = os.path.dirname(almasi.__file__)
+
+		os.mkdir(os.path.join(directory, 'root'))
+
+		with open(os.path.join(directory, 'probe.py'), 'w') as file:
+			file.write(cls._APP_SOURCE)
+
+		container = a.Container(
+			name, cls._IMAGE,
+			command=['sh', '-c', 'cp -a /probe /tmp/application && exec python -u /tmp/application/probe.py'],
+			environment={'PYTHONPATH': '/loader', 'ALMASI_PATH': '/libs', 'PYTHONDONTWRITEBYTECODE': '1'},
+			volumes={
+				core:      {'bind': '/libs/almasi.a', 'mode': 'ro'},
+				loader:    {'bind': '/loader/almasi', 'mode': 'ro'},
+				directory: {'bind': '/probe',        'mode': 'ro'}
+			}
+		)
+
+		try:
+			await container.start()
+			deadline = time.monotonic() + 150
+
+			with closing(docker.from_env()) as client:
+				native = client.containers.get(container.id)
+
+				while native.attrs['State']['Running']:
+					assert time.monotonic() < deadline
+					await a.sleep(0.1)
+					native.reload()
+
+				assert native.attrs['State']['ExitCode'] == 0
+		finally:
+			await container.stop()
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -107,6 +190,10 @@ class TestContainer(a.Tester):
 
 					name = 'almasi-container-' + uuid4().hex
 					worker.run(cls._verify_lifecycle, name, directory).get_result(timeout=120)
+					worker.run(cls._verify_auto_remove, name + '-auto').get_result(timeout=120)
+
+				with tempfile.TemporaryDirectory() as directory:
+					worker.run(cls._verify_application, name + '-app', directory).get_result(timeout=200)
 			finally:
 				worker.stop()
 		else:
