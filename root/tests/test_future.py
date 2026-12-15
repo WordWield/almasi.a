@@ -80,6 +80,99 @@ class TestFuture(a.Tester):
 		assert await future.aget_result() == 9
 		assert await a.await_all(future) == ({future}, set())
 
+	# Verify opt-in group cancellation, terminal partitions and independent outcomes.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _group_cancellation():
+		for wait in (a.await_all, a.await_first):
+			future = a.Future()
+			native = asyncio.get_running_loop().create_future()
+			waiter = asyncio.create_task(wait(future, native, cancel_on_error=True))
+			await asyncio.sleep(0)
+			waiter.cancel('original')
+			try:
+				await waiter
+			except asyncio.CancelledError as error:
+				assert error.args == ('original',)
+			else:
+				assert False, 'Cancellation was lost'
+			assert future.status == a.Future.CANCELLED and native.cancelled()
+
+		ready   = a.Future()
+		pending = a.Future()
+		ready.set_result(7)
+		assert await a.await_first(ready, pending, cancel_others=True) == ({ready, pending}, set())
+		assert ready.get_result() == 7 and pending.status == a.Future.CANCELLED
+		assert await a.await_first(cancel_others=True) == (set(), set())
+
+	# Drain actual execution cleanup despite repeated observer cancellation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _group_cleanup(cls, thread):
+		for wait, options in ((a.await_all, {}), (a.await_first, {}),
+			(a.await_first, {'cancel_others': True})):
+			entered  = Event()
+			cleaning = Event()
+			cleaned  = Event()
+			release  = a.Future()
+			ready    = a.Future()
+			future   = thread.run(cls._hold, entered, cleaning, release, cleaned)
+
+			try:
+				assert await asyncio.to_thread(entered.wait, 5)
+				waiter = asyncio.create_task(wait(future, ready, cancel_on_error=True, **options))
+				await asyncio.sleep(0)
+				if options:
+					ready.set_result(7)
+				else:
+					waiter.cancel('original')
+
+				assert await asyncio.to_thread(cleaning.wait, 5)
+				assert not waiter.done() and future.status == a.Future.CANCELLING
+				waiter.cancel('drain')
+				await asyncio.sleep(0)
+				waiter.cancel('again')
+				await asyncio.sleep(0)
+				assert not waiter.done() and not cleaned.is_set()
+				release.set_result(None)
+				try:
+					await asyncio.wait_for(waiter, 5)
+				except asyncio.CancelledError as error:
+					assert error.args == (('drain' if options else 'original'),)
+				else:
+					assert False, 'Observer cancellation was lost'
+				assert cleaned.is_set() and future.status == a.Future.CANCELLED
+			finally:
+				release.set_result(None)
+
+	# Preserve native handles and operation outcomes when racing with cancellation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _group_native(cls):
+		for error in (None, ValueError('cleanup failed')):
+			entered = a.Future()
+			ready   = a.Future()
+			native  = asyncio.create_task(cls._cancel_outcome(entered, error))
+			await entered.aget_result(timeout=5)
+			ready.set_result(7)
+			done, pending = await a.await_first(ready, native, cancel_others=True)
+			assert done == {ready, native} and not pending
+			assert ready.get_result() == 7
+			if error is None:
+				assert native.result() == 42
+			else:
+				assert native.exception() is error
+
+		entered = a.Future()
+		ready   = a.Future()
+		native  = asyncio.create_task(cls._cancel_outcome(entered, None))
+		await entered.aget_result(timeout=5)
+		ready.set_result(7)
+		assert await a.await_first(ready, native, cancel_on_error=True) == ({ready}, {native})
+		assert not native.done()
+		native.cancel()
+		assert await native == 42
+
 	# Hold synchronous work after cancellation until its owner releases it.
 	# ----------------------------------------------------------------------
 	@staticmethod
@@ -251,6 +344,8 @@ class TestFuture(a.Tester):
 	def test_partition(cls):
 		asyncio.run(cls._partition())
 		asyncio.run(cls._cancel_waiter())
+		asyncio.run(cls._group_cancellation())
+		asyncio.run(cls._group_native())
 
 	# Preserve the lifetime of cancelled async and synchronous executions.
 	# ----------------------------------------------------------------------
@@ -261,6 +356,7 @@ class TestFuture(a.Tester):
 
 		try:
 			asyncio.run(cls._cleanup(thread))
+			asyncio.run(cls._group_cleanup(thread))
 			asyncio.run(cls._sync(thread))
 		finally:
 			thread.stop()

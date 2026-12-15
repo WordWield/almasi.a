@@ -108,14 +108,21 @@ class Thread:
 	# Wait for every admitted or existing operation.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def __await_all__(*operations):
-		return Thread._wait_group(operations, True)
+	def __await_all__(
+		*operations,                   # Existing handles or fresh coroutines.
+		cancel_on_error: bool = False  # Cancel unfinished work if waiting raises.
+	):
+		return Thread._wait_group(operations, True, cancel_on_error)
 
 	# Wait for at least one admitted or existing operation.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def __await_first__(*operations):
-		return Thread._wait_group(operations, False)
+	def __await_first__(
+		*operations,                    # Existing handles or fresh coroutines.
+		cancel_on_error : bool = False,  # Cancel unfinished work if waiting raises.
+		cancel_others   : bool = False   # Cancel unfinished work after first completion.
+	):
+		return Thread._wait_group(operations, False, cancel_on_error, cancel_others)
 
 	# Cancel a group and wait for actual completion.
 	# ----------------------------------------------------------------------
@@ -328,10 +335,10 @@ class Thread:
 	def _is_terminal(item):
 		return item.is_done() if isinstance(item, Future) else item.done()
 
-	# Observe a group without cancelling its pending operations or observers.
+	# Observe group completion and apply explicitly authorized cancellation.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def _wait_group(operations, wait_all):
+	async def _wait_group(operations, wait_all, cancel_on_error=False, cancel_others=False):
 		loop       = asyncio.get_running_loop()
 		unique     = dict.fromkeys(operations)
 		coroutines = {item for item in unique if iscoroutine(item)}
@@ -352,13 +359,45 @@ class Thread:
 		handles = {Thread.get_current()._admit_awaitable(item, loop) if iscoroutine(item) else item for item in unique}
 		pending = {item for item in handles if not Thread._is_terminal(item)}
 
-		if pending and (wait_all or len(pending) == len(handles)):
+		wait = wait_all or len(pending) == len(handles)
+		if pending and (wait or cancel_others):
 			observed = {}
+			failure  = None
 			try:
-				for item in pending:
-					observed[item] = item.__observe__() if isinstance(item, Future) else item
+				try:
+					for item in pending:
+						observed[item] = item.__observe__() if isinstance(item, Future) else item
 
-				await asyncio.wait(observed.values(), return_when=asyncio.ALL_COMPLETED if wait_all else asyncio.FIRST_COMPLETED)
+					if wait:
+						await asyncio.wait(observed.values(), return_when=(
+							asyncio.ALL_COMPLETED if wait_all else asyncio.FIRST_COMPLETED))
+				except BaseException as error:
+					if cancel_on_error:
+						failure = error
+					else:
+						raise
+
+				if failure is not None or cancel_others:
+					try:
+						for item in pending:
+							if isinstance(item, Future):
+								item.__request_cancel__()
+							else:
+								Thread._cancel_native(item)
+
+						while True:
+							try:
+								if len(observed) != len(pending):
+									await Thread._wait_group(pending, True)
+								elif any(not waiter.done() for waiter in observed.values()):
+									await asyncio.wait(observed.values())
+								break
+							except asyncio.CancelledError as error:
+								if failure is None:
+									failure = error
+					finally:
+						if failure is not None:
+							raise failure
 			finally:
 				for item, waiter in observed.items():
 					if isinstance(item, Future):

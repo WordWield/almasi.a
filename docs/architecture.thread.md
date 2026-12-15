@@ -191,9 +191,21 @@ Futures. Native Future/Task handles on the calling loop retain identity.
 Duplicate inputs in one call are normalized once. Empty input returns
 two empty sets.
 
-Group waiting does not raise individual result errors or implicitly cancel
-pending work, including when its observer is cancelled. First mode waits
+Group waiting does not raise individual result errors. First mode waits
 for at least one terminal result. All mode waits for every result.
+Both accept keyword-only `cancel_on_error=False`: by default cancellation
+of the observer leaves the operations independent. When enabled, an
+exception during observation of a validated group requests cancellation
+of unfinished handles, waits for actual termination and raises the original
+exception. Invalid input is rejected before admission or cancellation.
+First mode additionally accepts `cancel_others=False`. When enabled,
+after first completion it cancels unfinished handles and drains them before
+returning the final terminal partition `(all handles, empty set)`. Cancellation
+of the observer during this drain is propagated only after termination.
+A terminal handle's outcome is never changed; cancellation may be suppressed
+by execution or finish with failure. Supply only handles you are authorized
+to cancel, including native handles on the current loop. Neither option
+changes how operation failures are retrieved.
 Read each result separately. `await a.cancel_all(*futures) -> None` composes `await_all` and `acancel()`.
 Supply only Almasi Futures you are authorized to cancel, excluding your own
 Future and executions depending on your completion. If the caller is cancelled,

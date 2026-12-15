@@ -239,6 +239,15 @@ Thread:
 
 Group operations: `a.await_all(*operations)`, `a.await_first(*operations)`
 accept Futures and coroutines (I8). Preserve the done/pending result shape.
+Both accept keyword-only `cancel_on_error=False` to cancel and drain unfinished
+handles when observation raises, then propagate its original exception.
+First additionally accepts `cancel_others=False` to cancel and drain remaining
+handles after first completion; its returned partition then contains all
+handles in done and none pending. Individual operation failures remain
+outcomes, not observation errors. Default independent observation is unchanged.
+Only pass handles the caller is authorized to cancel; invalid groups are
+rejected before cancellation. Repeated observer cancellation cannot abandon
+an authorized cancellation drain.
 H9 remains the detailed normalization proposal; native handle interoperability
 requires consumer audit. `await a.cancel_all(*futures) -> None` composes await_all over acancel
 coroutines. Pass only authorized Almasi Futures, excluding self and cyclic dependencies.
