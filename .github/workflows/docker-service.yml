@@ -6,6 +6,8 @@ on:
     paths:
       - 'root/services/docker.py'
       - 'root/tests/test_docker.py'
+      - 'root/container.py'
+      - 'root/tests/test_container.py'
       - 'requirements.txt'
       - '.github/workflows/docker-service.yml'
   push:
@@ -13,6 +15,8 @@ on:
     paths:
       - 'root/services/docker.py'
       - 'root/tests/test_docker.py'
+      - 'root/container.py'
+      - 'root/tests/test_container.py'
   workflow_dispatch:
 
 jobs:
@@ -47,7 +51,7 @@ jobs:
           ALMASI_TEST_DOCKER: '1'
         run: |
           cd "$CI_ROOT"
-          python -u -c 'from almasi import a; assert a.tests.TestDocker.run() == 2'
+          python -u -c 'from almasi import a; assert a.tests.TestDocker.run() == 2; assert a.tests.TestContainer.run() == 2'
       - name: Clean isolated fixture
         if: always()
         run: |
