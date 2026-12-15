@@ -36,14 +36,15 @@ child = a.Process('petal', [sys.executable, '-c',
 	'import sys; print("petal"); print("diagnostic", file=sys.stderr); sys.stdin.read()'])
 child.start()
 try:
-	assert a.Process._instances == {'petal': child}
+	assert a.Container.processes is a.Process.processes
+	assert a.Container.processes == {'petal': child}
 	subprocess.run([sys.executable, '-c',
-		'from almasi import a; assert a.Process._instances == {}'], check=True)
+		'from almasi import a; assert a.Process.processes == {}'], check=True)
 	print('PASS registry identity and independent interpreter isolation', flush=True)
 finally:
 	child.stdin.close()
 	assert child.wait(timeout=10) == 0
-assert a.Process._instances == {}
+assert a.Process.processes == {}
 assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
 assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 '''  # Native Process logging in a container.
@@ -183,6 +184,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 		assert not hasattr(a.services, 'Docker')
 		assert container.name == 'example'
 		assert container.id is None
+		assert container.processes is a.Process.processes
 		assert not any(hasattr(a.Container, name) for name in (
 			'create', 'delete', 'list', 'get_current', 'get_state', 'is_running', 'run'
 		))

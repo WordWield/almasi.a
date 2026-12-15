@@ -21,6 +21,8 @@ class Container(a.Module):
 
 	_AUTO_REMOVE_ERROR = 'Automatic removal cannot guarantee volume preservation'  # Explain unsafe removal.
 
+	processes = a.Process.processes  # Share the supervising interpreter's live named children.
+
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================

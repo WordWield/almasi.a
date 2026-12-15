@@ -23,14 +23,13 @@ resolved as `a.Container` from `root/container.py`.
   mounts; do not remove the image. No operation on an absent instance.
 - `await Container.get(name: str) -> Container | None`: inspect the Engine
   and return a handle only for a currently running native container.
-- `container.processes -> dict[str, a.Process]`: dynamic references to
-  live managed processes, not a Docker process table or copied metadata.
-  **Approved, not implemented in this revision.** Cross-process access to
-  existing Python instances is not available in Core. The internal Process
-  registry holds actual references in the launching interpreter. A single
-  supervisor needs no PID filtering of its own registry, but a host Container
-  cannot return references from another interpreter using Docker discovery.
-  The local registry is not the remote collection. No placeholder is exposed.
+- `container.processes: dict[str, a.Process]`: direct alias of
+  `a.Process.processes`, as explicitly directed by the owner. The same live
+  dictionary is returned for every Container instance in the calling
+  interpreter. It holds actual local references, not a remote registry or
+  a Docker process table. Treat it as read-only. On the host it contains
+  the host interpreter's children, not the children of a remote container.
+  No cross-interpreter reference mechanism is introduced.
 
 ```python
 from almasi import a

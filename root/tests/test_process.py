@@ -242,18 +242,18 @@ class TestProcess(a.Tester):
 			first   = a.Process('registry-first', command)
 			second  = a.Process('registry-second', command)
 
-			assert 'registry-first' not in a.Process._instances
+			assert 'registry-first' not in a.Process.processes
 			first.start()
 			try:
 				second.start()
 				try:
-					assert a.Process._instances['registry-first'] is first
-					assert a.Process._instances['registry-second'] is second
+					assert a.Process.processes['registry-first'] is first
+					assert a.Process.processes['registry-second'] is second
 
 					first.stdin.close()
 					assert first.wait(timeout=10) == 0
-					assert 'registry-first' not in a.Process._instances
-					assert a.Process._instances['registry-second'] is second
+					assert 'registry-first' not in a.Process.processes
+					assert a.Process.processes['registry-second'] is second
 				finally:
 					second.stop()
 					second.wait(timeout=10)
@@ -261,7 +261,7 @@ class TestProcess(a.Tester):
 				first.stop()
 				first.wait(timeout=10)
 
-			assert 'registry-second' not in a.Process._instances
+			assert 'registry-second' not in a.Process.processes
 
 	# Preserve the existing same-name launch contract and newer registry binding.
 	# ----------------------------------------------------------------------
@@ -276,10 +276,10 @@ class TestProcess(a.Tester):
 			try:
 				second.start()
 				try:
-					assert a.Process._instances['registry-shared'] is second
+					assert a.Process.processes['registry-shared'] is second
 					first.stdin.close()
 					assert first.wait(timeout=10) == 0
-					assert a.Process._instances['registry-shared'] is second
+					assert a.Process.processes['registry-shared'] is second
 				finally:
 					second.stop()
 					second.wait(timeout=10)
@@ -287,4 +287,4 @@ class TestProcess(a.Tester):
 				first.stop()
 				first.wait(timeout=10)
 
-			assert 'registry-shared' not in a.Process._instances
+			assert 'registry-shared' not in a.Process.processes

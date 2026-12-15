@@ -64,14 +64,14 @@ process = a.Process('provider', command, env=env, filter_log=mask)
 process.start()
 ```
 
-## Interpreter-owned instance registry (internal)
+## Interpreter-owned instance registry
 
-The class keeps actual references to successfully started children by their
+`Process.processes: dict[str, a.Process]` keeps actual references to successfully started children by their
 constructor names, with synchronized publication and withdrawal. Native wait
 withdraws the matching instance before output draining finishes. No child
-environment metadata, PID catalog, transport or public Process API is added.
+environment metadata, PID catalog or transport is added.
 The dictionary belongs to the launching Python interpreter, not to the machine
 or the container as a whole. Existing same-name concurrent launches remain
 accepted: the latest registration wins and an older completion cannot remove
 it. This is not an exhaustive index for duplicate active names; a uniqueness
-contract has not been approved. The registry is internal, not an agent API.
+contract has not been approved. Treat the shared dictionary as read-only; Process owns membership.
