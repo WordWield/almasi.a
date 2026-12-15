@@ -138,6 +138,29 @@ main.run(main.stop, delay=1)
 main.start()
 ```
 
+## One-shot execution
+
+`await a.run_in_thread(method, /, *args, **kwargs)` is a direct alias of
+`a.Thread.run_in_thread`, a classmethod. It creates one independent worker,
+executes the callable (including a returned fresh awaitable), and returns its
+value or raises its exception after stopping and joining that worker.
+All operation arguments, including `delay` and `method` keywords, are forwarded.
+The method itself is supplied positionally. The operation must not depend on
+the caller's loop or thread-local state. No executor pool or persistent worker
+is exposed.
+
+Caller cancellation requests shutdown and waits for actual worker retirement,
+even if cancellation is repeated during shutdown. Running synchronous code
+cannot be interrupted and must finish before cancellation is propagated.
+This does not cancel arbitrary remote or detached work.
+
+```python
+from almasi import a
+
+async def calculate():
+	return await a.run_in_thread(pow, 2, 3)
+```
+
 ## Group waiting
 
 `await a.await_all(*operations)` and

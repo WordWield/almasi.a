@@ -150,9 +150,10 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	Timer               = Timer                # Accumulated timing measurements for performance analysis.
 	Progress            = Progress             # Progress reporting for visible operation status.
 
-	await_all   = staticmethod(Thread.__await_all__)    # Direct alias for collective execution completion.
-	await_first = staticmethod(Thread.__await_first__)  # Direct alias for first execution completion.
-	cancel_all  = staticmethod(Thread.__cancel_all__)   # Cancel a group and wait for actual completion.
+	await_all     = staticmethod(Thread.__await_all__)    # Direct alias for collective execution completion.
+	await_first   = staticmethod(Thread.__await_first__)  # Direct alias for first execution completion.
+	cancel_all    = staticmethod(Thread.__cancel_all__)   # Cancel a group and wait for actual completion.
+	run_in_thread = staticmethod(Thread.run_in_thread)    # Run once on an owned temporary worker.
 
 	__app__      = None  # Active application selected by the entry module.
 	__fallback__ = None  # Optional namespace for unresolved public attributes.

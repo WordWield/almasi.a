@@ -10,7 +10,6 @@
 # ==============================================================================
 
 from contextlib import closing
-from functools  import partial
 
 import docker
 from docker.errors            import NotFound
@@ -38,19 +37,6 @@ class Docker(a.Singleton):
 
 		return result
 
-	# Keep blocking SDK calls off the caller's execution destination.
-	# ----------------------------------------------------------------------
-	async def _run(self, operation, *args, **options):
-		worker = a.Thread()
-		worker.start()
-
-		try:
-			result = await worker.run(partial(self._invoke, operation, *args, **options)).aget_result()
-		finally:
-			await worker.astop()
-
-		return result
-
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -63,7 +49,7 @@ class Docker(a.Singleton):
 		image : str,  # Existing image reference.
 		**options     # Native Docker SDK container creation options.
 	) -> str:
-		container = await self._run(ContainerCollection.create, image, name=name, **options)
+		container = await a.run_in_thread(self._invoke, ContainerCollection.create, image, name=name, **options)
 
 		return container.id
 
@@ -73,7 +59,7 @@ class Docker(a.Singleton):
 		self,
 		name : str  # Container name or ID.
 	) -> None:
-		await self._run(Container.start, container=name)
+		await a.run_in_thread(self._invoke, Container.start, container=name)
 
 	# Request Docker's graceful stop and wait for its response.
 	# ----------------------------------------------------------------------
@@ -81,7 +67,7 @@ class Docker(a.Singleton):
 		self,
 		name : str  # Container name or ID.
 	) -> None:
-		await self._run(Container.stop, container=name)
+		await a.run_in_thread(self._invoke, Container.stop, container=name)
 
 	# Remove a stopped container without forcing termination or removing volumes.
 	# ----------------------------------------------------------------------
@@ -89,7 +75,7 @@ class Docker(a.Singleton):
 		self,
 		name : str  # Container name or ID.
 	) -> None:
-		await self._run(Container.remove, container=name, force=False, v=False)
+		await a.run_in_thread(self._invoke, Container.remove, container=name, force=False, v=False)
 
 	# Return a fresh inspection snapshot, or None for a missing container.
 	# ----------------------------------------------------------------------
@@ -98,7 +84,7 @@ class Docker(a.Singleton):
 		name : str  # Container name or ID.
 	) -> dict | None:
 		try:
-			container = await self._run(ContainerCollection.get, name)
+			container = await a.run_in_thread(self._invoke, ContainerCollection.get, name)
 			result    = container.attrs
 		except NotFound:
 			result = None
@@ -115,7 +101,7 @@ class Docker(a.Singleton):
 			labels = [f'{key}={value}' for key, value in labels.items()]
 
 		filters    = {'label': labels} if labels else None
-		containers = await self._run(ContainerCollection.list, all=True, filters=filters)
+		containers = await a.run_in_thread(self._invoke, ContainerCollection.list, all=True, filters=filters)
 
 		return [container.attrs for container in containers]
 
