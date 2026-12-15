@@ -127,6 +127,21 @@ jobs:
           print('THREAD_SAMPLES ' + json.dumps(samples), flush=True)
           PY
 
+      - name: Audit group operation consumers
+        if: matrix.python-version == '3.11'
+        run: |
+          mkdir -p "$CI_ROOT/audit"
+          for repository in WordWield/almasi WordWield/almasi.a WordWield/almasi.app WordWield/almasi.app.template WordWield/almasi.auth WordWield/almasi.bus WordWield/almasi.cli WordWield/almasi.code WordWield/almasi.culture WordWield/almasi.discovery WordWield/almasi.do WordWield/almasi.face WordWield/almasi.http WordWield/almasi.mcp WordWield/almasi.o WordWield/almasi.platform WordWield/almasi.project WordWield/almasi.project.template WordWield/almasi.q WordWield/almasi.source WordWield/almasi.tunnel WordWield/almasi.when WordWield/almasi.yo WordWield/_almasi.app WordWield/_almasi.o apodgorny/almasi.app.demo1 apodgorny/almasi.app.architect apodgorny/almasi.source.duckduckgo apodgorny/almasi.source.source_alpha; do
+            checkout="$CI_ROOT/audit/$repository"
+            mkdir -p "$(dirname "$checkout")"
+            if git clone --depth 1 --no-tags --quiet "https://github.com/$repository.git" "$checkout"; then
+              echo "AUDIT $repository $(git -C "$checkout" rev-parse HEAD)"
+              git -C "$checkout" grep -n -E '(^|[^[:alnum:]_])(await_all|await_first|cancel_all)([^[:alnum:]_]|$)' -- '*.py' '*.yml' '*.yaml' '*.js' '*.ts' '*.cjs' '*.mjs' || test "$?" = 1
+            else
+              echo "AUDIT_UNAVAILABLE $repository"
+            fi
+          done
+
       - name: Verify concurrent File publication during on-load setup
         if: inputs.scope != 'thread'
         env:
