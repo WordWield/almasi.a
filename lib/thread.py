@@ -148,14 +148,11 @@ class Thread:
 		self._operations  = {}
 		self._state       = 'new'
 
-		if thread is not None:
-			self._bind()
-
 	# Associate discovery with the native thread's actual lifetime.
 	# ----------------------------------------------------------------------
 	def _bind(self):
 		identifier = next(self._ids)
-		binding    = lambda: (identifier, self)
+		binding    = partial(tuple, (identifier, self))
 
 		if self._owns_thread or self._thread is main_thread():
 			self._binding = binding
@@ -476,6 +473,7 @@ class Thread:
 			if thread is None:
 				thread = object.__new__(cls)
 				thread._initialize(current_thread())
+				thread._bind()
 				cls._current.thread = thread
 
 		return thread
@@ -564,3 +562,4 @@ class Thread:
 # ------------------------------------------------------------------------------
 Thread._main = object.__new__(Thread)
 Thread._main._initialize(main_thread())
+Thread._main._bind()

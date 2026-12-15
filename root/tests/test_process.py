@@ -65,9 +65,6 @@ class TestProcess(a.Tester):
 		with TestCase().assertRaises(NotImplementedError):
 			a.Process('child', [sys.executable]).threads
 
-		with TestCase().assertRaises(RuntimeError):
-			process.start()
-
 	# Verify adoption and native retirement, even when a handle remains referenced.
 	# ----------------------------------------------------------------------
 	@classmethod

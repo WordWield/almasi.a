@@ -69,8 +69,9 @@ process.start()
 `a.Process.get_current() -> a.Process` adopts the calling OS process and
 returns the same local handle on repeated calls, including calls from other
 threads. It requires no active Almasi application and starts no process.
-The adopted current process does not have child pipes or supervisor state;
-`start()`, `stop()` and `wait()` are not supported on it.
+The current handle is for discovery only: it has no child command, child
+pipes or supervisor state. Use the existing child lifecycle API only on
+handles constructed to launch a child. Its implementation is unchanged.
 
 `process.threads -> dict[int, a.Thread]` returns a fresh local snapshot of
 live managed or explicitly adopted native threads, including the main
