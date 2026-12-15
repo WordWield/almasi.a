@@ -24,8 +24,9 @@ from almasi import a
 
 class TestContainer(a.Tester):
 
-	_IMAGE = 'python:3.11-slim'  # Existing integration image.
-	_FLAG  = 'ALMASI_TEST_DOCKER' # Enable real Engine integration.
+	_IMAGE   = 'python:3.11-slim'                                     # Existing integration image.
+	_FLAG    = 'ALMASI_TEST_DOCKER'                                   # Enable real Engine integration.
+	_COMMAND = ['python', '-u', '-c', 'import time; time.sleep(600)']  # Keep fixtures alive.
 	_APP_SOURCE = '''import sys
 from almasi import a
 
@@ -46,11 +47,10 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _verify_lifecycle(cls, name, directory):
-		command   = ['python', '-u', '-c', 'import time; time.sleep(600)']
 		container = a.Container(
 			name, cls._IMAGE,
-			command=command,
-			volumes={directory: {'bind': '/external', 'mode': 'rw'}}
+			command = cls._COMMAND,
+			volumes = {directory: {'bind': '/external', 'mode': 'rw'}}
 		)
 		assert await a.Container.get(name) is None
 
@@ -63,17 +63,21 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 			assert isinstance(found, a.Container)
 			assert found.id == identifier and found.name == name
 
+			acquired = a.Container(name, cls._IMAGE)
+			await acquired.start()
+			assert acquired.id == identifier
+
 			await found.stop()
 			assert await a.Container.get(name) is None
 			with closing(docker.from_env()) as client:
 				try:
 					client.containers.get(identifier)
 				except NotFound:
-					assert await a.Container.get(name) is None
+					assert (await a.Container.get(name)) is None
 				else:
 					assert False, 'Physical container was not removed'
 
-			replacement = a.Container(name, cls._IMAGE, command=command)
+			replacement = a.Container(name, cls._IMAGE, command=cls._COMMAND)
 			await replacement.start()
 
 			try:
@@ -96,10 +100,8 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _verify_auto_remove(cls, name):
-		command = ['python', '-u', '-c', 'import time; time.sleep(600)']
-
 		with closing(docker.from_env()) as client:
-			native = client.containers.run(cls._IMAGE, name=name, command=command,
+			native = client.containers.run(cls._IMAGE, name=name, command=cls._COMMAND,
 				detach=True, auto_remove=True, volumes=['/anonymous'])
 
 			try:
@@ -166,6 +168,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 		assert type(container) is a.Container
 		assert isinstance(container, a.Module)
 		assert not isinstance(container, a.Singleton)
+		assert not hasattr(a.services, 'Docker')
 		assert container.name == 'example'
 		assert container.id is None
 		assert not any(hasattr(a.Container, name) for name in (

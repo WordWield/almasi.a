@@ -9,7 +9,7 @@
 # Delegates: Physical lifecycle and state to Docker Engine.
 # ==============================================================================
 
-from contextlib import closing
+from contextlib import closing, suppress
 
 import docker
 from docker.errors import NotFound
@@ -18,6 +18,8 @@ from almasi import a
 
 
 class Container(a.Module):
+
+	_AUTO_REMOVE_ERROR = 'Automatic removal cannot guarantee volume preservation'  # Explain unsafe removal.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -42,8 +44,8 @@ class Container(a.Module):
 
 	# Resolve only native instances whose removal can preserve volumes.
 	# ----------------------------------------------------------------------
-	@staticmethod
-	def _get_native(containers, identifier):
+	@classmethod
+	def _get_native(cls, containers, identifier):
 		try:
 			native = containers.get(identifier)
 		except NotFound:
@@ -52,7 +54,7 @@ class Container(a.Module):
 		if native is None or not native.attrs['HostConfig']['AutoRemove']:
 			result = native
 		else:
-			raise ValueError('Automatic removal cannot guarantee volume preservation')
+			raise ValueError(cls._AUTO_REMOVE_ERROR)
 
 		return result
 
@@ -83,13 +85,14 @@ class Container(a.Module):
 						native = None
 
 					if native is None:
-						native   = client.containers.create(self._image, name=self._name, **self._options)
-						self._id = native.id
+						native = client.containers.create(self._image, name=self._name, **self._options)
+
+					self._id = native.id
+
+					if not native.attrs['State']['Running']:
 						native.start()
-					else:
-						self._id = native.id
 			else:
-				raise ValueError('Automatic removal cannot guarantee volume preservation')
+				raise ValueError(Container._AUTO_REMOVE_ERROR)
 		else:
 			raise RuntimeError('Container instance has already been acquired')
 
@@ -101,14 +104,11 @@ class Container(a.Module):
 				native = self._get_native(client.containers, self._id)
 
 				if native is not None:
-					try:
+					with suppress(NotFound):
 						if native.attrs['State']['Running']:
 							native.stop()
 
 						native.remove(force=False, v=False)
-					except NotFound:
-						if self._get_native(client.containers, self._id) is not None:
-							raise
 
 	# ======================================================================
 	# PUBLIC METHODS
