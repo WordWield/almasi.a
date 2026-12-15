@@ -9,6 +9,7 @@
 # Delegates: Operation execution and discovery to Thread and Tester.
 # ==============================================================================
 
+import asyncio
 import json
 
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,22 @@ class BenchmarkThread(a.Tester):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Measure ready and suspended group observation without producer setup.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _measure_groups(cls, wait, ready):
+		started = perf_counter_ns()
+		for _ in range(cls._count):
+			future = a.Future()
+			if ready:
+				future.set_result(1)
+			else:
+				asyncio.get_running_loop().call_soon(future.set_result, 1)
+
+			assert await wait(future) == ({future}, set())
+
+		return (perf_counter_ns() - started) / cls._count / 1000
 
 	# Supply the same result without coroutine scheduling.
 	# ----------------------------------------------------------------------
@@ -107,5 +124,9 @@ class BenchmarkThread(a.Tester):
 			values['remote async contended'] = cls._measure_contention(thread)
 		finally:
 			thread.stop()
+
+		for name, wait in (('all', a.await_all), ('first', a.await_first)):
+			for ready in (True, False):
+				values[f'group {name} {ready}'] = asyncio.run(cls._measure_groups(wait, ready))
 
 		print('THREAD_BENCHMARK ' + json.dumps(values), flush=True)
