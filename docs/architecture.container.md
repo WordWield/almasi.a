@@ -26,8 +26,11 @@ resolved as `a.Container` from `root/container.py`.
 - `container.processes -> dict[str, a.Process]`: dynamic references to
   live managed processes, not a Docker process table or copied metadata.
   **Approved, not implemented in this revision.** Cross-process access to
-  existing Python instances is not available in Core. No placeholder
-  collection is exposed.
+  existing Python instances is not available in Core. The internal Process
+  registry holds actual references in the launching interpreter. A single
+  supervisor needs no PID filtering of its own registry, but a host Container
+  cannot return references from another interpreter using Docker discovery.
+  The local registry is not the remote collection. No placeholder is exposed.
 
 ```python
 from almasi import a
@@ -45,8 +48,7 @@ Container replaces the former `a.services.Docker` service; that service is
 removed. Docker SDK requests run on a Core Thread with one short-lived SDK
 connection per operation. The SDK uses its native DOCKER_HOST and TLS
 configuration. Non-NotFound SDK and transport errors propagate; cancellation
-of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No new registry or
-transport is introduced. Direct external Docker lifecycle operations and
+of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No container registry or transport is introduced. Direct external Docker lifecycle operations and
 concurrent independent supervisors for the same name are outside this
 initial lifecycle contract. Application readiness remains application-owned.
 

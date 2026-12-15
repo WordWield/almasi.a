@@ -22,7 +22,10 @@ from typing    import BinaryIO, Callable
 
 class Process:
 
-	_CHUNK_SIZE = 65536
+	_CHUNK_SIZE = 65536  # Maximum pipe read size.
+
+	_instances      = {}    # Live named children owned by this interpreter.
+	_instances_lock = Lock() # Serialize publication and withdrawal.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -94,6 +97,10 @@ class Process:
 	# ----------------------------------------------------------------------
 	def _complete(self):
 		returncode = self._process.wait()
+
+		with Process._instances_lock:
+			if Process._instances.get(self._name) is self:
+				del Process._instances[self._name]
 
 		for reader in self._readers:
 			reader.join()
@@ -203,6 +210,8 @@ class Process:
 
 		try:
 			self._write_state('running', None)
+			with Process._instances_lock:
+				Process._instances[self._name] = self
 		finally:
 			for reader in self._readers:
 				reader.start()
