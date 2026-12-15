@@ -63,3 +63,13 @@ mask = partial(re.compile(re.escape(secret)).sub, '[REDACTED]')
 process = a.Process('provider', command, env=env, filter_log=mask)
 process.start()
 ```
+
+## Managed process name metadata
+
+`Process.start()` publishes the constructor name as the child environment
+variable `ALMASI_PROCESS_NAME`. With env=None the inherited environment is
+copied; with an explicit env mapping only that mapping is copied. The
+managed name overrides a supplied value for this reserved key without
+mutating the caller's environment. Existing launch, state and log contracts
+are unchanged. Ordinary OS descendants can inherit this name; it is
+metadata, not proof of membership, authorization or instance identity.

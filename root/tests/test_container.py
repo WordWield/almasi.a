@@ -37,7 +37,106 @@ child.start()
 assert child.wait(timeout=10) == 0
 assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
 assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
-'''  # Native Process logging in a container.
+
+import json
+import os
+import time
+
+child_source = (
+	'import json,os,subprocess,sys; '
+	'children = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], '
+	'start_new_session=separate) for separate in (False, True)]; '
+	'print(json.dumps([os.getpid(), [p.pid for p in children], '
+	'os.environ.get("DISCOVERY_INHERITED"), os.environ.get("DISCOVERY_EXPLICIT"), '
+	'os.environ["ALMASI_PROCESS_NAME"]]), flush=True); '
+	'sys.stdin.read(); '
+	'[p.terminate() for p in children]; [p.wait() for p in children]'
+)
+explicit = {'DISCOVERY_EXPLICIT': 'explicit', 'ALMASI_PROCESS_NAME': 'wrong'}
+processes = {
+	'metadata-implicit': a.Process('metadata-implicit', [sys.executable, '-c', child_source]),
+	'metadata-explicit': a.Process('metadata-explicit', [sys.executable, '-c', child_source], env=explicit)
+}
+records = {}
+try:
+	for name, process in processes.items():
+		process.start()
+		deadline = time.monotonic() + 15
+		line = ''
+		while not line.endswith('\\n'):
+			assert time.monotonic() < deadline
+			time.sleep(0.02)
+			line = ''.join(text for _, text in process.stdout.read())
+		records[name] = json.loads(line)
+	assert records['metadata-implicit'][2:] == ['inherited', None, 'metadata-implicit']
+	assert records['metadata-explicit'][2:] == [None, 'explicit', 'metadata-explicit']
+	assert explicit == {'DISCOVERY_EXPLICIT': 'explicit', 'ALMASI_PROCESS_NAME': 'wrong'}
+	assert 'ALMASI_PROCESS_NAME' not in os.environ
+	with open('/tmp/discovery-pending.json', 'w') as file:
+		json.dump(records, file)
+	os.replace('/tmp/discovery-pending.json', '/tmp/discovery-ready.json')
+	deadline = time.monotonic() + 40
+	while not os.path.exists('/tmp/discovery-done'):
+		assert time.monotonic() < deadline
+		time.sleep(0.05)
+finally:
+	for process in processes.values():
+		process.stdin.close()
+		assert process.wait(timeout=10) == 0
+
+for pid, _, _, _, _ in records.values():
+	assert not os.path.exists('/proc/' + str(pid))
+for process in processes.values():
+	assert process.state.load()['status'] == 'exited'
+print('PASS managed children exited; retained state is not live membership', flush=True)
+'''  # Native Process logging and live discovery fixture.
+
+	_DISCOVERY_SOURCE = '''import glob
+import json
+import os
+import time
+
+deadline = time.monotonic() + 25
+while not os.path.exists('/tmp/discovery-ready.json'):
+	assert time.monotonic() < deadline
+	time.sleep(0.05)
+
+with open('/tmp/discovery-ready.json') as file:
+	expected = json.load(file)
+
+tagged = {}
+for path in glob.glob('/proc/[0-9]*/environ'):
+	try:
+		with open(path, 'rb') as file:
+			fields = file.read().split(b'\\0')
+		pid = int(path.split('/')[2])
+		for field in fields:
+			if field.startswith(b'ALMASI_PROCESS_NAME='):
+				tagged[pid] = field.split(b'=', 1)[1].decode()
+	except (FileNotFoundError, ProcessLookupError, PermissionError):
+		assert path not in ['/proc/' + str(record[0]) + '/environ' for record in expected.values()]
+
+leaders = {}
+known = {}
+for pid, name in tagged.items():
+	if os.getsid(pid) == pid:
+		leaders[pid] = name
+	path = '/tmp/application/root/processes/' + name + '/' + str(pid) + '/state.json'
+	if os.path.isfile(path):
+		with open(path) as file:
+			if json.load(file)['status'] == 'running':
+				known[pid] = name
+
+managed = {record[0]: name for name, record in expected.items()}
+inherited = {pid: name for name, record in expected.items() for pid in record[1]}
+assert tagged == {**managed, **inherited}, tagged
+assert leaders == {**managed, **{record[1][1]: name for name, record in expected.items()}}, leaders
+assert known == managed, known
+print('PASS Docker exec /proc: ' + json.dumps({
+	'managed': managed, 'inherited': inherited, 'session_leaders': leaders, 'state_matches': known
+}, sort_keys=True), flush=True)
+open('/tmp/discovery-done', 'w').close()
+'''  # Inspect only managed-name metadata in the native PID namespace.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -131,7 +230,10 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 		container = a.Container(
 			name, cls._IMAGE,
 			command=['sh', '-c', 'cp -a /probe /tmp/application && exec python -u /tmp/application/probe.py'],
-			environment={'PYTHONPATH': '/loader', 'ALMASI_PATH': '/libs', 'PYTHONDONTWRITEBYTECODE': '1'},
+			environment={
+				'PYTHONPATH': '/loader', 'ALMASI_PATH': '/libs',
+				'PYTHONDONTWRITEBYTECODE': '1', 'DISCOVERY_INHERITED': 'inherited'
+			},
 			volumes={
 				core:      {'bind': '/libs/almasi.a', 'mode': 'ro'},
 				loader:    {'bind': '/loader/almasi', 'mode': 'ro'},
@@ -146,12 +248,19 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 			with closing(docker.from_env()) as client:
 				native = client.containers.get(container.id)
 
+				observed = native.exec_run(['python', '-c', cls._DISCOVERY_SOURCE])
+				assert observed.exit_code == 0, observed.output.decode()
+				print(observed.output.decode(), flush=True)
+
 				while native.attrs['State']['Running']:
 					assert time.monotonic() < deadline
 					await a.sleep(0.1)
 					native.reload()
 
-				assert native.attrs['State']['ExitCode'] == 0
+				output = native.logs().decode()
+				assert native.attrs['State']['ExitCode'] == 0, output
+				assert 'PASS managed children exited; retained state is not live membership' in output
+				print('PASS managed children exited; retained state is not live membership', flush=True)
 		finally:
 			await container.stop()
 

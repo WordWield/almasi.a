@@ -22,7 +22,8 @@ from typing    import BinaryIO, Callable
 
 class Process:
 
-	_CHUNK_SIZE = 65536
+	_CHUNK_SIZE   = 65536                 # Maximum pipe read size.
+	_PROCESS_NAME = 'ALMASI_PROCESS_NAME'  # Publish the managed child's logical name.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -167,10 +168,13 @@ class Process:
 				if app is None:
 					raise RuntimeError('Process requires an active Almasi application')
 
+				environment = dict(os.environ if self._env is None else self._env)
+				environment[self._PROCESS_NAME] = self._name
+
 				self._process = subprocess.Popen(
 					self._command,
 					cwd               = self._cwd,
-					env               = self._env,
+					env               = environment,
 					stdin             = subprocess.PIPE,
 					stdout            = subprocess.PIPE,
 					stderr            = subprocess.PIPE,
