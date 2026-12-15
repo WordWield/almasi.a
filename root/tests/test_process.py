@@ -16,8 +16,10 @@ import subprocess
 import sys
 import tempfile
 
+from _thread import start_new_thread
 from functools import partial
 from queue import Queue
+from threading import Event, Thread as NativeThread
 from time import monotonic, sleep
 from unittest import TestCase
 from unittest.mock import patch
@@ -30,6 +32,89 @@ class TestProcess(a.Tester):
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Verify canonical live thread discovery without importing a registry.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_threads(cls):
+		process = a.Process.get_current()
+		main    = a.Thread.get_main()
+		assert process is a.Process.get_current()
+		assert main in process.threads.values()
+		assert process.threads is not process.threads
+		previous = process.threads
+		previous.clear()
+		assert main in process.threads.values()
+
+		identifiers = set(process.threads)
+		for _ in range(2):
+			worker = a.Thread()
+			assert worker not in process.threads.values()
+			worker.start()
+			try:
+				assert worker.run(a.Process.get_current).get_result(timeout=5) is process
+				assert worker.run(a.Thread.get_current).get_result(timeout=5) is worker
+				identifier, = (key for key, value in process.threads.items() if value is worker)
+				assert identifier not in identifiers
+				identifiers.add(identifier)
+			finally:
+				worker.stop()
+
+			assert worker not in process.threads.values()
+
+		with TestCase().assertRaises(NotImplementedError):
+			a.Process('child', [sys.executable]).threads
+
+		with TestCase().assertRaises(RuntimeError):
+			process.start()
+
+	# Verify adoption and native retirement, even when a handle remains referenced.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_adopted_threads(cls):
+		process  = a.Process.get_current()
+		adopted  = Queue()
+		release  = Event()
+		finish   = Event()
+		entered  = Event()
+
+		def adopt():
+			entered.set()
+			release.wait(5)
+			adopted.put(a.Thread.get_current())
+			adopted.put(a.Process.get_current())
+			finish.wait(5)
+
+		for raw in (False, True):
+			release.clear()
+			finish.clear()
+			entered.clear()
+			before = process.threads
+			if raw:
+				start_new_thread(adopt, ())
+			else:
+				native = NativeThread(target=adopt)
+				native.start()
+
+			try:
+				assert entered.wait(5)
+				assert process.threads == before
+				release.set()
+				thread = adopted.get(timeout=5)
+				assert adopted.get(timeout=5) is process
+				identifier, = (key for key, value in process.threads.items() if value is thread)
+				assert identifier not in before
+			finally:
+				release.set()
+				finish.set()
+				if not raw:
+					native.join(5)
+
+			deadline = monotonic() + 6
+			while thread in process.threads.values() and monotonic() < deadline:
+				sleep(0.001)
+
+			assert thread not in process.threads.values()
 
 	# Verify native stdin, independent pipe capture and final state.
 	# ----------------------------------------------------------------------

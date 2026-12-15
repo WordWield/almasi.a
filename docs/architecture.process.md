@@ -63,3 +63,27 @@ mask = partial(re.compile(re.escape(secret)).sub, '[REDACTED]')
 process = a.Process('provider', command, env=env, filter_log=mask)
 process.start()
 ```
+
+## Current process and threads
+
+`a.Process.get_current() -> a.Process` adopts the calling OS process and
+returns the same local handle on repeated calls, including calls from other
+threads. It requires no active Almasi application and starts no process.
+The adopted current process does not have child pipes or supervisor state;
+`start()`, `stop()` and `wait()` are not supported on it.
+
+`process.threads -> dict[int, a.Thread]` returns a fresh local snapshot of
+live managed or explicitly adopted native threads, including the main
+thread and threads undergoing shutdown. Keys identify an execution instance
+within this process and are never reassigned during its lifetime. Values
+are the existing canonical Thread references, not copies. Unstarted and
+retired workers are excluded. Unadopted native threads are excluded.
+Mutating a returned dictionary does not alter membership. Membership can
+change immediately after observation. For other process handles the property
+raises NotImplementedError until interprocess discovery is implemented.
+
+```python
+process = a.Process.get_current()
+threads = process.threads
+assert a.Thread.get_main() in threads.values()
+```

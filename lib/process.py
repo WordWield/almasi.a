@@ -16,13 +16,18 @@ import subprocess
 import sys
 from functools import partial
 from io        import TextIOWrapper
-from threading import Lock, Thread, current_thread
+from threading import Lock, Thread, current_thread, enumerate as enumerate_threads
 from typing    import BinaryIO, Callable
+
+from .thread import Thread as AlmasiThread
 
 
 class Process:
 
 	_CHUNK_SIZE = 65536
+
+	_current      = None
+	_current_lock = Lock()
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -38,19 +43,27 @@ class Process:
 		env        : dict[str, str] | None       = None,  # Child environment.
 		filter_log : Callable[[str], str] | None = None   # Transform each captured line before logging.
 	):
-		if isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name:
-			self._name = name
-		else:
+		if not (isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name):
 			raise ValueError('Process name must be a single directory name')
 
-		if filter_log is None or callable(filter_log):
-			self._filter_log = filter_log
-		else:
+		if filter_log is not None and not callable(filter_log):
 			raise TypeError('filter_log must be callable or None')
 
-		self._command = command
-		self._cwd     = cwd
-		self._env     = env
+		self._initialize(name, command, cwd, env, filter_log)
+
+	# ======================================================================
+	# PRIVATE METHODS
+	# ======================================================================
+
+	# Initialize the handle without assuming that it owns a child process.
+	# ----------------------------------------------------------------------
+	def _initialize(self, name, command, cwd, env, filter_log):
+		self._name       = name
+		self._filter_log = filter_log
+		self._pid        = None
+		self._command    = command
+		self._cwd        = cwd
+		self._env        = env
 
 		self._directory = None
 		self._stdout    = None
@@ -62,10 +75,6 @@ class Process:
 		self._readers    = ()
 		self._errors     = []
 		self._start_lock = Lock()
-
-	# ======================================================================
-	# PRIVATE METHODS
-	# ======================================================================
 
 	# Replace the state snapshot without exposing partially serialized JSON.
 	# ----------------------------------------------------------------------
@@ -113,6 +122,40 @@ class Process:
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Return the canonical handle of this process without launching a child.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def get_current(cls) -> 'Process':
+		with cls._current_lock:
+			pid = os.getpid()
+			if cls._current is None or cls._current._pid != pid:
+				process = object.__new__(cls)
+				process._initialize(None, None, None, None, None)
+				process._pid = pid
+				cls._current = process
+
+			result = cls._current
+
+		return result
+
+	# Derive a fresh mapping of live Almasi threads from native thread bindings.
+	# ----------------------------------------------------------------------
+	@property
+	def threads(self) -> dict[int, AlmasiThread]:
+		if self is not self.get_current():
+			raise NotImplementedError('Thread discovery is available only in the current process')
+
+		result = {}
+		for thread in enumerate_threads():
+			reference = getattr(thread, 'almasi_thread', None)
+			if reference is not None:
+				binding = reference()
+				if binding is not None:
+					identifier, destination = binding()
+					result[identifier] = destination
+
+		return result
 
 	# Expose the child's native binary input pipe after launch.
 	# ----------------------------------------------------------------------
@@ -162,6 +205,9 @@ class Process:
 	# ----------------------------------------------------------------------
 	def start(self) -> None:
 		with self._start_lock:
+			if self._pid is not None:
+				raise RuntimeError('Cannot launch the current process')
+
 			if self._process is None:
 				app = sys.modules['almasi.a'].__app__
 				if app is None:
@@ -212,6 +258,9 @@ class Process:
 	# Request the child's own shutdown without blocking the caller.
 	# ----------------------------------------------------------------------
 	def stop(self, sig: int = signal.SIGTERM) -> None:
+		if self._pid is not None:
+			raise RuntimeError('Cannot stop the current process through a child handle')
+
 		if self._process is not None:
 			self._process.send_signal(sig)
 
