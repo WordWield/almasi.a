@@ -1,23 +1,23 @@
-name: Docker service integration
-run-name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:Docker service integration'
+name: Container integration
+run-name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:Container integration'
 
 on:
   pull_request:
     paths:
-      - 'root/services/docker.py'
-      - 'root/tests/test_docker.py'
+      - 'root/container.py'
+      - 'root/tests/test_container.py'
       - 'requirements.txt'
       - '.github/workflows/docker-service.yml'
   push:
     branches: [master]
     paths:
-      - 'root/services/docker.py'
-      - 'root/tests/test_docker.py'
+      - 'root/container.py'
+      - 'root/tests/test_container.py'
   workflow_dispatch:
 
 jobs:
   docker:
-    name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:Docker service integration'
+    name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:Container integration'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,7 +47,7 @@ jobs:
           ALMASI_TEST_DOCKER: '1'
         run: |
           cd "$CI_ROOT"
-          python -u -c 'from almasi import a; assert a.tests.TestDocker.run() == 2'
+          python -u -c 'from almasi import a; assert a.tests.TestContainer.run() == 2'
       - name: Clean isolated fixture
         if: always()
         run: |
