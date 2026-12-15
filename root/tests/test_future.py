@@ -80,6 +80,31 @@ class TestFuture(a.Tester):
 		assert await future.aget_result() == 9
 		assert await a.await_all(future) == ({future}, set())
 
+	# Verify opt-in group cancellation, terminal partitions and independent outcomes.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _group_cancellation():
+		for wait in (a.await_all, a.await_first):
+			future = a.Future()
+			native = asyncio.get_running_loop().create_future()
+			waiter = asyncio.create_task(wait(future, native, cancel_on_error=True))
+			await asyncio.sleep(0)
+			waiter.cancel('original')
+			try:
+				await waiter
+			except asyncio.CancelledError as error:
+				assert error.args == ('original',)
+			else:
+				assert False, 'Cancellation was lost'
+			assert future.status == a.Future.CANCELLED and native.cancelled()
+
+		ready   = a.Future()
+		pending = a.Future()
+		ready.set_result(7)
+		assert await a.await_first(ready, pending, cancel_others=True) == ({ready, pending}, set())
+		assert ready.get_result() == 7 and pending.status == a.Future.CANCELLED
+		assert await a.await_first(cancel_others=True) == (set(), set())
+
 	# Hold synchronous work after cancellation until its owner releases it.
 	# ----------------------------------------------------------------------
 	@staticmethod
@@ -251,6 +276,7 @@ class TestFuture(a.Tester):
 	def test_partition(cls):
 		asyncio.run(cls._partition())
 		asyncio.run(cls._cancel_waiter())
+		asyncio.run(cls._group_cancellation())
 
 	# Preserve the lifetime of cancelled async and synchronous executions.
 	# ----------------------------------------------------------------------
