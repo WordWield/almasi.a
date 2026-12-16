@@ -6,13 +6,14 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Launch configuration and the identity of the selected instance.
-# Delegates: Physical lifecycle and state to Docker Engine.
+# Delegates: Physical lifecycle, state and command execution to Docker Engine.
 # ==============================================================================
 
 from contextlib import closing, suppress
 
 import docker
-from docker.errors import NotFound
+from docker.errors            import NotFound
+from docker.models.containers import ExecResult
 
 from almasi import a
 
@@ -110,6 +111,20 @@ class Container(a.Module):
 
 						native.remove(force=False, v=False)
 
+	# Run a command against the acquired native instance and retain its result.
+	# ----------------------------------------------------------------------
+	def _execute(self, cmd, **options):
+		if self._id is not None:
+			if not options.get('stream') and not options.get('socket'):
+				with closing(docker.from_env()) as client:
+					result = client.containers.get(self._id).exec_run(cmd, **options)
+			else:
+				raise ValueError('Execute requires buffered output')
+		else:
+			raise RuntimeError('Container has not been acquired')
+
+		return result
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -139,6 +154,15 @@ class Container(a.Module):
 	# ----------------------------------------------------------------------
 	async def start(self) -> None:
 		await a.run_in_thread(self._start)
+
+	# Execute a command inside this container without blocking the calling thread.
+	# ----------------------------------------------------------------------
+	async def execute(
+		self,
+		cmd : str | list[str],  # Command and arguments inside this instance.
+		**options               # Native buffered Docker exec options.
+	) -> ExecResult:
+		return await a.run_in_thread(self._execute, cmd, **options)
 
 	# Stop the selected execution environment and remove only its container.
 	# ----------------------------------------------------------------------

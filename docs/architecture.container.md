@@ -21,16 +21,22 @@ resolved as `a.Container` from `root/container.py`.
 - `await container.stop() -> None`: stop and remove the selected native
   instance by its ID, not by its reusable name. Preserve volumes and bind
   mounts; do not remove the image. No operation on an absent instance.
+- `await container.execute(cmd: str | list[str], **options) -> ExecResult`:
+  execute inside the acquired instance by its immutable native ID, using
+  Docker SDK's native exec_run. Options are the native keyword arguments
+  (including environment, workdir, user, stdout, stderr, tty, demux and
+  detach). No shell is inserted; pass a shell explicitly if required.
+  The result is the SDK's ExecResult with exit_code and output (bytes by
+  default; a pair of stdout/stderr bytes or None with demux=True).
+  A nonzero exit code is a result, not an exception. With detach=True the
+  SDK does not wait for completion. stream=True and socket=True are rejected
+  because this method owns and closes its SDK connection. Use an acquired,
+  running instance; unacquired handles raise RuntimeError, absent instances
+  raise Docker NotFound, and other Engine errors propagate. Never resolves
+  an old handle by its name. Execution is privileged according to the
+  caller's Docker access; do not pass untrusted commands.
 - `await Container.get(name: str) -> Container | None`: inspect the Engine
   and return a handle only for a currently running native container.
-- `container.processes: dict[str, a.Process]`: resolve the Process class in
-  the selected container's running supervising interpreter and expose a live
-  reference to its existing named Process dictionary. References must address
-  the original execution, not copied data or newly constructed local Process
-  instances. No PID filtering, second registry or environment metadata is
-  needed in the single-supervisor scope. **Not implemented:** Core currently
-  has no cross-interpreter object reference facility. The local class alias
-  was removed because it exposed the caller's registry rather than the owner.
 
 ```python
 from almasi import a
@@ -40,6 +46,8 @@ container = a.Container('example', 'python:3.11-slim',
 await container.start()
 try:
 	assert (await a.Container.get('example')).id == container.id
+	result = await container.execute(['python', '-c', 'print("hello")'])
+	assert result.exit_code == 0 and result.output == b'hello\\n'
 finally:
 	await container.stop()
 ```
@@ -48,8 +56,8 @@ Container replaces the former `a.services.Docker` service; that service is
 removed. Docker SDK requests run on a Core Thread with one short-lived SDK
 connection per operation. The SDK uses its native DOCKER_HOST and TLS
 configuration. Non-NotFound SDK and transport errors propagate; cancellation
-of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No container registry or transport is introduced.
-Direct external Docker lifecycle operations and
+of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No new registry or
+transport is introduced. Direct external Docker lifecycle operations and
 concurrent independent supervisors for the same name are outside this
 initial lifecycle contract. Application readiness remains application-owned.
 
@@ -59,4 +67,6 @@ The native Tester checks namespace resolution without an Engine and real
 Docker integration when ALMASI_TEST_DOCKER=1. It verifies acquisition,
 stop/removal, distinct replacement identity, stale-handle isolation and
 external data preservation, rejection of auto-removing native instances,
-and a real Almasi application retaining its native Process logging contract.
+execution in the acquired instance with native options, nonzero exit status,
+separated output, rejected unowned streams and stale handle rejection, and
+a real Almasi application retaining its native Process logging contract.
