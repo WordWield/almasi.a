@@ -36,8 +36,7 @@ child = a.Process('petal', [sys.executable, '-c',
 	'import sys; print("petal"); print("diagnostic", file=sys.stderr); sys.stdin.read()'])
 child.start()
 try:
-	assert a.Container.processes is a.Process.processes
-	assert a.Container.processes == {'petal': child}
+	assert a.Process.processes == {'petal': child}
 	subprocess.run([sys.executable, '-c',
 		'from almasi import a; assert a.Process.processes == {}'], check=True)
 	print('PASS registry identity and independent interpreter isolation', flush=True)
@@ -184,7 +183,6 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 		assert not hasattr(a.services, 'Docker')
 		assert container.name == 'example'
 		assert container.id is None
-		assert container.processes is a.Process.processes
 		assert not any(hasattr(a.Container, name) for name in (
 			'create', 'delete', 'list', 'get_current', 'get_state', 'is_running', 'run'
 		))

@@ -23,13 +23,14 @@ resolved as `a.Container` from `root/container.py`.
   mounts; do not remove the image. No operation on an absent instance.
 - `await Container.get(name: str) -> Container | None`: inspect the Engine
   and return a handle only for a currently running native container.
-- `container.processes: dict[str, a.Process]`: direct alias of
-  `a.Process.processes`, as explicitly directed by the owner. The same live
-  dictionary is returned for every Container instance in the calling
-  interpreter. It holds actual local references, not a remote registry or
-  a Docker process table. Treat it as read-only. On the host it contains
-  the host interpreter's children, not the children of a remote container.
-  No cross-interpreter reference mechanism is introduced.
+- `container.processes: dict[str, a.Process]`: resolve the Process class in
+  the selected container's running supervising interpreter and expose a live
+  reference to its existing named Process dictionary. References must address
+  the original execution, not copied data or newly constructed local Process
+  instances. No PID filtering, second registry or environment metadata is
+  needed in the single-supervisor scope. **Not implemented:** Core currently
+  has no cross-interpreter object reference facility. The local class alias
+  was removed because it exposed the caller's registry rather than the owner.
 
 ```python
 from almasi import a
@@ -47,7 +48,8 @@ Container replaces the former `a.services.Docker` service; that service is
 removed. Docker SDK requests run on a Core Thread with one short-lived SDK
 connection per operation. The SDK uses its native DOCKER_HOST and TLS
 configuration. Non-NotFound SDK and transport errors propagate; cancellation
-of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No container registry or transport is introduced. Direct external Docker lifecycle operations and
+of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No container registry or transport is introduced.
+Direct external Docker lifecycle operations and
 concurrent independent supervisors for the same name are outside this
 initial lifecycle contract. Application readiness remains application-owned.
 
