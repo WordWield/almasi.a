@@ -37,11 +37,6 @@ resolved as `a.Container` from `root/container.py`.
   caller's Docker access; do not pass untrusted commands.
 - `await Container.get(name: str) -> Container | None`: inspect the Engine
   and return a handle only for a currently running native container.
-- `container.processes -> dict[str, a.Process]`: dynamic references to
-  live managed processes, not a Docker process table or copied metadata.
-  **Approved, not implemented in this revision.** Cross-process access to
-  existing Python instances is not available in Core. No placeholder
-  collection is exposed.
 
 ```python
 from almasi import a

@@ -232,3 +232,59 @@ class TestProcess(a.Tester):
 				assert False, 'Invalid filter result must fail capture'
 			finally:
 				process.stop()
+
+	# Retain actual live child references without changing the child environment.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_live_instances(cls):
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
+			first   = a.Process('registry-first', command)
+			second  = a.Process('registry-second', command)
+
+			assert 'registry-first' not in a.Process.processes
+			first.start()
+			try:
+				second.start()
+				try:
+					assert a.Process.processes['registry-first'] is first
+					assert a.Process.processes['registry-second'] is second
+
+					first.stdin.close()
+					assert first.wait(timeout=10) == 0
+					assert 'registry-first' not in a.Process.processes
+					assert a.Process.processes['registry-second'] is second
+				finally:
+					second.stop()
+					second.wait(timeout=10)
+			finally:
+				first.stop()
+				first.wait(timeout=10)
+
+			assert 'registry-second' not in a.Process.processes
+
+	# Preserve the existing same-name launch contract and newer registry binding.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_instance_replacement(cls):
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
+			first   = a.Process('registry-shared', command)
+			second  = a.Process('registry-shared', command)
+
+			first.start()
+			try:
+				second.start()
+				try:
+					assert a.Process.processes['registry-shared'] is second
+					first.stdin.close()
+					assert first.wait(timeout=10) == 0
+					assert a.Process.processes['registry-shared'] is second
+				finally:
+					second.stop()
+					second.wait(timeout=10)
+			finally:
+				first.stop()
+				first.wait(timeout=10)
+
+			assert 'registry-shared' not in a.Process.processes

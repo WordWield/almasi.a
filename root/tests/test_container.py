@@ -27,14 +27,23 @@ class TestContainer(a.Tester):
 	_IMAGE   = 'python:3.11-slim'                                     # Existing integration image.
 	_FLAG    = 'ALMASI_TEST_DOCKER'                                   # Enable real Engine integration.
 	_COMMAND = ['python', '-u', '-c', 'import time; time.sleep(600)']  # Keep fixtures alive.
-	_APP_SOURCE = '''import sys
+	_APP_SOURCE = '''import subprocess
+import sys
 from almasi import a
 
 application = a.extend('probe')
 child = a.Process('petal', [sys.executable, '-c',
-	'import sys; print("petal"); print("diagnostic", file=sys.stderr)'])
+	'import sys; print("petal"); print("diagnostic", file=sys.stderr); sys.stdin.read()'])
 child.start()
-assert child.wait(timeout=10) == 0
+try:
+	assert a.Process.processes == {'petal': child}
+	subprocess.run([sys.executable, '-c',
+		'from almasi import a; assert a.Process.processes == {}'], check=True)
+	print('PASS registry identity and independent interpreter isolation', flush=True)
+finally:
+	child.stdin.close()
+	assert child.wait(timeout=10) == 0
+assert a.Process.processes == {}
 assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
 assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 '''  # Native Process logging in a container.
@@ -186,7 +195,10 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 					await a.sleep(0.1)
 					native.reload()
 
-				assert native.attrs['State']['ExitCode'] == 0
+				output = native.logs().decode()
+				assert native.attrs['State']['ExitCode'] == 0, output
+				assert 'PASS registry identity and independent interpreter isolation' in output
+				print('PASS registry identity and independent interpreter isolation', flush=True)
 		finally:
 			await container.stop()
 
