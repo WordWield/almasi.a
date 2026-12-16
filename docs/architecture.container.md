@@ -21,6 +21,20 @@ resolved as `a.Container` from `root/container.py`.
 - `await container.stop() -> None`: stop and remove the selected native
   instance by its ID, not by its reusable name. Preserve volumes and bind
   mounts; do not remove the image. No operation on an absent instance.
+- `await container.execute(cmd: str | list[str], **options) -> ExecResult`:
+  execute inside the acquired instance by its immutable native ID, using
+  Docker SDK's native exec_run. Options are the native keyword arguments
+  (including environment, workdir, user, stdout, stderr, tty, demux and
+  detach). No shell is inserted; pass a shell explicitly if required.
+  The result is the SDK's ExecResult with exit_code and output (bytes by
+  default; a pair of stdout/stderr bytes or None with demux=True).
+  A nonzero exit code is a result, not an exception. With detach=True the
+  SDK does not wait for completion. stream=True and socket=True are rejected
+  because this method owns and closes its SDK connection. Use an acquired,
+  running instance; unacquired handles raise RuntimeError, absent instances
+  raise Docker NotFound, and other Engine errors propagate. Never resolves
+  an old handle by its name. Execution is privileged according to the
+  caller's Docker access; do not pass untrusted commands.
 - `await Container.get(name: str) -> Container | None`: inspect the Engine
   and return a handle only for a currently running native container.
 - `container.processes -> dict[str, a.Process]`: dynamic references to
@@ -37,6 +51,8 @@ container = a.Container('example', 'python:3.11-slim',
 await container.start()
 try:
 	assert (await a.Container.get('example')).id == container.id
+	result = await container.execute(['python', '-c', 'print("hello")'])
+	assert result.exit_code == 0 and result.output == b'hello\\n'
 finally:
 	await container.stop()
 ```
@@ -56,4 +72,6 @@ The native Tester checks namespace resolution without an Engine and real
 Docker integration when ALMASI_TEST_DOCKER=1. It verifies acquisition,
 stop/removal, distinct replacement identity, stale-handle isolation and
 external data preservation, rejection of auto-removing native instances,
-and a real Almasi application retaining its native Process logging contract.
+execution in the acquired instance with native options, nonzero exit status,
+separated output, rejected unowned streams and stale handle rejection, and
+a real Almasi application retaining its native Process logging contract.
