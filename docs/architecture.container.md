@@ -14,7 +14,9 @@ resolved as `a.Container` from `root/container.py`.
   A stopped handle retains its identity and cannot affect a replacement.
 - `await container.start() -> None`: acquire the running instance by name,
   or create and start one when absent. A stopped native leftover is removed
-  before creating a new instance. The handle represents one acquired instance;
+  before creating a new instance. When labels are supplied, every requested
+  label must match the existing instance before acquisition or removal;
+  a mismatch raises ValueError without modifying it. The handle represents one acquired instance;
   create a new handle for a new execution. Native automatic removal is
   incompatible with guaranteed volume preservation. Both start and get reject
   existing native instances configured for automatic removal with ValueError.
@@ -35,8 +37,12 @@ resolved as `a.Container` from `root/container.py`.
   raise Docker NotFound, and other Engine errors propagate. Never resolves
   an old handle by its name. Execution is privileged according to the
   caller's Docker access; do not pass untrusted commands.
-- `await Container.get(name: str) -> Container | None`: inspect the Engine
-  and return a handle only for a currently running native container.
+- `await Container.get(name: str, *, labels=None) -> Container | None`:
+  inspect the Engine and return a handle for any existing native instance,
+  including a stopped instance. Return None only when absent. Optional labels
+  are a dict of required key/value pairs or a list of keys with empty values,
+  as in Docker creation options. Extra native labels are allowed; a mismatch
+  raises ValueError before any mutation. No local container registry exists.
 
 ```python
 from almasi import a
