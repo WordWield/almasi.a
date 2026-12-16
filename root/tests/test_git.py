@@ -53,6 +53,24 @@ class TestGit(a.Tester):
 		assert git is a.services.Git
 		assert git is type(git)()
 
+	# Verify syntax predicates without authenticating or accessing the network.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_configuration_validation(cls):
+		git = a.services.Git
+
+		for owner in ('owner', 'A1-b', '0'):
+			assert git.is_valid_owner(owner)
+
+		for owner in (None, 7, '', '-owner', 'a_b', 'a/b', 'a b', 'owner\n'):
+			assert not git.is_valid_owner(owner)
+
+		for token in ('token', 'ghp_example', '123'):
+			assert git.is_valid_token(token)
+
+		for token in (None, 7, '', ' ', 'bad token', 'token\n', 'token\t'):
+			assert not git.is_valid_token(token)
+
 	# Verify native stash handles, clean-tree checks and destructive replacement.
 	# ----------------------------------------------------------------------
 	@classmethod

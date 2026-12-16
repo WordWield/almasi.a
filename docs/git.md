@@ -4,8 +4,8 @@
 Remote repositories are identified by two separate strings, `owner` and
 `name`, on github.com. A local checkout is identified by its filesystem
 `path`. The service derives Git URLs internally. The installer's private
-Git implementation is independent. All public Git methods are async;
-await every operation. No synchronous API or compatibility wrappers.
+Git implementation is independent. Repository and checkout operations are async; await them.
+The two syntax predicates below are synchronous and require no initialization.
 
 ```python
 from almasi import a
@@ -19,6 +19,25 @@ if not await git.is_cloned('./project'):
 	await git.clone('owner', 'project', './project')
 else:
 	await git.pull('./project')
+```
+
+## Configuration validation
+
+- `is_valid_owner(owner: str) -> bool`: check the existing owner syntax
+  `[A-Za-z0-9][A-Za-z0-9-]*`.
+- `is_valid_token(token: str) -> bool`: check for a nonempty string without
+  whitespace. None, non-string values and malformed strings return False.
+
+Both predicates perform syntax checks only, without network access,
+credential storage or authentication. They do not establish existence,
+permissions or token validity at GitHub. Git operations continue to accept
+None for optional credentials, using the existing authentication mechanism.
+Callers requiring explicit credentials must reject None using the predicate.
+
+```python
+git = a.services.Git
+assert git.is_valid_owner('example-owner')
+assert not git.is_valid_token('')
 ```
 
 ## Remote operations
