@@ -55,6 +55,13 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 		assert await a.Container.get(name) is None
 
 		try:
+			await container.execute(['python', '-c', 'pass'])
+		except RuntimeError:
+			pass
+		else:
+			assert False, 'Unacquired container executed a command'
+
+		try:
 			await container.start()
 			identifier = container.id
 			assert identifier is not None
@@ -66,6 +73,28 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 			acquired = a.Container(name, cls._IMAGE)
 			await acquired.start()
 			assert acquired.id == identifier
+
+			result = await found.execute(
+				['python', '-c', 'import os; print(os.getcwd(), os.environ["EXEC_PROBE"])'],
+				workdir='/external', environment={'EXEC_PROBE': 'inside'}
+			)
+			assert result.exit_code == 0
+			assert result.output == b'/external inside\n'
+
+			result = await acquired.execute(
+				['python', '-c', 'import sys; print("out"); print("err", file=sys.stderr); sys.exit(7)'],
+				demux=True
+			)
+			assert result.exit_code == 7
+			assert result.output == (b'out\n', b'err\n')
+
+			for option in ('stream', 'socket'):
+				try:
+					await container.execute(['python', '-c', 'pass'], **{option: True})
+				except ValueError:
+					pass
+				else:
+					assert False, 'Unowned output transport was returned'
 
 			await found.stop()
 			assert await a.Container.get(name) is None
@@ -82,6 +111,12 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 
 			try:
 				assert replacement.id != identifier
+				try:
+					await container.execute(['python', '-c', 'pass'])
+				except NotFound:
+					pass
+				else:
+					assert False, 'Stale handle executed in replacement'
 				await container.stop()
 				assert (await a.Container.get(name)).id == replacement.id
 			finally:
