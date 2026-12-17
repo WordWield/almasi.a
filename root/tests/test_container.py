@@ -59,6 +59,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 		container = a.Container(
 			name, cls._IMAGE,
 			command = cls._COMMAND,
+			labels  = {'owner': name},
 			volumes = {directory: {'bind': '/external', 'mode': 'rw'}}
 		)
 		assert await a.Container.get(name) is None
@@ -75,7 +76,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 			identifier = container.id
 			assert identifier is not None
 
-			found = await a.Container.get(name)
+			found = await a.Container.get(name, labels={'owner': name})
 			assert isinstance(found, a.Container)
 			assert found.id == identifier and found.name == name
 
@@ -105,7 +106,29 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 				else:
 					assert False, 'Unowned output transport was returned'
 
-			await found.stop()
+			with closing(docker.from_env()) as client:
+				native = client.containers.get(identifier)
+
+				for running in (True, False):
+					if not running:
+						native.stop()
+
+					for operation in (
+						a.Container.get(name, labels={'owner': 'foreign'}),
+						a.Container(name, cls._IMAGE, labels={'owner': 'foreign'}).start()
+					):
+						try:
+							await operation
+						except ValueError:
+							native.reload()
+							assert native.attrs['State']['Running'] == running
+						else:
+							assert False, 'Foreign container was acquired or replaced'
+
+				stopped = await a.Container.get(name, labels={'owner': name})
+				assert stopped.id == identifier
+
+			await stopped.stop()
 			assert await a.Container.get(name) is None
 			with closing(docker.from_env()) as client:
 				try:
@@ -115,8 +138,14 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 				else:
 					assert False, 'Physical container was not removed'
 
-			replacement = a.Container(name, cls._IMAGE, command=cls._COMMAND)
+			with closing(docker.from_env()) as client:
+				leftover = client.containers.create(cls._IMAGE, name=name, command=cls._COMMAND,
+					labels={'owner': name})
+				assert (await a.Container.get(name, labels={'owner': name})).id == leftover.id
+
+			replacement = a.Container(name, cls._IMAGE, command=cls._COMMAND, labels={'owner': name})
 			await replacement.start()
+			assert replacement.id != leftover.id
 
 			try:
 				assert replacement.id != identifier

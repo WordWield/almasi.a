@@ -15,6 +15,24 @@ example `project.Constants`. Call `initialize(env_path: str) -> None`
 once before consuming configuration. The caller supplies the explicit file
 path; Core does not select a user, workspace or deployment.
 
+For operation-specific configuration that must not initialize or modify any
+singleton, use the class method `a.Constants.read(env_path: str) -> dict[str, str]`.
+It returns a fresh dictionary of file entries only, without class defaults.
+It can be called repeatedly before or after initialization, including through
+a concrete subclass or its canonical instance. It reads the file on each
+call and never publishes the returned values. `initialize()` uses this same
+reader before applying values once.
+
+```python
+from almasi import a
+
+values = a.Constants.read('/absolute/path/to/private.env')
+```
+
+Both operations enforce the same file and parser checks below. Callers that
+restrict a file to an owned directory must also validate the parent path;
+the reader does not provide a sandbox against concurrent path replacement.
+
 The UTF-8 dotenv file must exist, be a regular file, not be a symbolic link
 at its final path component, and grant no permissions to group or others
 (e.g. mode 0600). Ordinary dotenv comments, quoting and empty strings are

@@ -69,9 +69,7 @@ class Git(a.Singleton):
 		settings = [('core.hooksPath', os.devnull)]
 
 		if token is not None:
-			is_token = isinstance(token, str) and self._TOKEN_PATTERN.fullmatch(token) is not None
-
-			if is_token:
+			if self.is_valid_token(token):
 				environment['GH_TOKEN'] = token
 				credential              = f'credential.https://{self._HOST}.helper'
 				settings.extend([(credential, ''), (credential, '!gh auth git-credential')])
@@ -176,15 +174,14 @@ class Git(a.Singleton):
 	# Validate the coordinates of an owner or one repository.
 	# ----------------------------------------------------------------------
 	def _get_slug(self, owner, *names):
-		is_owner = isinstance(owner, str) and self._OWNER_PATTERN.fullmatch(owner) is not None
-		is_name  = len(names) <= 1 and all(
+		is_name = len(names) <= 1 and all(
 			isinstance(name, str)
 			and self._NAME_PATTERN.fullmatch(name) is not None
 			and name not in self._RESERVED_NAMES
 			for name in names
 		)
 
-		if is_owner and is_name:
+		if self.is_valid_owner(owner) and is_name:
 			result = '/'.join((owner, *names))
 		else:
 			raise ValueError(f'Invalid GitHub repository coordinates: {owner!r}, {names!r}')
@@ -213,6 +210,22 @@ class Git(a.Singleton):
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Check GitHub owner syntax before repository operations or configuration binding.
+	# ----------------------------------------------------------------------
+	def is_valid_owner(
+		self,
+		owner : str  # Candidate repository owner.
+	) -> bool:
+		return isinstance(owner, str) and self._OWNER_PATTERN.fullmatch(owner) is not None
+
+	# Check an explicit GitHub credential without authenticating or storing it.
+	# ----------------------------------------------------------------------
+	def is_valid_token(
+		self,
+		token : str  # Candidate operation credential.
+	) -> bool:
+		return isinstance(token, str) and self._TOKEN_PATTERN.fullmatch(token) is not None
 
 	# Clone an explicitly named GitHub repository into the selected path.
 	# ----------------------------------------------------------------------

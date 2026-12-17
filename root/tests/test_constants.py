@@ -57,6 +57,12 @@ class TestConstants(a.Tester):
 
 			cls._write(path, 'OWNER=parent\nEXTRA="two words"\nLITERAL=${HOME}\nEMPTY=\n')
 			cls._write(other, 'OWNER=child\nEXTRA=other\n')
+			assert a.Constants.read(other) == {'OWNER': 'child', 'EXTRA': 'other'}
+			values = parent.read(path)
+			assert values == {'OWNER': 'parent', 'EXTRA': 'two words', 'LITERAL': '${HOME}', 'EMPTY': ''}
+			assert parent.OWNER == 'default' and child.OWNER == 'child-default'
+			values['OWNER'] = 'not applied'
+			assert parent.read(path)['OWNER'] == 'parent'
 			parent.initialize(path)
 			child.initialize(other)
 			cls._write(path, 'OWNER=changed\n')
@@ -73,7 +79,9 @@ class TestConstants(a.Tester):
 			with TestCase().assertRaises(RuntimeError):
 				parent.initialize(path)
 
-			assert parent.OWNER == 'parent'
+			assert parent.read(path) == {'OWNER': 'changed'}
+			assert parent.read(other) == {'OWNER': 'child', 'EXTRA': 'other'}
+			assert parent.OWNER == 'parent' and child.OWNER == 'child'
 
 	# Reject invalid files before publishing any configuration, then retry.
 	# ----------------------------------------------------------------------
@@ -87,6 +95,9 @@ class TestConstants(a.Tester):
 
 		with tempfile.TemporaryDirectory() as directory:
 			path = os.path.join(directory, 'config.env')
+
+			with check.assertRaises(FileNotFoundError):
+				config.read(path)
 
 			with check.assertRaises(FileNotFoundError) as error:
 				config.initialize(path)
@@ -102,10 +113,14 @@ class TestConstants(a.Tester):
 			for content in ('OWNER=bad\nBARE\n', 'OWNER=bad\nBAD=\x22unclosed\n'):
 				cls._write(path, content)
 				with check.assertRaises(ValueError):
+					config.read(path)
+				with check.assertRaises(ValueError):
 					config.initialize(path)
 				assert config.OWNER == 'default'
 
 			cls._write(path, 'OWNER=bad\n', mode=0o644)
+			with check.assertRaises(PermissionError):
+				config.read(path)
 			with check.assertRaises(PermissionError) as error:
 				config.initialize(path)
 			assert path in str(error.exception)
@@ -114,10 +129,23 @@ class TestConstants(a.Tester):
 			cls._write(path, 'OWNER=good\n')
 			link = os.path.join(directory, 'link.env')
 			os.symlink(path, link)
+			with check.assertRaises(OSError):
+				config.read(link)
 			with check.assertRaises(OSError) as error:
 				config.initialize(link)
 			assert link in str(error.exception)
 
+			with open(path, 'wb') as file:
+				file.write(b'OWNER=\xff\n')
+
+			with check.assertRaises(ValueError):
+				config.read(path)
+			with check.assertRaises(ValueError):
+				config.initialize(path)
+
+			cls._write(path, 'OWNER=good\n')
+			assert config.read(path) == {'OWNER': 'good'}
+			assert config.OWNER == 'default'
 			config.initialize(path)
 			assert config.OWNER == 'good'
 

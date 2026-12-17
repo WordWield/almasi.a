@@ -45,7 +45,9 @@ async command runner; directory deletion remains synchronous. See git.md for exa
   is absent). Explicit refspecs avoid push.default changing the destination.
   No force push; native non-fast-forward rejection is preserved.
 
-All public operations are async and share one command runner for Git and gh.
+Repository and checkout operations are async and share one command runner for Git and gh.
+The synchronous is_valid_owner and is_valid_token predicates own syntax validation
+for Git and its consumers; neither performs authentication.
 A checkout path constrains native commands to that exact .git and working tree.
 Successful commands return stripped text; explicit unchecked probes retain the
 native exit status and diagnostics. Failed checkout commands distinguish an

@@ -43,31 +43,37 @@ class Container(a.Module):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Resolve only native instances whose removal can preserve volumes.
+	# Resolve a native instance only if its ownership and volume guarantees hold.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _get_native(cls, containers, identifier):
+	def _get_native(cls, containers, identifier, labels=None):
 		try:
 			native = containers.get(identifier)
 		except NotFound:
 			native = None
 
 		if native is None or not native.attrs['HostConfig']['AutoRemove']:
-			result = native
+			if isinstance(labels, list):
+				labels = dict.fromkeys(labels, '')
+
+			if native is None or not labels or labels.items() <= (native.labels or {}).items():
+				result = native
+			else:
+				raise ValueError('Container labels do not match')
 		else:
 			raise ValueError(cls._AUTO_REMOVE_ERROR)
 
 		return result
 
-	# Bind a handle to a running instance without retaining a native connection.
+	# Bind a handle to an existing instance without retaining a native connection.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _find(cls, name):
+	def _find(cls, name, labels):
 		with closing(docker.from_env()) as client:
-			native = cls._get_native(client.containers, name)
+			native = cls._get_native(client.containers, name, labels)
 			result = None
 
-			if native is not None and native.attrs['State']['Running']:
+			if native is not None:
 				result     = cls(native.name, native.attrs['Image'])
 				result._id = native.id
 
@@ -79,7 +85,7 @@ class Container(a.Module):
 		if self._id is None:
 			if not self._options.get('auto_remove'):
 				with closing(docker.from_env()) as client:
-					native = self._get_native(client.containers, self._name)
+					native = self._get_native(client.containers, self._name, self._options.get('labels'))
 
 					if native is not None and not native.attrs['State']['Running']:
 						native.remove(force=False, v=False)
@@ -141,14 +147,16 @@ class Container(a.Module):
 	def id(self) -> str | None:
 		return self._id
 
-	# Find a live instance without provisioning or starting anything.
+	# Find an existing instance without provisioning or starting anything.
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def get(
 		cls,
-		name: str  # Logical Docker container name.
+		name   : str,                                      # Logical Docker container name.
+		*,
+		labels : dict[str, str] | list[str] | None = None  # Required native ownership labels.
 	) -> 'Container | None':
-		return await a.run_in_thread(cls._find, name)
+		return await a.run_in_thread(cls._find, name, labels)
 
 	# Acquire a live instance, provisioning an environment if necessary.
 	# ----------------------------------------------------------------------

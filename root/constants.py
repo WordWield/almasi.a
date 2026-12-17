@@ -33,10 +33,19 @@ class Constants(a.Singleton):
 		self,
 		env_path : str  # Path to the configuration file.
 	) -> None:
+		self.__dict__.update(self.read(env_path))
+
+	# Read private configuration independently of any initialized application.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def read(
+		cls,
+		env_path : str  # Path to the configuration file.
+	) -> dict[str, str]:
 		path   = os.path.abspath(os.path.expanduser(env_path))
 		values = {}
 
-		with os.fdopen(os.open(path, self._OPEN_FLAGS), 'r', encoding='utf-8') as file:
+		with os.fdopen(os.open(path, cls._OPEN_FLAGS), 'r', encoding='utf-8') as file:
 			mode       = os.fstat(file.fileno()).st_mode
 			is_private = stat.S_ISREG(mode) and not mode & (stat.S_IRWXG | stat.S_IRWXO)
 
@@ -45,7 +54,7 @@ class Constants(a.Singleton):
 					for binding in parse_stream(file):
 						has_key  = binding.key is not None
 						is_valid = not binding.error and (not has_key or (
-							re.fullmatch(self._KEY_PATTERN, binding.key) is not None and binding.value is not None
+							re.fullmatch(cls._KEY_PATTERN, binding.key) is not None and binding.value is not None
 						))
 
 						if is_valid:
@@ -58,4 +67,4 @@ class Constants(a.Singleton):
 			else:
 				raise PermissionError(f'Expected a private regular configuration file: {path}')
 
-		self.__dict__.update(values)
+		return values
