@@ -99,7 +99,10 @@ class TestResolution(a.Tester):
 				)
 			)
 
+			cls._write_source('__pycache__/iter_one.cpython-311.pyc', 'bytecode')
+
 			directory = a.tests_runtime
+			assert not hasattr(directory, '__pycache__')
 			children  = list(directory)
 			routes    = sorted(child.get_route() for child in children)
 

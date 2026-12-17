@@ -230,7 +230,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 		value = None
 		path  = os.path.realpath(os.path.join(parent_path, name))
 
-		if parent_path == self.__path__ and name in ['test', 'test.py']:
+		if name == '__pycache__' or (parent_path == self.__path__ and name in ['test', 'test.py']):
 			value = None
 		elif os.path.isdir(path):
 			value = Directory(self, path, f'{parent_route}.{name}')
