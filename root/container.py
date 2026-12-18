@@ -5,12 +5,11 @@
 # Represent one independent Docker execution environment.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Launch configuration, instance identity and managed child membership.
+# Owns: Launch configuration and the identity of the selected instance.
 # Delegates: Physical lifecycle, state and command execution to Docker Engine.
 # ==============================================================================
 
 from contextlib import closing, suppress
-from threading  import Lock
 
 import docker
 from docker.errors            import NotFound
@@ -22,9 +21,6 @@ from almasi import a
 class Container(a.Module):
 
 	_AUTO_REMOVE_ERROR = 'Automatic removal cannot guarantee volume preservation'  # Explain unsafe removal.
-
-	_processes     = {}      # Live children partitioned by immutable container ID.
-	_processes_lock = Lock()  # Serialize membership across handles.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -150,42 +146,6 @@ class Container(a.Module):
 	@property
 	def id(self) -> str | None:
 		return self._id
-
-	# Expose the current managed children of this native instance.
-	# ----------------------------------------------------------------------
-	@property
-	def processes(self) -> dict[str, a.Process]:
-		with Container._processes_lock:
-			return dict(Container._processes.get(self._id, {}))
-
-	# Reserve a unique process name before the child is launched.
-	# ----------------------------------------------------------------------
-	def register_process(
-		self,
-		name : str,        # Process name in this environment.
-		proc : a.Process   # Actual Process instance owned by this environment.
-	) -> None:
-		if self._id is not None:
-			with Container._processes_lock:
-				processes = Container._processes.setdefault(self._id, {})
-				if name not in processes:
-					processes[name] = proc
-				else:
-					raise ValueError('Process name is already registered')
-		else:
-			raise RuntimeError('Container has not been acquired')
-
-	# Withdraw a child after failed launch or confirmed completion.
-	# ----------------------------------------------------------------------
-	def unregister_process(
-		self,
-		name: str  # Previously registered process name.
-	) -> None:
-		with Container._processes_lock:
-			processes = Container._processes[self._id]
-			del processes[name]
-			if not processes:
-				del Container._processes[self._id]
 
 	# Find an existing instance without provisioning or starting anything.
 	# ----------------------------------------------------------------------

@@ -1,21 +1,6 @@
 # Architecture: Process
 
-`a.Process(name, command, cwd=None, env=None, filter_log=None, container=None)` owns one child.
-Without a container, execution is local. With an acquired running Container,
-command, cwd and env refer to that container; env adds Docker exec variables,
-not host CLI variables. The host requires the Docker CLI and matching Engine
-configuration; the Linux image requires python, writable /tmp, Unix sockets,
-and permission for PR_SET_PDEATHSIG. The private parent launches the actual
-child and retains its identity until exit. A separate private control pipe
-acknowledges readiness, delivers signals and returns the exact signed exit
-status, including distinguishing explicit exit 143 from SIGTERM. No PID is
-used for signaling. Data pipes remain separate; close stdin to send EOF.
-If control disconnects, the parent kills and reaps the child. Linux parent
-death protection applies to ordinary unprivileged children, not arbitrary
-descendants or programs that change their parent-death setting. Failure to
-obtain the exact status is a capture/transport failure, not an invented code.
-Start may block for control readiness; stop writes a nonblocking signal
-request. A full control pipe raises BlockingIOError rather than losing it.
+`a.Process(name, command, cwd=None, env=None, filter_log=None)` owns one local OS child.
 Name is one directory component. An active application is required; Process
 creates its directory at start using the native application mkdir operation:
 
@@ -81,12 +66,12 @@ process.start()
 
 ## Interpreter-owned instance registry
 
-The launching interpreter owns local children in `Process.processes: dict[str, a.Process]`.
-Container children belong exclusively to their container's managed collection,
-shared by all handles with the same immutable Docker ID. The same name is
-allowed in different environments, but duplicate names in one environment
-raise ValueError before launching. Registration reserves the name during
-startup; failed startup rolls back the reservation. Actual child exit releases
-it before output drain completes. Treat collections as read-only snapshots
-(for containers) or read-only live dictionaries (for local Process).
-Independent interpreters and unmanaged Docker exec invocations are not indexed.
+`Process.processes: dict[str, a.Process]` keeps actual references to successfully started children by their
+constructor names, with synchronized publication and withdrawal. Native wait
+withdraws the matching instance before output draining finishes. No child
+environment metadata, PID catalog or transport is added.
+The dictionary belongs to the launching Python interpreter, not to the machine
+or the container as a whole. Existing same-name concurrent launches remain
+accepted: the latest registration wins and an older completion cannot remove
+it. This is not an exhaustive index for duplicate active names; a uniqueness
+contract has not been approved. Treat the shared dictionary as read-only; Process owns membership.

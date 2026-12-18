@@ -37,15 +37,6 @@ resolved as `a.Container` from `root/container.py`.
   raise Docker NotFound, and other Engine errors propagate. Never resolves
   an old handle by its name. Execution is privileged according to the
   caller's Docker access; do not pass untrusted commands.
-- `container.processes -> dict[str, a.Process]`: snapshot of locally managed
-  children in this immutable container ID, including launch reservations.
-  Empty before acquisition; independent handles share the same collection.
-- `container.register_process(name, proc) -> None`: reserve a name for an actual
-  Process before launch; raises ValueError for an existing name and RuntimeError
-  before acquisition. Process calls this as part of start, not application code.
-- `container.unregister_process(name) -> None`: remove an existing registration
-  on launch failure or actual exit; Process owns the matching lifecycle.
-  Missing registration raises KeyError. Do not manually remove a live child.
 - `await Container.get(name: str, *, labels=None) -> Container | None`:
   inspect the Engine and return a handle for any existing native instance,
   including a stopped instance. Return None only when absent. Optional labels
@@ -71,9 +62,8 @@ Container replaces the former `a.services.Docker` service; that service is
 removed. Docker SDK requests run on a Core Thread with one short-lived SDK
 connection per operation. The SDK uses its native DOCKER_HOST and TLS
 configuration. Non-NotFound SDK and transport errors propagate; cancellation
-of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. Managed process membership is kept once, by container ID. The private
-Process control connection is separate from buffered execute; no RPC service
-or external port is introduced. Direct external Docker lifecycle operations and
+of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No new registry or
+transport is introduced. Direct external Docker lifecycle operations and
 concurrent independent supervisors for the same name are outside this
 initial lifecycle contract. Application readiness remains application-owned.
 

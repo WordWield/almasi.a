@@ -263,7 +263,7 @@ class TestProcess(a.Tester):
 
 			assert 'registry-second' not in a.Process.processes
 
-	# Reject duplicate live names and release the name after completion.
+	# Preserve the existing same-name launch contract and newer registry binding.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_instance_replacement(cls):
@@ -274,19 +274,15 @@ class TestProcess(a.Tester):
 
 			first.start()
 			try:
-				with TestCase().assertRaises(ValueError):
-					second.start()
-				assert a.Process.processes['registry-shared'] is first
-				first.stdin.close()
-				assert first.wait(timeout=10) == 0
-
 				second.start()
 				try:
 					assert a.Process.processes['registry-shared'] is second
-					second.stdin.close()
-					assert second.wait(timeout=10) == 0
+					first.stdin.close()
+					assert first.wait(timeout=10) == 0
+					assert a.Process.processes['registry-shared'] is second
 				finally:
 					second.stop()
+					second.wait(timeout=10)
 			finally:
 				first.stop()
 				first.wait(timeout=10)
