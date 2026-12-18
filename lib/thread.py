@@ -109,20 +109,22 @@ class Thread:
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def __await_all__(
-		*operations,                   # Existing handles or fresh coroutines.
-		cancel_on_error: bool = False  # Cancel unfinished work if waiting raises.
+		*operations,                         # Existing handles or fresh coroutines.
+		timeout         : float | None = None,  # Maximum observation time in seconds.
+		cancel_on_error : bool         = False  # Cancel unfinished work if waiting raises.
 	):
-		return Thread._wait_group(operations, True, cancel_on_error)
+		return Thread._wait_group(operations, True, timeout=timeout, cancel_on_error=cancel_on_error)
 
 	# Wait for at least one admitted or existing operation.
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def __await_first__(
-		*operations,                    # Existing handles or fresh coroutines.
-		cancel_on_error : bool = False,  # Cancel unfinished work if waiting raises.
-		cancel_others   : bool = False   # Cancel unfinished work after first completion.
+		*operations,                         # Existing handles or fresh coroutines.
+		timeout         : float | None = None,   # Maximum observation time in seconds.
+		cancel_on_error : bool         = False,  # Cancel unfinished work if waiting raises.
+		cancel_others   : bool         = False   # Cancel unfinished work after first completion.
 	):
-		return Thread._wait_group(operations, False, cancel_on_error, cancel_others)
+		return Thread._wait_group(operations, False, timeout=timeout, cancel_on_error=cancel_on_error, cancel_others=cancel_others)
 
 	# Cancel a group and wait for actual completion.
 	# ----------------------------------------------------------------------
@@ -338,7 +340,7 @@ class Thread:
 	# Observe group completion and apply explicitly authorized cancellation.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def _wait_group(operations, wait_all, cancel_on_error=False, cancel_others=False):
+	async def _wait_group(operations, wait_all, timeout=None, cancel_on_error=False, cancel_others=False):
 		loop       = asyncio.get_running_loop()
 		unique     = dict.fromkeys(operations)
 		coroutines = {item for item in unique if iscoroutine(item)}
@@ -369,8 +371,10 @@ class Thread:
 						observed[item] = item.__observe__() if isinstance(item, Future) else item
 
 					if wait:
-						await asyncio.wait(observed.values(), return_when=(
+						completed, _ = await asyncio.wait(observed.values(), timeout=timeout, return_when=(
 							asyncio.ALL_COMPLETED if wait_all else asyncio.FIRST_COMPLETED))
+
+						cancel_others = cancel_others and bool(completed)
 				except BaseException as error:
 					if cancel_on_error:
 						failure = error

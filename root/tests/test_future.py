@@ -105,6 +105,45 @@ class TestFuture(a.Tester):
 		assert ready.get_result() == 7 and pending.status == a.Future.CANCELLED
 		assert await a.await_first(cancel_others=True) == (set(), set())
 
+	# Expire observation without cancelling or replacing any operation.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _group_timeout():
+		for wait in (a.await_all, a.await_first):
+			pending = a.Future()
+			native  = asyncio.get_running_loop().create_future()
+			assert await wait(timeout=0) == (set(), set())
+			assert await wait(pending, native, timeout=0.01, cancel_on_error=True) == (set(), {pending, native})
+			assert not pending.is_done() and not native.done()
+			pending.set_result(7)
+			native.set_result(8)
+			assert await wait(pending, native, timeout=0) == ({pending, native}, set())
+
+		ready = a.Future()
+		gate  = a.Future()
+		ready.set_result(9)
+		assert await a.await_all(ready, gate, timeout=0) == ({ready}, {gate})
+		assert await a.await_first(gate, timeout=0.01, cancel_others=True) == (set(), {gate})
+		assert not gate.is_done()
+
+		done, pending = await a.await_all(gate.aget_result(), timeout=0)
+		assert not done and len(pending) == 1
+		future = next(iter(pending))
+		assert isinstance(future, a.Future) and not future.is_done()
+		gate.set_result(42)
+		assert await a.await_all(future, timeout=5) == ({future}, set())
+		assert future.get_result() == 42
+
+		other = a.Future()
+		assert await a.await_first(ready, other, timeout=0, cancel_others=True) == ({ready, other}, set())
+		assert other.status == a.Future.CANCELLED
+
+		ready = a.Future()
+		other = a.Future()
+		asyncio.get_running_loop().call_soon(ready.set_result, 7)
+		assert await a.await_first(ready, other, timeout=5, cancel_others=True) == ({ready, other}, set())
+		assert ready.get_result() == 7 and other.status == a.Future.CANCELLED
+
 	# Drain actual execution cleanup despite repeated observer cancellation.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -346,6 +385,7 @@ class TestFuture(a.Tester):
 		asyncio.run(cls._cancel_waiter())
 		asyncio.run(cls._group_cancellation())
 		asyncio.run(cls._group_native())
+		asyncio.run(cls._group_timeout())
 
 	# Preserve the lifetime of cancelled async and synchronous executions.
 	# ----------------------------------------------------------------------
