@@ -10,10 +10,14 @@
 # ==============================================================================
 
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 import time
 from contextlib import closing
 from uuid       import uuid4
+from unittest.mock import patch
 
 import docker
 from docker.errors import NotFound
@@ -189,6 +193,84 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 			finally:
 				native.stop()
 
+	# Verify child identity, data pipes, signal delivery and exact native return codes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_processes(cls, name, directory):
+		first  = a.Container(name + '-a', cls._IMAGE, command=cls._COMMAND)
+		second = a.Container(name + '-b', cls._IMAGE, command=cls._COMMAND)
+
+		try:
+			await first.start()
+			await second.start()
+			found = await a.Container.get(first.name)
+			command = ['python', '-u', '-c',
+				'import sys; print("ready"); print("err", file=sys.stderr); print(sys.stdin.read())']
+			with patch.object(a.A, '__app__', a.Directory(a, directory, 'process_test')):
+				left  = a.Process('worker', command, container=first)
+				right = a.Process('worker', command, container=second)
+				local = a.Process('worker', [sys.executable, '-c', 'import sys; sys.stdin.read()'])
+				left.start()
+				right.start()
+				local.start()
+				assert first.processes == found.processes == {'worker': left}
+				assert second.processes == {'worker': right}
+				assert a.Process.processes['worker'] is local
+
+				try:
+					a.Process('worker', command, container=found).start()
+				except ValueError:
+					pass
+				else:
+					assert False, 'Duplicate name was accepted'
+
+				left.stdin.write(b'input')
+				left.stdin.close()
+				assert left.wait(timeout=20) == 0
+				assert ''.join(text for _, text in left.stdout.read()) == 'ready\ninput\n'
+				assert ''.join(text for _, text in left.stderr.read()) == 'err\n'
+				assert first.processes == found.processes == {}
+				assert second.processes == {'worker': right}
+				right.stop(signal.SIGTERM)
+				assert right.wait(timeout=20) == -signal.SIGTERM
+				assert right.state.load() == {'status': 'exited', 'returncode': -signal.SIGTERM}
+				assert second.processes == {}
+				local.stdin.close()
+				assert local.wait(timeout=10) == 0
+
+				normal = a.Process('worker', ['python', '-c', 'raise SystemExit(143)'], container=first)
+				normal.start()
+				assert normal.wait(timeout=20) == 143
+				normal.stop()
+				assert first.processes == {}
+
+				target = a.Process('worker', ['python', '-u', '-c',
+					'import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+					'print(os.getpid()); time.sleep(600)'], container=first)
+				target.start()
+				deadline = time.monotonic() + 10
+				while not target.stdout.read() and time.monotonic() < deadline:
+					await a.sleep(0.05)
+				pid = int(''.join(text for _, text in target.stdout.read()))
+				target.stop(signal.SIGTERM)
+				try:
+					target.wait(timeout=0.5)
+				except subprocess.TimeoutExpired:
+					pass
+				else:
+					assert False, 'Ignored signal ended the target'
+				target.stop(signal.SIGKILL)
+				assert target.wait(timeout=20) == -signal.SIGKILL
+				result = await first.execute(['python', '-c',
+					'import os,sys; sys.exit(os.path.exists("/proc/" + sys.argv[1]))', str(pid)])
+				assert result.exit_code == 0
+				assert first.processes == {}
+				target.stop()
+				print('PASS managed process identity, pipes, signals and exact status', flush=True)
+		finally:
+			await first.stop()
+			await second.stop()
+
 	# Verify that an actual Almasi application retains native child Process logs.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -273,6 +355,9 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 
 				with tempfile.TemporaryDirectory() as directory:
 					worker.run(cls._verify_application, name + '-app', directory).get_result(timeout=200)
+
+				with tempfile.TemporaryDirectory() as directory:
+					worker.run(cls._verify_processes, name + '-managed', directory).get_result(timeout=200)
 			finally:
 				worker.stop()
 		else:
