@@ -193,6 +193,15 @@ two empty sets.
 
 Group waiting does not raise individual result errors. First mode waits
 for at least one terminal result. All mode waits for every result.
+Both accept keyword-only `timeout=None`, a duration in seconds. None waits
+without a deadline; zero or a negative duration checks the current partition
+without waiting for completion. Expiration returns the actual `(done, pending)`
+partition without raising TimeoutError or cancelling operations. Fresh
+coroutines are still admitted and their handles remain available in the result.
+An expired wait does not trigger either cancellation option. If first
+completion occurs before the wait expires, an explicitly authorized
+`cancel_others=True` still drains actual termination, even past the deadline.
+
 Both accept keyword-only `cancel_on_error=False`: by default cancellation
 of the observer leaves the operations independent. When enabled, an
 exception during observation of a validated group requests cancellation

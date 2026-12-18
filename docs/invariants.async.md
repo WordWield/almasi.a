@@ -239,6 +239,11 @@ Thread:
 
 Group operations: `a.await_all(*operations)`, `a.await_first(*operations)`
 accept Futures and coroutines (I8). Preserve the done/pending result shape.
+Both accept keyword-only `timeout=None` (seconds), limiting observation only.
+Expiration returns the current done/pending partition without raising
+or cancelling operations. Neither cancellation option is triggered by expiration;
+an explicitly authorized drain after first completion or observation failure
+still waits for actual termination. None preserves indefinite waiting.
 Both accept keyword-only `cancel_on_error=False` to cancel and drain unfinished
 handles when observation raises, then propagate its original exception.
 First additionally accepts `cancel_others=False` to cancel and drain remaining
