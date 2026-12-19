@@ -54,6 +54,9 @@ class Future:
 		future._status = cls.ENGAGED
 		return future
 
+	def __await__(self):
+		return self.aget_result().__await__()
+
 	# Publish owned execution's actual outcome while its shared lock is held.
 	# ----------------------------------------------------------------------
 	def __finish_execution__(self, value=None, error=None):

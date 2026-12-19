@@ -24,7 +24,9 @@ is true exactly for the last three terminal outcomes.
   the same successful value or raise the terminal exception. Timeout is a
   consumer-local duration in seconds; expiration raises TimeoutError and
   does not cancel or change the producer. None waits indefinitely. Use
-  asynchronous retrieval for a pending result in an event loop.
+  asynchronous retrieval for a pending result in an event loop. `await future`
+  delegates to `aget_result()` without a timeout and preserves independent
+  observation.
 - `cancel(exception=None)` and `await acancel(exception=None)` request
   cancellation and wait until the actual outcome is terminal, returning
   None. The optional exception is a BaseException instance, not injection
@@ -115,6 +117,8 @@ outside Core's control. Remote submissions use the destination's owned
 loop, including pre-start queuing. Use a managed Thread for cross-thread
 scheduling; do not assume a foreign loop is a remotely started destination.
 
+An Almasi Future returned by a callable remains an ordinary result value,
+even though it is awaitable. Its existing identity and producer are retained.
 A returned native Future/Task on the destination loop transfers execution
 ownership to the submitted operation while active. A native Task already
 associated with an engaged Future (including by get_current()) cannot be

@@ -697,14 +697,15 @@ class TestFuture(a.Tester):
 	@staticmethod
 	async def _individual_observer():
 		future = a.Future()
-		first  = asyncio.create_task(future.aget_result())
-		second = asyncio.create_task(future.aget_result())
+		first  = asyncio.ensure_future(future)
+		second = asyncio.ensure_future(future)
 		await asyncio.sleep(0)
 		first.cancel()
 		await asyncio.gather(first, return_exceptions=True)
 		assert future.status == a.Future.FREE
 		future.set_result(25)
 		assert await second == 25
+		assert await future == 25
 
 	# Preserve independent result observation on the same event loop.
 	# ----------------------------------------------------------------------
@@ -717,7 +718,7 @@ class TestFuture(a.Tester):
 	@staticmethod
 	async def _self_wait(holder):
 		future = await holder.aget_result()
-		for operation in (future.aget_result(), future.acancel()):
+		for operation in (future, future.aget_result(), future.acancel()):
 			try:
 				await operation
 			except RuntimeError:
@@ -751,7 +752,7 @@ class TestFuture(a.Tester):
 		assert future is a.Future.get_current()
 		assert future.status == a.Future.ENGAGED
 
-		for operation in (future.aget_result(), future.acancel()):
+		for operation in (future, future.aget_result(), future.acancel()):
 			try:
 				await operation
 			except RuntimeError:
@@ -781,7 +782,14 @@ class TestFuture(a.Tester):
 		assert await future.aget_result(timeout=5) is future
 
 		future = thread.run(a.Future.get_current)
-		assert await future.aget_result(timeout=5) is future
+		assert await future is future
+
+		value = a.Future()
+		outer = thread.run(lambda: value)
+		assert await outer.aget_result(timeout=5) is value
+		assert value.status == a.Future.FREE
+		value.set_result(42)
+		assert await value == 42
 
 		done, pending = await a.await_all(cls._current())
 		assert not pending and len(done) == 1
@@ -876,6 +884,13 @@ class TestFuture(a.Tester):
 		assert await a.await_all(native, future) == ({native, future}, set())
 		assert future.status == a.Future.FAILED
 		assert native.exception() is error
+
+		try:
+			await future
+		except ValueError as failure:
+			assert failure is error
+		else:
+			assert False, 'Direct await lost the failure'
 
 		try:
 			future.get_result()
