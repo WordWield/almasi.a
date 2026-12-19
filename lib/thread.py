@@ -281,7 +281,7 @@ class Thread:
 			except BaseException as failure:
 				error = failure
 
-			if error is None and isawaitable(value):
+			if error is None and isawaitable(value) and not isinstance(value, Future):
 				self._adopt(future, value, loop)
 			else:
 				with self._lock:

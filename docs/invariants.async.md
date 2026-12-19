@@ -36,6 +36,7 @@ Approved names and call forms:
 ```python
 value = future.get_result(timeout=5)
 value = await future.aget_result(timeout=5)
+value = await future
 ```
 
 The asynchronous form uses the same verb-led name with the prefix `a`,
@@ -43,8 +44,9 @@ as required by the canonical Knowledge code style. Both forms express the
 same intent, take equivalent parameters and yield the same outcome or error.
 The timeout limits the consumer's wait, not the producer's execution.
 
-The names are approved for the target API; the implementation and migration
-of existing inherited methods are not yet performed.
+Direct `await future` is owner-approved and delegates to the unbounded
+`aget_result()` operation, with the same outcome and independent observation.
+The explicit method remains necessary for bounded waiting.
 
 ### I3. Waiting and cancellation are independent
 
@@ -56,11 +58,9 @@ not itself cancel the Future or its producer. Other consumers may still
 require the outcome. Explicit Future cancellation expresses a distinct
 intent and is not implicit in abandoning a wait.
 
-The current implementation of `Future.__await__` uses
-`asyncio.wrap_future(self)`, which can propagate cancellation to the underlying
-Future. This is a known mismatch with the accepted target invariant.
-The migration must address all result-waiting paths and verify the effect
-on existing callers that rely on cancellation propagation.
+The pre-migration implementation used `asyncio.wrap_future(self)`, which
+could propagate observer cancellation. The restored `Future.__await__`
+uses only `aget_result()` and must preserve I3.
 
 ### I4. One lifecycle status, six possible values
 
@@ -209,7 +209,9 @@ Future:
   one immutable terminal outcome; later attempts do not raise solely because
   the outcome is already terminal.
 - `get_result(timeout=None)`, `aget_result(timeout=None)`: equivalent
-  synchronous/asynchronous result retrieval (I2-I3).
+  synchronous/asynchronous result retrieval (I2-I3). `await future` is the
+  native spelling of unbounded asynchronous retrieval; it is not execution
+  admission or cancellation.
 - `cancel(exception=None)`, `acancel(exception=None)`: request cancellation
   and wait for actual terminal outcome, return None. The optional exception
   is a cancellation reason, not arbitrary exception injection into execution.
@@ -229,7 +231,8 @@ Thread:
   Preserve worker and adopted-thread behavior on initial start.
 - `run(operation, *args, delay=0, **kwargs)`: admit callable and return
   its Future, preserving pre-start admission, finite nonnegative delay,
-  thread affinity, and direct synchronous execution. Valid submissions after
+  thread affinity, and direct synchronous execution. A returned Almasi Future
+  remains an ordinary result value, not a transferred execution. Valid submissions after
   shutdown admission closes return terminal CANCELLED Futures, without
   execution. Invalid arguments still raise synchronously. Owner approved
   after the native baseline/candidate experiment in PR #74.
@@ -258,7 +261,7 @@ requires consumer audit. `await a.cancel_all(*futures) -> None` composes await_a
 coroutines. Pass only authorized Almasi Futures, excluding self and cyclic dependencies.
 
 No public on_cancel constructor parameter, engage, add_done_callback,
-set_exception, exception, running, cancelled, done, or native protocol aliases.
+set_exception, exception, running, cancelled, done, or other native protocol aliases.
 Producer-only completion of engaged executions must be enforced internally.
 No public asyncio dependency in Almasi consumers; Future and Thread own
 asyncio mechanisms. Existing uses must be migrated rather than concealed.
