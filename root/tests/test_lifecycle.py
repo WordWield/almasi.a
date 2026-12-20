@@ -252,9 +252,21 @@ class TestLifecycle(a.Tester):
 
 		assert owner.thread is None
 		assert events == [(name, worker) for name in (
-			'owner acquire', 'child start', 'owner publish', 'owner withdraw', 'child stop', 'owner release'
+			'owner acquire', 'child start', 'owner publish', 'child stop', 'owner withdraw', 'owner release'
 		)]
 		assert await owner.stop() is lifetime
+
+		events.clear()
+		await owner.register('child', Child())
+		lifetime = await owner.start()
+		worker   = owner.thread
+
+		assert await owner.stop() is lifetime
+		assert lifetime.is_done()
+		assert owner.thread is None
+		assert events == [(name, worker) for name in (
+			'owner acquire', 'child start', 'owner publish', 'owner withdraw', 'child stop', 'owner release'
+		)]
 
 	# Run acceptance on an actual dedicated worker and an independent caller.
 	# ----------------------------------------------------------------------
