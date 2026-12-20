@@ -457,7 +457,6 @@ class Thread:
 		lifetime = worker.start(partial(method, *args, **kwargs))
 
 		try:
-			await cls.__await_all__(lifetime, cancel_on_error=True)
 			result = await lifetime
 		finally:
 			cancelled = None
