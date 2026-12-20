@@ -31,7 +31,7 @@ class Thread:
 	_thread      = None   # Existing or created native OS thread.
 	_runner      = None   # Owns event loop creation and closure.
 	_lock        = None   # Serializes admission, withdrawal and execution claims.
-	_finished    = None   # Independent shutdown outcome for external observers.
+	_finished    = None   # Owned lifetime outcome, published after loop retirement.
 	_operations  = None   # Future to queued handle, executing None, coroutine or native awaitable.
 	_state       = None   # Destination lifecycle, independent of operation outcomes.
 
@@ -54,20 +54,23 @@ class Thread:
 	# Withdraw queued work or request native cancellation under the shared lock.
 	# ----------------------------------------------------------------------
 	def __request_cancel__(self, future):
-		item = self._operations[future]
+		if future is self._finished:
+			self._stop_loop()
+		else:
+			item = self._operations[future]
 
-		if isinstance(item, tuple):
-			loop, handle = item
-			if not loop.is_running() or current_thread() is self._thread:
-				handle.cancel()
-			else:
-				loop.call_soon_threadsafe(handle.cancel)
+			if isinstance(item, tuple):
+				loop, handle = item
+				if not loop.is_running() or current_thread() is self._thread:
+					handle.cancel()
+				else:
+					loop.call_soon_threadsafe(handle.cancel)
 
-			self._finish(future, error=asyncio.CancelledError())
-		elif isinstance(item, asyncio.Future):
-			loop     = item.get_loop()
-			schedule = loop.call_soon if current_thread() is self._thread else loop.call_soon_threadsafe
-			schedule(self._cancel_native, item)
+				self._finish(future, error=asyncio.CancelledError())
+			elif isinstance(item, asyncio.Future):
+				loop     = item.get_loop()
+				schedule = loop.call_soon if current_thread() is self._thread else loop.call_soon_threadsafe
+				schedule(self._cancel_native, item)
 
 	# Detect direct self-wait on the executing callable or task.
 	# ----------------------------------------------------------------------
@@ -76,7 +79,9 @@ class Thread:
 		if current_thread() is self._thread:
 			with self._lock:
 				item = self._operations.get(future, self)
-				if item is None:
+				if future is self._finished:
+					result = True
+				elif item is None:
 					result = asyncio.current_task() is None
 				elif type(item) is not tuple:
 					if isinstance(item, asyncio.Task):
@@ -143,7 +148,7 @@ class Thread:
 		self._thread      = thread
 		self._runner      = asyncio.Runner(loop_factory=asyncio.new_event_loop)
 		self._lock        = Lock()
-		self._finished    = Future()
+		self._finished    = Future.__create_engaged__(self, self._lock)
 		self._operations  = {}
 		self._state       = 'new'
 
@@ -151,6 +156,7 @@ class Thread:
 	# ----------------------------------------------------------------------
 	def _serve(self):
 		self._current.thread = self
+		failure = None
 
 		try:
 			with self._runner:
@@ -176,8 +182,12 @@ class Thread:
 					tasks = owned | other
 					if tasks:
 						self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+		except BaseException as error:
+			failure = error
+			raise
 		finally:
-			self._finished.set_result(None)
+			with self._lock:
+				self._finished.__finish_execution__(error=failure)
 
 	# Distinguish our loop's operations from those on externally served loops.
 	# ----------------------------------------------------------------------
@@ -315,11 +325,16 @@ class Thread:
 	def _request_stop(self):
 		with self._lock:
 			if self._state != 'new':
-				if self._state == 'started':
-					self._state = 'stopping'
-					self._loop.call_soon_threadsafe(self._loop.stop)
+				self._stop_loop()
 			else:
 				raise RuntimeError('Thread has not started')
+
+	# Request native loop retirement under the lifecycle lock.
+	# ----------------------------------------------------------------------
+	def _stop_loop(self):
+		if self._state == 'started':
+			self._state = 'stopping'
+			self._loop.call_soon_threadsafe(self._loop.stop)
 
 	# Admit an awaitable on the calling loop without replacing an existing native Task.
 	# ----------------------------------------------------------------------
@@ -467,7 +482,7 @@ class Thread:
 
 	# Start a new destination or leave an already running destination unchanged.
 	# ----------------------------------------------------------------------
-	def start(self) -> None:
+	def start(self) -> Future:
 		with self._lock:
 			if self._state == 'new':
 				if self._thread is None or current_thread() is self._thread:
@@ -490,6 +505,8 @@ class Thread:
 
 		if serve:
 			self._serve()
+
+		return self._finished
 
 	# Admit an operation and install cancellation authority before publication.
 	# ----------------------------------------------------------------------

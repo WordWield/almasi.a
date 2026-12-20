@@ -640,3 +640,30 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 	def test_borrowed_loop(cls):
 		with ThreadPoolExecutor(max_workers=1) as executor:
 			executor.submit(asyncio.run, cls._borrowed_loop()).result(timeout=15)
+
+	# The returned lifetime owns shutdown and retains identity until cleanup.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_lifetime(cls):
+		for cancel in (False, True):
+			thread   = a.Thread()
+			lifetime = thread.start()
+			entered  = Event()
+			cleaned  = Event()
+
+			try:
+				assert lifetime is thread.start()
+				assert lifetime.status == a.Future.ENGAGED
+				operation = thread.run(cls._wait, entered, cleaned)
+				assert entered.wait(5)
+
+				if cancel:
+					lifetime.cancel()
+				else:
+					thread.stop()
+
+				assert cleaned.is_set()
+				assert operation.is_done()
+				assert lifetime.get_result(timeout=5) is None
+			finally:
+				thread.stop()

@@ -84,7 +84,7 @@ returns the canonical main OS thread destination; `get_current()` returns
 the calling OS thread's canonical destination, adopting an external OS
 thread lazily. Neither getter starts a thread or allocates an event loop.
 
-- `start()` launches a new destination once. A created worker launches its
+- `start() -> Future` launches a new destination once and returns its canonical lifetime. The handle becomes terminal after the owned loop drains and closes. Cancelling it requests the same graceful shutdown as `stop()`; successful shutdown yields `None`. A created worker launches its
   owned loop and returns; an adopted OS thread serves its own loop until
   shutdown. Repeated calls while started return immediately without
   launching another loop, including calls from the destination itself.
