@@ -3,6 +3,10 @@
 # ==============================================================================
 # PURPOSE:
 # Verify canonical readiness, actual retirement and cancellation.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Native acceptance of lifecycle and composition behavior.
+# Delegates: Execution and resource ownership to Core.
 # ==============================================================================
 
 from almasi import a
@@ -180,3 +184,72 @@ class TestLifecycle(a.Tester):
 			worker.run(cls._rollback).get_result(timeout=10)
 		finally:
 			worker.stop()
+
+	# Verify dedicated execution, synchronous hooks and automatic child observation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _dedicated(cls):
+		events = []
+
+		class Child(a.Lifecycle):
+
+			finish = None  # Completion controlled by the acceptance scenario.
+
+			def __init__(self):
+				self.finish = a.Future()
+
+			def __start__(self):
+				events.append(('child start', a.Thread.get_current()))
+
+			def __serve__(self):
+				return self.finish
+
+			def __stop__(self):
+				events.append(('child stop', a.Thread.get_current()))
+
+		class Owner(a.Lifecycle):
+
+			__children__ = 'applications'  # Owned child mapping.
+			__thread__   = 'thread'        # Independent execution destination.
+
+			thread       = None  # Dedicated Thread during the lifetime.
+			applications = None  # Declared owned composition.
+
+			def __init__(self):
+				self.applications = {}
+
+			def __serve__(self):
+				return a.Future()
+
+		owner = Owner()
+		child = Child()
+		await owner.register('child', child)
+		lifetime = await owner.start()
+		worker   = owner.thread
+
+		assert worker is not a.Thread.get_current()
+		assert worker.start() is lifetime
+		assert events == [('child start', worker)]
+		child.finish.set_result(None)
+
+		try:
+			await lifetime.aget_result(timeout=5)
+		except RuntimeError as error:
+			assert str(error) == 'Owned child terminated: child'
+		else:
+			assert False, 'Custom serving must not hide child completion'
+
+		assert owner.thread is None
+		assert events == [('child start', worker), ('child stop', worker)]
+
+	# Run acceptance on an actual dedicated worker and an independent caller.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_dedicated(cls):
+		caller = a.Thread()
+		caller.start()
+
+		try:
+			caller.run(cls._dedicated).get_result(timeout=10)
+		finally:
+			caller.stop()

@@ -43,8 +43,7 @@ class Lifecycle(Module):
 	):
 		instance = super().__new__(cls)
 
-		if cls.__children__ is not None:
-			instance._composition_lock = Lock()
+		instance._composition_lock = Lock() if cls.__children__ is not None else None
 
 		return instance
 
@@ -61,10 +60,10 @@ class Lifecycle(Module):
 				self._changed = Future()
 				rollback.pop_all()
 
-	# Keep a passive component alive until cancellation.
+	# Observe the composition or remain passive until cancellation.
 	# ----------------------------------------------------------------------
 	def __serve__(self):
-		return Future()
+		return self._observe_children() if self.__children__ is not None else Future()
 
 	# Release every acquired child in reverse order.
 	# ----------------------------------------------------------------------
@@ -130,11 +129,11 @@ class Lifecycle(Module):
 	# ----------------------------------------------------------------------
 	def _get_children(self):
 		if self.__children__ is not None:
-			children = getattr(self, self.__children__)
+			result = getattr(self, self.__children__)
 		else:
 			raise RuntimeError('Lifecycle has no owned collection')
 
-		return children
+		return result
 
 	# Propagate any unexpected termination of a still-owned child.
 	# ----------------------------------------------------------------------
@@ -181,10 +180,8 @@ class Lifecycle(Module):
 			self._running = True
 			ready.set_result(None)
 
-			if self.__children__ is None:
+			if self.__children__ is None or type(self).__serve__ is Lifecycle.__serve__:
 				await self._invoke(self.__serve__)
-			elif type(self).__serve__ is Lifecycle.__serve__:
-				await self._observe_children()
 			else:
 				done, _ = await Thread.__await_first__(
 					self._invoke(self.__serve__), self._observe_children(),
@@ -199,14 +196,13 @@ class Lifecycle(Module):
 			stopped       = asyncio.create_task(self._invoke(self.__stop__))
 
 			try:
-				try:
-					await asyncio.shield(stopped)
-				except asyncio.CancelledError:
-					await stopped
-					raise
+				await asyncio.shield(stopped)
 			finally:
-				if self.__thread__ is not None:
-					setattr(self, self.__thread__, None)
+				try:
+					await stopped
+				finally:
+					if self.__thread__ is not None:
+						setattr(self, self.__thread__, None)
 
 	# ======================================================================
 	# PUBLIC METHODS

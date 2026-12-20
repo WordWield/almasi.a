@@ -84,7 +84,7 @@ returns the canonical main OS thread destination; `get_current()` returns
 the calling OS thread's canonical destination, adopting an external OS
 thread lazily. Neither getter starts a thread or allocates an event loop.
 
-- `start() -> Future` launches a new destination once and returns its canonical lifetime. The handle becomes terminal after the owned loop drains and closes. Cancelling it requests the same graceful shutdown as `stop()`; successful shutdown yields `None`. A created worker launches its
+- `start(operation=None) -> Future` launches a new destination once and returns its canonical lifetime. An optional zero-argument callable may return a value or an awaitable. It is the root operation, admitted using the Thread's own Future, not a separate operation Future. Normal return or failure initiates retirement; cancellation requests termination of the root first, leaving the destination available for its cleanup. Remaining work is retired only after the root ends. The root result, failure or cancellation is published after loop closure. A running destination accepts repeated parameterless `start()` only. The handle becomes terminal after the owned loop drains and closes. Cancelling it requests the same graceful shutdown as `stop()`; successful shutdown yields `None`. A created worker launches its
   owned loop and returns; an adopted OS thread serves its own loop until
   shutdown. Repeated calls while started return immediately without
   launching another loop, including calls from the destination itself.

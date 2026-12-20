@@ -667,3 +667,67 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 				assert lifetime.get_result(timeout=5) is None
 			finally:
 				thread.stop()
+
+	# Confirm that the root operation and destination expose one canonical Future.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _identify_lifetime():
+		return a.Future.get_current()
+
+	# Propagate a root outcome only after the destination has retired its work.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_root_lifetime(cls):
+		thread   = a.Thread()
+		lifetime = thread.start(cls._identify_lifetime)
+		assert lifetime.get_result(timeout=5) is lifetime
+		thread.stop()
+
+		thread   = a.Thread()
+		lifetime = thread.start(partial(int, 'invalid'))
+
+		try:
+			lifetime.get_result(timeout=5)
+		except ValueError:
+			assert lifetime.status == a.Future.FAILED
+		else:
+			assert False, 'Root failure was not propagated'
+
+	# Keep the worker alive while root cleanup awaits dependent operations.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _retire_root(entered, cleaning, released):
+		thread = a.Thread.get_current()
+		child  = thread.run(released.aget_result)
+
+		try:
+			entered.set_result(a.Future.get_current())
+			await a.Future()
+		finally:
+			cleaning.set_result(None)
+			await child
+			await thread.run(pow, 2, 3)
+
+	# A cancellation request must drain the root before cancelling other work.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_root_cancellation(cls):
+		entered  = a.Future()
+		cleaning = a.Future()
+		released = a.Future()
+		thread   = a.Thread()
+		lifetime = thread.start(partial(cls._retire_root, entered, cleaning, released))
+
+		try:
+			assert entered.get_result(timeout=5) is lifetime
+			canceller = NativeThread(target=lifetime.cancel)
+			canceller.start()
+			cleaning.get_result(timeout=5)
+			assert not lifetime.is_done()
+		finally:
+			released.set_result(None)
+
+		canceller.join(timeout=5)
+		assert not canceller.is_alive()
+		assert lifetime.status == a.Future.CANCELLED
+		thread.stop()
