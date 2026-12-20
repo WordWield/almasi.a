@@ -33,6 +33,7 @@ from .lib.process             import Process
 from .lib.future              import Future
 from .lib.lock                import Lock
 from .lib.thread              import Thread
+from .lib.lifecycle           import Lifecycle
 from .lib.filesystem_item     import FilesystemItem
 from .lib.file                import File
 from .lib.directory           import Directory
@@ -131,6 +132,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	Future              = Future               # Operation results and execution completion waiting.
 	Lock                = Lock                 # Exclusive synchronous and asynchronous ownership.
 	Thread              = Thread               # Execution destination owning an OS thread and event loop.
+	Lifecycle           = Lifecycle            # Shared asynchronous acquisition, serving and release.
 	DataManager         = DataManager          # Shared data operations for resource implementations.
 	Resource            = Resource             # Observable resource interface for tracking changes.
 	Stream              = Stream               # Persistent byte stream for incremental reads and writes.

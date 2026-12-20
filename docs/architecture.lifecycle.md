@@ -1,0 +1,7 @@
+# Lifecycle
+
+The owner-approved asynchronous lifecycle contract is `await start(...)` returning an owned `a.Future` after readiness; `await stop()` and lifetime cancellation use the same release operation. Terminal lifetime publication follows release. Startup failure is raised to the start caller after cleanup. Repeated start while the previous generation is unfinished is rejected. The ordinary Future independent-observation semantics are unchanged. A cancelled serving lifetime may end with CANCELLED, or FAILED when cleanup raises.
+
+Inherit `a.Lifecycle` and implement the existing three asynchronous phases: `__start__(*args, **kwargs)`, `__serve__()` (optional; passive components remain active until cancelled), and `__stop__()`. Release must tolerate partial startup. Serving and release execute on the Thread that admitted the start operation. The base owns readiness and the execution handle. Its inherited `_running` marks readiness, not mere Future engagement. Use the concrete component's start signature and domain-specific ownership contracts.
+
+Observers of a Lifetime Future do not gain implicit cancellation authority. Only its owner should explicitly cancel it. Do not wait on one's own lifetime, or cancel a lifetime from an execution its cleanup must drain. Dynamic composition owners must withdraw removed components before stopping them. No new scheduler or Future type is introduced.
