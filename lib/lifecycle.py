@@ -106,7 +106,7 @@ class Lifecycle(Module):
 					await child.start()
 
 			try:
-				await self._invoke(self.__publish_child__, name, child)
+				await Lifecycle._invoke(self.__publish_child__, name, child)
 			finally:
 				if is_replacement:
 					is_published = children.get(name) is child
@@ -176,15 +176,15 @@ class Lifecycle(Module):
 			setattr(self, self.__thread__, Thread.get_current())
 
 		try:
-			await self._invoke(self.__start__, *args, **kwargs)
+			await Lifecycle._invoke(self.__start__, *args, **kwargs)
 			self._running = True
 			ready.set_result(None)
 
 			if self.__children__ is None or type(self).__serve__ is Lifecycle.__serve__:
-				await self._invoke(self.__serve__)
+				await Lifecycle._invoke(self.__serve__)
 			else:
 				done, _ = await Thread.__await_first__(
-					self._invoke(self.__serve__), self._observe_children(),
+					Lifecycle._invoke(self.__serve__), self._observe_children(),
 					cancel_on_error=True, cancel_others=True
 				)
 
@@ -193,7 +193,7 @@ class Lifecycle(Module):
 						await future
 		finally:
 			self._running = False
-			stopped       = asyncio.create_task(self._invoke(self.__stop__))
+			stopped       = asyncio.create_task(Lifecycle._invoke(self.__stop__))
 
 			try:
 				await asyncio.shield(stopped)
@@ -255,7 +255,7 @@ class Lifecycle(Module):
 				self._get_children()
 
 				async with self._composition_lock:
-					await self._invoke(self.__set_child__, name, child)
+					await Lifecycle._invoke(self.__set_child__, name, child)
 			else:
 				raise TypeError('Expected a Lifecycle')
 		else:
@@ -271,4 +271,4 @@ class Lifecycle(Module):
 
 		async with self._composition_lock:
 			if name in children:
-				await self._invoke(self.__set_child__, name, None)
+				await Lifecycle._invoke(self.__set_child__, name, None)
