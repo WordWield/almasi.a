@@ -219,8 +219,18 @@ class TestLifecycle(a.Tester):
 			def __init__(self):
 				self.applications = {}
 
+			async def __start__(self):
+				events.append(('owner acquire', a.Thread.get_current()))
+				await self.__start_children__()
+				events.append(('owner publish', a.Thread.get_current()))
+
 			def __serve__(self):
 				return a.Future()
+
+			async def __stop__(self):
+				events.append(('owner withdraw', a.Thread.get_current()))
+				await self.__stop_children__()
+				events.append(('owner release', a.Thread.get_current()))
 
 		owner = Owner()
 		child = Child()
@@ -230,7 +240,7 @@ class TestLifecycle(a.Tester):
 
 		assert worker is not a.Thread.get_current()
 		assert worker.start() is lifetime
-		assert events == [('child start', worker)]
+		assert events == [(name, worker) for name in ('owner acquire', 'child start', 'owner publish')]
 		child.finish.set_result(None)
 
 		try:
@@ -241,7 +251,9 @@ class TestLifecycle(a.Tester):
 			assert False, 'Custom serving must not hide child completion'
 
 		assert owner.thread is None
-		assert events == [('child start', worker), ('child stop', worker)]
+		assert events == [(name, worker) for name in (
+			'owner acquire', 'child start', 'owner publish', 'owner withdraw', 'child stop', 'owner release'
+		)]
 		assert await owner.stop() is lifetime
 
 	# Run acceptance on an actual dedicated worker and an independent caller.

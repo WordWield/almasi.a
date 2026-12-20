@@ -47,9 +47,19 @@ class Lifecycle(Module):
 
 		return instance
 
-	# Acquire the declared children and roll back partial acquisition.
+	# Acquire the component's declared composition by default.
 	# ----------------------------------------------------------------------
 	async def __start__(self, *args, **kwargs):
+		await self.__start_children__()
+
+	# Release the component's declared composition by default.
+	# ----------------------------------------------------------------------
+	async def __stop__(self):
+		await self.__stop_children__()
+
+	# Acquire the declared children and roll back partial acquisition.
+	# ----------------------------------------------------------------------
+	async def __start_children__(self):
 		if self.__children__ is not None:
 			async with self._composition_lock, AsyncExitStack() as rollback:
 				for child in self._get_children().values():
@@ -60,20 +70,20 @@ class Lifecycle(Module):
 				self._changed = Future()
 				rollback.pop_all()
 
-	# Observe the composition or remain passive until cancellation.
-	# ----------------------------------------------------------------------
-	def __serve__(self):
-		return self._observe_children() if self.__children__ is not None else Future()
-
 	# Release every acquired child in reverse order.
 	# ----------------------------------------------------------------------
-	async def __stop__(self):
+	async def __stop_children__(self):
 		if self._changed is not None:
 			async with self._composition_lock, AsyncExitStack() as stack:
 				self._changed = None
 
 				for child in self._get_children().values():
 					stack.push_async_callback(child.stop)
+
+	# Observe the composition or remain passive until cancellation.
+	# ----------------------------------------------------------------------
+	def __serve__(self):
+		return self._observe_children() if self.__children__ is not None else Future()
 
 	# Commit a change to the sole authoritative named collection.
 	# ----------------------------------------------------------------------
