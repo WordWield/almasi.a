@@ -80,3 +80,103 @@ class TestLifecycle(a.Tester):
 			worker.run(cls._failure).get_result(timeout=10)
 		finally:
 			worker.stop()
+
+	# Verify live named ownership, replacement, empty composition and failure.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _composition(cls):
+		class Component(a.Lifecycle):
+
+			def __init__(self):
+				self.finish = a.Future()
+				self.closed = a.Future()
+
+			async def __serve__(self):
+				await self.finish
+
+			async def __stop__(self):
+				self.closed.set_result(None)
+
+		class Owner(a.Lifecycle):
+
+			__children__ = 'applications'
+
+			def __init__(self):
+				self.applications = {}
+
+		owner = Owner()
+		first = Component()
+		await owner.register('first', first)
+		lifetime = await owner.start()
+
+		try:
+			second = Component()
+			await owner.register('first', second)
+			assert first.closed.is_done()
+			assert not second.closed.is_done()
+			assert owner.applications == {'first': second}
+
+			await owner.unregister('first')
+			assert second.closed.is_done()
+			assert not lifetime.is_done()
+
+			third = Component()
+			other = Component()
+			await owner.register('third', third)
+			await owner.register('other', other)
+			third.finish.set_result(None)
+
+			try:
+				await lifetime.aget_result(timeout=5)
+			except RuntimeError as error:
+				assert str(error) == 'Owned child terminated: third'
+			else:
+				assert False, 'Unplanned completion must fail the owner'
+
+			assert other.closed.is_done()
+		finally:
+			await owner.stop()
+
+	@classmethod
+	async def _rollback(cls):
+		closed = a.Future()
+
+		class Good(a.Lifecycle):
+
+			async def __stop__(self):
+				closed.set_result(None)
+
+		class Bad(a.Lifecycle):
+
+			async def __start__(self):
+				raise ValueError('startup')
+
+		class Owner(a.Lifecycle):
+
+			__children__ = 'applications'
+
+			def __init__(self):
+				self.applications = {}
+
+		owner = Owner()
+		await owner.register('good', Good())
+		await owner.register('bad', Bad())
+
+		try:
+			await owner.start()
+		except ValueError as error:
+			assert str(error) == 'startup'
+			assert closed.is_done()
+		else:
+			assert False, 'Startup failure must roll back earlier children'
+
+	@classmethod
+	def test_composition(cls):
+		worker = a.Thread()
+		worker.start()
+
+		try:
+			worker.run(cls._composition).get_result(timeout=10)
+			worker.run(cls._rollback).get_result(timeout=10)
+		finally:
+			worker.stop()
