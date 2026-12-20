@@ -165,9 +165,7 @@ class Lifecycle(Module):
 		result = operation(*args, **kwargs)
 
 		if isawaitable(result):
-			result = await result
-
-		return result
+			await result
 
 	# Publish readiness, serve the composition and release all acquired resources.
 	# ----------------------------------------------------------------------
@@ -230,9 +228,9 @@ class Lifecycle(Module):
 
 		return lifetime
 
-	# Cancel the actual owned execution and await release.
+	# Return the same lifetime after cancellation and actual resource release.
 	# ----------------------------------------------------------------------
-	async def stop(self) -> None:
+	async def stop(self) -> Future | None:
 		lifetime = self._lifetime
 
 		if lifetime is not None and not lifetime.is_done():
@@ -242,6 +240,8 @@ class Lifecycle(Module):
 
 			if lifetime.status == Future.FAILED:
 				await lifetime
+
+		return lifetime
 
 	# Admit a named component before replacing the previous one.
 	# ----------------------------------------------------------------------

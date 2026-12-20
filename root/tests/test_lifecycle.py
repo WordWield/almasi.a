@@ -30,6 +30,7 @@ class TestLifecycle(a.Tester):
 				closed.set_result(None)
 
 		component = Component()
+		assert await component.stop() is None
 		thread    = a.Thread.get_current()
 		starting  = thread.run(component.start)
 		await entered
@@ -48,10 +49,10 @@ class TestLifecycle(a.Tester):
 		await lifetime.acancel()
 		assert closed.is_done()
 		assert lifetime.status == a.Future.CANCELLED
-		await component.stop()
+		assert await component.stop() is lifetime
 
 		lifetime = await component.start()
-		await component.stop()
+		assert await component.stop() is lifetime
 		assert lifetime.is_done()
 
 	@classmethod
@@ -241,6 +242,7 @@ class TestLifecycle(a.Tester):
 
 		assert owner.thread is None
 		assert events == [('child start', worker), ('child stop', worker)]
+		assert await owner.stop() is lifetime
 
 	# Run acceptance on an actual dedicated worker and an independent caller.
 	# ----------------------------------------------------------------------
