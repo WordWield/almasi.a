@@ -459,16 +459,7 @@ class Thread:
 		try:
 			result = await lifetime
 		finally:
-			cancelled = None
-			while True:
-				try:
-					await worker.astop()
-					break
-				except asyncio.CancelledError as error:
-					cancelled = error
-
-			if cancelled is not None:
-				raise cancelled
+			await worker.astop()
 
 		return result
 
@@ -586,13 +577,24 @@ class Thread:
 	async def astop(self) -> None:
 		self._request_stop()
 		if current_thread() is not self._thread:
-			await self._finished.acancel()
+			cancelled = None
 
-			if self._owns_thread and self._thread.is_alive():
-				await asyncio.to_thread(self._thread.join)
+			while True:
+				try:
+					await self._finished.acancel()
+
+					if self._owns_thread and self._thread.is_alive():
+						await asyncio.to_thread(self._thread.join)
+
+					break
+				except asyncio.CancelledError as error:
+					cancelled = error
 
 			if self._finished.status == Future.FAILED:
 				await self._finished
+
+			if cancelled is not None:
+				raise cancelled
 
 
 # Establish the canonical main destination without allocating an event loop.

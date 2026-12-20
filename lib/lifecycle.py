@@ -234,9 +234,7 @@ class Lifecycle(Module):
 		lifetime = self._lifetime
 
 		if lifetime is not None and not lifetime.is_done():
-			lifetime.__check_execution__()
-			lifetime.__request_cancel__()
-			await Thread.__await_all__(lifetime, cancel_on_error=True)
+			await lifetime.acancel()
 
 			if lifetime.status == Future.FAILED:
 				await lifetime
