@@ -227,6 +227,12 @@ class TestLifecycle(a.Tester):
 			def __serve__(self):
 				return a.Future()
 
+			def __publish_child__(self, name, child):
+				super().__publish_child__(name, child)
+
+				if self.thread is not None:
+					events.append(('child publication', a.Thread.get_current()))
+
 			async def __stop__(self):
 				events.append(('owner withdraw', a.Thread.get_current()))
 				await self.__stop_children__()
@@ -267,6 +273,31 @@ class TestLifecycle(a.Tester):
 		assert events == [(name, worker) for name in (
 			'owner acquire', 'child start', 'owner publish', 'owner withdraw', 'child stop', 'owner release'
 		)]
+
+		events.clear()
+		await owner.register('child', Child())
+		lifetime_future = await owner.start()
+		owner_thread    = owner.thread
+
+		try:
+			events.clear()
+			await owner.register('dynamic', Child())
+			await owner.register('dynamic', Child())
+			await owner.unregister('dynamic')
+			await owner.unregister('absent')
+			await owner_thread.run(owner.register, 'local', Child())
+			await owner_thread.run(owner.unregister, 'local')
+
+			assert events == [(name, owner_thread) for name in (
+				'child start', 'child publication',
+				'child start', 'child publication', 'child stop',
+				'child publication', 'child stop',
+				'child start', 'child publication', 'child publication', 'child stop'
+			)]
+			assert tuple(owner.applications) == ('child',)
+			assert not lifetime_future.is_done()
+		finally:
+			await owner.stop()
 
 	# Run acceptance on an actual dedicated worker and an independent caller.
 	# ----------------------------------------------------------------------

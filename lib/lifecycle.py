@@ -135,6 +135,25 @@ class Lifecycle(Module):
 	# PRIVATE METHODS
 	# ======================================================================
 
+	# Mutate the declared composition on its dedicated destination when present.
+	# ----------------------------------------------------------------------
+	async def __change_child(self, name, child):
+		owner_thread = getattr(self, self.__thread__) if self.__thread__ is not None else None
+
+		if owner_thread is None or owner_thread is Thread.get_current():
+			children = self._get_children()
+
+			async with self._composition_lock:
+				if child is not None or name in children:
+					await Lifecycle._invoke(self.__set_child__, name, child)
+		else:
+			mutation_future = owner_thread.run(self.__change_child, name, child)
+
+			try:
+				await mutation_future
+			finally:
+				await mutation_future.acancel()
+
 	# Resolve the existing named composition.
 	# ----------------------------------------------------------------------
 	def _get_children(self):
@@ -264,10 +283,7 @@ class Lifecycle(Module):
 	) -> None:
 		if isinstance(name, str) and name:
 			if isinstance(child, Lifecycle):
-				self._get_children()
-
-				async with self._composition_lock:
-					await Lifecycle._invoke(self.__set_child__, name, child)
+				await self.__change_child(name, child)
 			else:
 				raise TypeError('Expected a Lifecycle')
 		else:
@@ -279,8 +295,4 @@ class Lifecycle(Module):
 		self,
 		name : str  # Public collection key to withdraw.
 	) -> None:
-		children = self._get_children()
-
-		async with self._composition_lock:
-			if name in children:
-				await Lifecycle._invoke(self.__set_child__, name, None)
+		await self.__change_child(name, None)
