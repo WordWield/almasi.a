@@ -47,6 +47,16 @@ class TestLibrary(a.Tester):
 		assert a.Tester is a.A.Tester
 		assert a.tester is a.Tester
 
+		assert a.is_class_name('Person')
+		assert a.is_class_name('Person_2')
+		assert a.is_class_name('A')
+		assert not a.is_class_name('')
+		assert not a.is_class_name('person')
+		assert not a.is_class_name('A.B')
+		assert not a.is_class_name('A B')
+		assert not a.is_class_name('Étage')
+		assert not a.is_class_name('Person\n')
+
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_shared_lib_contract_points_to_instance(cls):
