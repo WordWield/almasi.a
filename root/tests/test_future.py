@@ -184,6 +184,38 @@ class TestFuture(a.Tester):
 			finally:
 				release.set_result(None)
 
+	# Verify direct cancellation retains ownership of the drain when its caller is cancelled.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_drain(cls, thread):
+		entered  = Event()
+		cleaning = Event()
+		cleaned  = Event()
+		release  = a.Future()
+		future   = thread.run(cls._hold, entered, cleaning, release, cleaned)
+
+		try:
+			assert await asyncio.to_thread(entered.wait, 5)
+			waiter = asyncio.create_task(future.acancel())
+			assert await asyncio.to_thread(cleaning.wait, 5)
+			waiter.cancel('drain')
+			await asyncio.sleep(0)
+			waiter.cancel('again')
+			await asyncio.sleep(0)
+			assert not waiter.done() and not cleaned.is_set()
+			release.set_result(None)
+
+			try:
+				await asyncio.wait_for(waiter, 5)
+			except asyncio.CancelledError as error:
+				assert error.args == ('drain',)
+			else:
+				assert False, 'Cancellation of the caller was lost'
+
+			assert cleaned.is_set() and future.status == a.Future.CANCELLED
+		finally:
+			release.set_result(None)
+
 	# Preserve native handles and operation outcomes when racing with cancellation.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -397,6 +429,7 @@ class TestFuture(a.Tester):
 		try:
 			asyncio.run(cls._cleanup(thread))
 			asyncio.run(cls._group_cleanup(thread))
+			asyncio.run(cls._cancel_drain(thread))
 			asyncio.run(cls._sync(thread))
 		finally:
 			thread.stop()

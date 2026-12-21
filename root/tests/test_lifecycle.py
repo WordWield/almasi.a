@@ -3,6 +3,10 @@
 # ==============================================================================
 # PURPOSE:
 # Verify canonical readiness, actual retirement and cancellation.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Native acceptance of lifecycle and composition behavior.
+# Delegates: Execution and resource ownership to Core.
 # ==============================================================================
 
 from almasi import a
@@ -26,29 +30,30 @@ class TestLifecycle(a.Tester):
 				closed.set_result(None)
 
 		component = Component()
+		assert await component.stop() is None
 		thread    = a.Thread.get_current()
 		starting  = thread.run(component.start)
 		await entered
 		assert not starting.is_done()
 		release.set_result(None)
-		lifetime = await starting
-		assert not lifetime.is_done()
+		lifetime_future = await starting
+		assert not lifetime_future.is_done()
 
 		try:
 			await component.start()
 		except RuntimeError:
-			assert not lifetime.is_done()
+			assert not lifetime_future.is_done()
 		else:
 			assert False, 'Concurrent start must fail'
 
-		await lifetime.acancel()
+		await lifetime_future.acancel()
 		assert closed.is_done()
-		assert lifetime.status == a.Future.CANCELLED
-		await component.stop()
+		assert lifetime_future.status == a.Future.CANCELLED
+		assert await component.stop() is lifetime_future
 
-		lifetime = await component.start()
-		await component.stop()
-		assert lifetime.is_done()
+		lifetime_future = await component.start()
+		assert await component.stop() is lifetime_future
+		assert lifetime_future.is_done()
 
 	@classmethod
 	async def _failure(cls):
@@ -107,7 +112,7 @@ class TestLifecycle(a.Tester):
 		owner = Owner()
 		first = Component()
 		await owner.register('first', first)
-		lifetime = await owner.start()
+		lifetime_future = await owner.start()
 
 		try:
 			second = Component()
@@ -118,7 +123,7 @@ class TestLifecycle(a.Tester):
 
 			await owner.unregister('first')
 			assert second.closed.is_done()
-			assert not lifetime.is_done()
+			assert not lifetime_future.is_done()
 
 			third = Component()
 			other = Component()
@@ -127,7 +132,7 @@ class TestLifecycle(a.Tester):
 			third.finish.set_result(None)
 
 			try:
-				await lifetime.aget_result(timeout=5)
+				await lifetime_future.aget_result(timeout=5)
 			except RuntimeError as error:
 				assert str(error) == 'Owned child terminated: third'
 			else:
@@ -180,3 +185,164 @@ class TestLifecycle(a.Tester):
 			worker.run(cls._rollback).get_result(timeout=10)
 		finally:
 			worker.stop()
+
+	# Verify dedicated execution, synchronous hooks and automatic child observation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _dedicated(cls):
+		events = []
+
+		class Child(a.Lifecycle):
+
+			finish = None  # Completion controlled by the acceptance scenario.
+
+			def __init__(self):
+				self.finish = a.Future()
+
+			def __start__(self):
+				events.append(('child start', a.Thread.get_current()))
+
+			def __serve__(self):
+				return self.finish
+
+			def __stop__(self):
+				events.append(('child stop', a.Thread.get_current()))
+
+		class Owner(a.Lifecycle):
+
+			__children__ = 'applications'  # Owned child mapping.
+			__thread__   = 'thread'        # Independent execution destination.
+
+			thread       = None  # Dedicated Thread during the lifetime.
+			applications = None  # Declared owned composition.
+
+			def __init__(self):
+				self.applications = {}
+
+			async def __start__(self):
+				events.append(('owner acquire', a.Thread.get_current()))
+				await self.__start_children__()
+				events.append(('owner publish', a.Thread.get_current()))
+
+			def __serve__(self):
+				return a.Future()
+
+			def __publish_child__(self, name, child):
+				super().__publish_child__(name, child)
+
+				if self.thread is not None:
+					events.append(('child publication', a.Thread.get_current()))
+
+			async def __stop__(self):
+				events.append(('owner withdraw', a.Thread.get_current()))
+				await self.__stop_children__()
+				events.append(('owner release', a.Thread.get_current()))
+
+		owner = Owner()
+		child = Child()
+		await owner.register('child', child)
+		lifetime_future = await owner.start()
+		worker          = owner.thread
+
+		assert worker is not a.Thread.get_current()
+		assert worker.start() is lifetime_future
+		assert events == [(name, worker) for name in ('owner acquire', 'child start', 'owner publish')]
+		child.finish.set_result(None)
+
+		try:
+			await lifetime_future.aget_result(timeout=5)
+		except RuntimeError as error:
+			assert str(error) == 'Owned child terminated: child'
+		else:
+			assert False, 'Custom serving must not hide child completion'
+
+		assert owner.thread is None
+		assert events == [(name, worker) for name in (
+			'owner acquire', 'child start', 'owner publish', 'child stop', 'owner withdraw', 'owner release'
+		)]
+		assert await owner.stop() is lifetime_future
+
+		events.clear()
+		await owner.register('child', Child())
+		lifetime_future = await owner.start()
+		worker   = owner.thread
+
+		assert await owner.stop() is lifetime_future
+		assert lifetime_future.is_done()
+		assert owner.thread is None
+		assert events == [(name, worker) for name in (
+			'owner acquire', 'child start', 'owner publish', 'owner withdraw', 'child stop', 'owner release'
+		)]
+
+		events.clear()
+		await owner.register('child', Child())
+		lifetime_future = await owner.start()
+		owner_thread    = owner.thread
+
+		try:
+			events.clear()
+			await owner.register('dynamic', Child())
+			await owner.register('dynamic', Child())
+			await owner.unregister('dynamic')
+			await owner.unregister('absent')
+			await owner_thread.run(owner.register, 'local', Child())
+			await owner_thread.run(owner.unregister, 'local')
+
+			assert events == [(name, owner_thread) for name in (
+				'child start', 'child publication',
+				'child start', 'child publication', 'child stop',
+				'child publication', 'child stop',
+				'child start', 'child publication', 'child publication', 'child stop'
+			)]
+			assert tuple(owner.applications) == ('child',)
+			assert not lifetime_future.is_done()
+		finally:
+			await owner.stop()
+
+	# Run acceptance on an actual dedicated worker and an independent caller.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_dedicated(cls):
+		caller = a.Thread()
+		caller.start()
+
+		try:
+			caller.run(cls._dedicated).get_result(timeout=10)
+		finally:
+			caller.stop()
+
+	# Reject readiness when a child has retired during the remaining startup work.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_readiness(cls):
+		class Owner(a.Lifecycle):
+
+			__children__ = 'children'
+
+			def __init__(self):
+				self.children = {'child': a.Lifecycle()}
+
+			async def __start__(self):
+				await self.__start_children__()
+				await self.children['child'].stop()
+
+		owner = Owner()
+
+		try:
+			await owner.start()
+		except RuntimeError as error:
+			assert str(error) == 'Owned child terminated: child'
+		else:
+			assert False, 'A retired child must prevent readiness'
+
+	# Exercise the readiness boundary through the existing native runner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_readiness(cls):
+		worker_thread = a.Thread()
+		worker_thread.start()
+
+		try:
+			worker_thread.run(cls._verify_readiness).get_result(timeout=10)
+		finally:
+			worker_thread.stop()

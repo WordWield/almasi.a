@@ -2,12 +2,17 @@
 # LIFECYCLE
 # ==============================================================================
 # PURPOSE:
-# Own the acquisition, serving and release of an asynchronous component.
+# Own acquisition, serving and release of a component and its composition.
+#
+# RESPONSIBILITY BOUNDARIES:
+# Owns: Readiness, composition changes and ordered resource retirement.
+# Delegates: Execution, observation and cancellation to Thread and Future.
 # ==============================================================================
 
 import asyncio
-
 from contextlib import AsyncExitStack
+from functools  import partial
+from inspect    import isawaitable
 
 from .future import Future
 from .lock   import Lock
@@ -17,67 +22,72 @@ from .thread import Thread
 
 class Lifecycle(Module):
 
-	__children__ = None  # Name of the existing public owned collection, or None.
+	__children__ = None  # Name of the public owned collection.
+	__thread__   = None  # Name of the public dedicated execution destination.
 
-	_lifetime = None   # Active execution, including resource release.
-	_running  = False  # Whether startup has completed and serving is admitted.
-	_changed  = None   # Active composition's next membership change.
-	_composition_lock = None  # Serialize acquisition, mutations and retirement.
+	_lifetime_future  = None   # Complete owned execution.
+	_running          = False  # Readiness and serving admission.
+	_changed          = None   # Active composition's next membership change.
+	_composition_lock = None   # Serialize composition changes and retirement.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	def __new__(cls, *args, **kwargs):
+	# Allocate mutual exclusion only for components owning a composition.
+	# ----------------------------------------------------------------------
+	def __new__(
+		cls,
+		*args,    # Subclass construction arguments.
+		**kwargs  # Subclass keyword arguments.
+	):
 		instance = super().__new__(cls)
 
-		if instance.__children__ is not None:
-			instance._composition_lock = Lock()
+		instance._composition_lock = Lock() if cls.__children__ is not None else None
 
 		return instance
 
-	# Start the declared composition, retaining only successful acquisitions.
+	# Acquire the component's declared composition by default.
 	# ----------------------------------------------------------------------
 	async def __start__(self, *args, **kwargs):
-		if self.__children__ is not None:
-			async with self._composition_lock:
-				async with AsyncExitStack() as rollback:
-					for child in self._get_children().values():
-						await child.start()
-						rollback.push_async_callback(child.stop)
+		await self.__start_children__()
 
-					await self._check_children()
-					self._changed = Future()
-					rollback.pop_all()
-
-	# Observe the live composition without retaining a second lifetime registry.
-	# ----------------------------------------------------------------------
-	async def __serve__(self):
-		if self.__children__ is None:
-			await Future()
-		else:
-			while True:
-				async with self._composition_lock:
-					await self._check_children()
-					changed   = self._changed
-					lifetimes = tuple(child._lifetime for child in self._get_children().values())
-
-				await Thread.__await_first__(changed, *lifetimes)
-
-	# Retire every acquired child even if another child's cleanup fails.
+	# Release the component's declared composition by default.
 	# ----------------------------------------------------------------------
 	async def __stop__(self):
+		await self.__stop_children__()
+
+	# Acquire the declared children and roll back partial acquisition.
+	# ----------------------------------------------------------------------
+	async def __start_children__(self):
+		if self.__children__ is not None:
+			async with self._composition_lock, AsyncExitStack() as rollback:
+				for child in self._get_children().values():
+					await child.start()
+					rollback.push_async_callback(child.stop)
+
+				self._check_children()
+				self._changed = Future()
+				rollback.pop_all()
+
+	# Release every acquired child in reverse order.
+	# ----------------------------------------------------------------------
+	async def __stop_children__(self):
 		if self._changed is not None:
-			async with self._composition_lock:
+			async with self._composition_lock, AsyncExitStack() as stack:
 				self._changed = None
 
-				async with AsyncExitStack() as stack:
-					for child in self._get_children().values():
-						stack.push_async_callback(child.stop)
+				for child in self._get_children().values():
+					stack.push_async_callback(child.stop)
 
-	# Commit the domain publication before retiring the previous child.
+	# Observe the composition or remain passive until cancellation.
 	# ----------------------------------------------------------------------
-	async def __publish_child__(self, name, child):
+	def __serve__(self):
+		return self._observe_children() if self.__children__ is not None else Future()
+
+	# Commit a change to the sole authoritative named collection.
+	# ----------------------------------------------------------------------
+	def __publish_child__(self, name, child):
 		children = self._get_children()
 
 		if child is None:
@@ -85,131 +95,204 @@ class Lifecycle(Module):
 		else:
 			children[name] = child
 
-	# Replace or withdraw a child under the parent's composition lock.
+	# Acquire before publication and retire after withdrawal or failed publication.
 	# ----------------------------------------------------------------------
 	async def __set_child__(self, name, child):
 		children = self._get_children()
 		previous = children.get(name)
 
-		if child is not None and (child is self or any(item is child for key, item in children.items() if key != name)):
-			raise ValueError('Child is already registered')
+		is_available = child is None or (
+			child is not self and all(item is not child for key, item in children.items() if key != name)
+		)
 
-		active    = self._changed is not None
-		replacing = previous is not child
-		starting  = active and replacing and child is not None
+		if is_available:
+			is_active      = self._changed is not None
+			is_replacement = is_active and previous is not child
 
-		if active:
-			await self._check_children()
+			if is_active:
+				self._check_children()
 
-		if starting:
-			await child.start()
+				if is_replacement and child is not None:
+					await child.start()
 
-		try:
-			await self.__publish_child__(name, child)
-		finally:
-			if replacing:
-				if children.get(name) is child:
-					if active:
+			try:
+				await Lifecycle._invoke(self.__publish_child__, name, child)
+			finally:
+				if is_replacement:
+					is_published = children.get(name) is child
+					retired      = previous if is_published else child
+
+					if is_published:
 						self._changed.set_result(None)
 						self._changed = Future()
 
-						if previous is not None:
-							await previous.stop()
-				elif starting:
-					await child.stop()
+					if retired is not None:
+						await retired.stop()
+		else:
+			raise ValueError('Child is already registered')
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
 
+	# Mutate the declared composition on its dedicated destination when present.
+	# ----------------------------------------------------------------------
+	async def __change_child(self, name, child):
+		owner_thread = getattr(self, self.__thread__) if self.__thread__ is not None else None
+
+		if owner_thread is None or owner_thread is Thread.get_current():
+			children = self._get_children()
+
+			async with self._composition_lock:
+				if child is not None or name in children:
+					await Lifecycle._invoke(self.__set_child__, name, child)
+		else:
+			mutation_future = owner_thread.run(self.__change_child, name, child)
+
+			try:
+				await mutation_future
+			finally:
+				await mutation_future.acancel()
+
+	# Resolve the existing named composition.
+	# ----------------------------------------------------------------------
 	def _get_children(self):
-		if self.__children__ is None:
+		if self.__children__ is not None:
+			result = getattr(self, self.__children__)
+		else:
 			raise RuntimeError('Lifecycle has no owned collection')
 
-		return getattr(self, self.__children__)
+		return result
 
-	async def _check_children(self):
+	# Propagate any unexpected termination of a still-owned child.
+	# ----------------------------------------------------------------------
+	def _check_children(self):
 		for name, child in self._get_children().items():
-			lifetime = child._lifetime
+			lifetime_future = child._lifetime_future
 
-			if lifetime is None or lifetime.is_done():
-				if lifetime is not None and lifetime.status == Future.FAILED:
-					await lifetime
+			if lifetime_future is None or lifetime_future.is_done():
+				if lifetime_future is not None and lifetime_future.status == Future.FAILED:
+					lifetime_future.get_result()
+				else:
+					raise RuntimeError(f'Owned child terminated: {name}')
 
-				raise RuntimeError(f'Owned child terminated: {name}')
+	# Observe current lifetimes without maintaining another registry.
+	# ----------------------------------------------------------------------
+	async def _observe_children(self):
+		while True:
+			async with self._composition_lock:
+				self._check_children()
+				changed          = self._changed
+				lifetime_futures = tuple(child._lifetime_future for child in self._get_children().values())
 
+			await Thread.__await_first__(changed, *lifetime_futures)
+
+	# Execute synchronous and asynchronous domain hooks on their owning Thread.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _invoke(operation, *args, **kwargs):
+		result = operation(*args, **kwargs)
+
+		if isawaitable(result):
+			await result
+
+	# Publish readiness, serve the composition and release all acquired resources.
+	# ----------------------------------------------------------------------
 	async def _run(self, ready, args, kwargs):
+		if self.__thread__ is not None:
+			setattr(self, self.__thread__, Thread.get_current())
+
 		try:
-			await self.__start__(*args, **kwargs)
+			await Lifecycle._invoke(self.__start__, *args, **kwargs)
+			if self.__children__ is not None:
+				self._check_children()
+
 			self._running = True
 			ready.set_result(None)
-			await self.__serve__()
+
+			if self.__children__ is None or type(self).__serve__ is Lifecycle.__serve__:
+				await Lifecycle._invoke(self.__serve__)
+			else:
+				done, _ = await Thread.__await_first__(
+					Lifecycle._invoke(self.__serve__), self._observe_children(),
+					cancel_on_error=True, cancel_others=True
+				)
+
+				for future in done:
+					if future.status == Future.FAILED:
+						await future
 		finally:
 			self._running = False
-			stopped = asyncio.create_task(self.__stop__())
+			stopped       = asyncio.create_task(Lifecycle._invoke(self.__stop__))
 
 			try:
 				await asyncio.shield(stopped)
-			except asyncio.CancelledError:
-				await stopped
-				raise
+			finally:
+				try:
+					await stopped
+				finally:
+					if self.__thread__ is not None:
+						setattr(self, self.__thread__, None)
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	async def start(self, *args, **kwargs) -> Future:
-		if self._lifetime is not None and not self._lifetime.is_done():
+	# Start on the inherited or dedicated destination and await readiness.
+	# ----------------------------------------------------------------------
+	async def start(
+		self,
+		*args,    # Positional acquisition arguments.
+		**kwargs  # Keyword acquisition arguments.
+	) -> Future:
+		if self._lifetime_future is None or self._lifetime_future.is_done():
+			ready           = Future()
+			operation       = partial(self._run, ready, args, kwargs)
+			lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
+				else Thread().start(operation))
+
+			self._lifetime_future = lifetime_future
+			await Thread.__await_first__(ready, lifetime_future, cancel_on_error=True)
+
+			if not ready.is_done():
+				await lifetime_future
+		else:
 			raise RuntimeError('Already running')
 
-		ready    = Future()
-		lifetime = Thread.get_current().run(self._run, ready, args, kwargs)
-		self._lifetime = lifetime
+		return lifetime_future
 
-		try:
-			await Thread.__await_first__(ready, lifetime)
-			if not ready.is_done():
-				await lifetime
-		except BaseException:
-			try:
-				await lifetime.acancel()
-			finally:
-				await Thread.__await_all__(lifetime, cancel_on_error=True)
-			raise
-
-		return lifetime
-
-	async def stop(self) -> None:
-		lifetime = self._lifetime
-
-		if lifetime is not None and not lifetime.is_done():
-			try:
-				await lifetime.acancel()
-			finally:
-				await Thread.__await_all__(lifetime, cancel_on_error=True)
-
-			if lifetime.status == Future.FAILED:
-				await lifetime
-
-	# Admit one named child, acquiring it before publishing an active replacement.
+	# Return the same lifetime after cancellation and actual resource release.
 	# ----------------------------------------------------------------------
-	async def register(self, name: str, child: 'Lifecycle') -> None:
-		if not isinstance(name, str) or not name:
+	async def stop(self) -> Future | None:
+		lifetime_future = self._lifetime_future
+
+		if lifetime_future is not None and not lifetime_future.is_done():
+			await lifetime_future.acancel()
+
+			if lifetime_future.status == Future.FAILED:
+				await lifetime_future
+
+		return lifetime_future
+
+	# Admit a named component before replacing the previous one.
+	# ----------------------------------------------------------------------
+	async def register(
+		self,
+		name  : str,         # Public collection key.
+		child : 'Lifecycle'  # Exclusively owned component.
+	) -> None:
+		if isinstance(name, str) and name:
+			if isinstance(child, Lifecycle):
+				await self.__change_child(name, child)
+			else:
+				raise TypeError('Expected a Lifecycle')
+		else:
 			raise ValueError('Expected a nonempty child name')
 
-		if not isinstance(child, Lifecycle):
-			raise TypeError('Expected a Lifecycle')
-
-		self._get_children()
-
-		async with self._composition_lock:
-			await self.__set_child__(name, child)
-
-	# Withdraw one named child and await its actual release.
+	# Withdraw a named child and await its actual retirement.
 	# ----------------------------------------------------------------------
-	async def unregister(self, name: str) -> None:
-		children = self._get_children()
-
-		async with self._composition_lock:
-			if name in children:
-				await self.__set_child__(name, None)
+	async def unregister(
+		self,
+		name : str  # Public collection key to withdraw.
+	) -> None:
+		await self.__change_child(name, None)
