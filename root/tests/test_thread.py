@@ -646,25 +646,25 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 	@classmethod
 	def test_lifetime(cls):
 		for cancel in (False, True):
-			thread   = a.Thread()
-			lifetime = thread.start()
+			thread          = a.Thread()
+			lifetime_future = thread.start()
 			entered  = Event()
 			cleaned  = Event()
 
 			try:
-				assert lifetime is thread.start()
-				assert lifetime.status == a.Future.ENGAGED
+				assert lifetime_future is thread.start()
+				assert lifetime_future.status == a.Future.ENGAGED
 				operation = thread.run(cls._wait, entered, cleaned)
 				assert entered.wait(5)
 
 				if cancel:
-					lifetime.cancel()
+					lifetime_future.cancel()
 				else:
 					thread.stop()
 
 				assert cleaned.is_set()
 				assert operation.is_done()
-				assert lifetime.get_result(timeout=5) is None
+				assert lifetime_future.get_result(timeout=5) is None
 			finally:
 				thread.stop()
 
@@ -678,18 +678,18 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_root_lifetime(cls):
-		thread   = a.Thread()
-		lifetime = thread.start(cls._identify_lifetime)
-		assert lifetime.get_result(timeout=5) is lifetime
+		thread          = a.Thread()
+		lifetime_future = thread.start(cls._identify_lifetime)
+		assert lifetime_future.get_result(timeout=5) is lifetime_future
 		thread.stop()
 
 		thread   = a.Thread()
-		lifetime = thread.start(partial(int, 'invalid'))
+		lifetime_future = thread.start(partial(int, 'invalid'))
 
 		try:
-			lifetime.get_result(timeout=5)
+			lifetime_future.get_result(timeout=5)
 		except ValueError:
-			assert lifetime.status == a.Future.FAILED
+			assert lifetime_future.status == a.Future.FAILED
 		else:
 			assert False, 'Root failure was not propagated'
 
@@ -718,20 +718,20 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 		released = a.Future()
 		cleaned  = a.Future()
 		thread   = a.Thread()
-		lifetime = thread.start(partial(cls._retire_root, entered, cleaning, released, cleaned))
+		lifetime_future = thread.start(partial(cls._retire_root, entered, cleaning, released, cleaned))
 
 		try:
-			assert entered.get_result(timeout=5)[0] is lifetime
-			canceller = NativeThread(target=lifetime.cancel)
+			assert entered.get_result(timeout=5)[0] is lifetime_future
+			canceller = NativeThread(target=lifetime_future.cancel)
 			canceller.start()
 			cleaning.get_result(timeout=5)
-			assert not lifetime.is_done()
+			assert not lifetime_future.is_done()
 		finally:
 			released.set_result(None)
 
 		canceller.join(timeout=5)
 		assert not canceller.is_alive()
-		assert lifetime.status == a.Future.CANCELLED
+		assert lifetime_future.status == a.Future.CANCELLED
 		assert cleaned.is_done()
 		thread.stop()
 

@@ -469,11 +469,11 @@ class Thread:
 		*args,              # Positional operation arguments.
 		**kwargs            # Keyword operation arguments.
 	):
-		worker   = cls()
-		lifetime = worker.start(partial(method, *args, **kwargs))
+		worker          = cls()
+		lifetime_future = worker.start(partial(method, *args, **kwargs))
 
 		try:
-			result = await lifetime
+			result = await lifetime_future
 		finally:
 			await worker.astop()
 

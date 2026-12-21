@@ -25,7 +25,7 @@ class Lifecycle(Module):
 	__children__ = None  # Name of the public owned collection.
 	__thread__   = None  # Name of the public dedicated execution destination.
 
-	_lifetime         = None   # Complete owned execution.
+	_lifetime_future  = None   # Complete owned execution.
 	_running          = False  # Readiness and serving admission.
 	_changed          = None   # Active composition's next membership change.
 	_composition_lock = None   # Serialize composition changes and retirement.
@@ -149,11 +149,11 @@ class Lifecycle(Module):
 	# ----------------------------------------------------------------------
 	def _check_children(self):
 		for name, child in self._get_children().items():
-			lifetime = child._lifetime
+			lifetime_future = child._lifetime_future
 
-			if lifetime is None or lifetime.is_done():
-				if lifetime is not None and lifetime.status == Future.FAILED:
-					lifetime.get_result()
+			if lifetime_future is None or lifetime_future.is_done():
+				if lifetime_future is not None and lifetime_future.status == Future.FAILED:
+					lifetime_future.get_result()
 				else:
 					raise RuntimeError(f'Owned child terminated: {name}')
 
@@ -163,10 +163,10 @@ class Lifecycle(Module):
 		while True:
 			async with self._composition_lock:
 				self._check_children()
-				changed   = self._changed
-				lifetimes = tuple(child._lifetime for child in self._get_children().values())
+				changed          = self._changed
+				lifetime_futures = tuple(child._lifetime_future for child in self._get_children().values())
 
-			await Thread.__await_first__(changed, *lifetimes)
+			await Thread.__await_first__(changed, *lifetime_futures)
 
 	# Execute synchronous and asynchronous domain hooks on their owning Thread.
 	# ----------------------------------------------------------------------
@@ -226,33 +226,34 @@ class Lifecycle(Module):
 		*args,    # Positional acquisition arguments.
 		**kwargs  # Keyword acquisition arguments.
 	) -> Future:
-		if self._lifetime is None or self._lifetime.is_done():
-			ready     = Future()
-			operation = partial(self._run, ready, args, kwargs)
-			lifetime  = Thread.get_current().run(operation) if self.__thread__ is None else Thread().start(operation)
+		if self._lifetime_future is None or self._lifetime_future.is_done():
+			ready           = Future()
+			operation       = partial(self._run, ready, args, kwargs)
+			lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
+				else Thread().start(operation))
 
-			self._lifetime = lifetime
-			await Thread.__await_first__(ready, lifetime, cancel_on_error=True)
+			self._lifetime_future = lifetime_future
+			await Thread.__await_first__(ready, lifetime_future, cancel_on_error=True)
 
 			if not ready.is_done():
-				await lifetime
+				await lifetime_future
 		else:
 			raise RuntimeError('Already running')
 
-		return lifetime
+		return lifetime_future
 
 	# Return the same lifetime after cancellation and actual resource release.
 	# ----------------------------------------------------------------------
 	async def stop(self) -> Future | None:
-		lifetime = self._lifetime
+		lifetime_future = self._lifetime_future
 
-		if lifetime is not None and not lifetime.is_done():
-			await lifetime.acancel()
+		if lifetime_future is not None and not lifetime_future.is_done():
+			await lifetime_future.acancel()
 
-			if lifetime.status == Future.FAILED:
-				await lifetime
+			if lifetime_future.status == Future.FAILED:
+				await lifetime_future
 
-		return lifetime
+		return lifetime_future
 
 	# Admit a named component before replacing the previous one.
 	# ----------------------------------------------------------------------
