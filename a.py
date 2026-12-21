@@ -9,6 +9,7 @@ import builtins
 import copy
 import logging
 import os, sys
+import re
 import shutil
 
 from types import SimpleNamespace
@@ -121,6 +122,8 @@ class AMeta(type):
 
 
 class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
+	_CLASS_NAME_PATTERN = r'[A-Z][A-Za-z0-9_]*'  # Canonical class name token.
+
 	ReflectionMeta      = ReflectionMeta       # Metaclass for shared declaration inspection and reflection.
 	Reflection          = Reflection           # Declaration inspection for discovering signatures and metadata.
 	ModuleMeta          = ModuleMeta           # Metaclass enforcing the native module construction contract.
@@ -346,6 +349,12 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	# ----------------------------------------------------------------------
 	def start(self):
 		self.services.FileManager
+
+	# Recognize an unqualified class name in the canonical Almasi namespace.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def is_class_name(name: str) -> bool:
+		return re.fullmatch(A._CLASS_NAME_PATTERN, name) is not None
 
 	# Extend the namespace through an explicit, canonical library name.
 	# Initialization belongs to the caller after extend() returns.
