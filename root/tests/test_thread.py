@@ -696,17 +696,18 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 	# Keep the worker alive while root cleanup awaits dependent operations.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def _retire_root(entered, cleaning, released):
+	async def _retire_root(entered, cleaning, released, cleaned):
 		thread = a.Thread.get_current()
 		child  = thread.run(released.aget_result)
 
 		try:
-			entered.set_result(a.Future.get_current())
+			entered.set_result((a.Future.get_current(), asyncio.get_running_loop()))
 			await a.Future()
 		finally:
 			cleaning.set_result(None)
 			await child
-			await thread.run(pow, 2, 3)
+			assert await thread.run(pow, 2, 3) == 8
+			cleaned.set_result(None)
 
 	# A cancellation request must drain the root before cancelling other work.
 	# ----------------------------------------------------------------------
@@ -715,11 +716,12 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 		entered  = a.Future()
 		cleaning = a.Future()
 		released = a.Future()
+		cleaned  = a.Future()
 		thread   = a.Thread()
-		lifetime = thread.start(partial(cls._retire_root, entered, cleaning, released))
+		lifetime = thread.start(partial(cls._retire_root, entered, cleaning, released, cleaned))
 
 		try:
-			assert entered.get_result(timeout=5) is lifetime
+			assert entered.get_result(timeout=5)[0] is lifetime
 			canceller = NativeThread(target=lifetime.cancel)
 			canceller.start()
 			cleaning.get_result(timeout=5)
@@ -730,4 +732,62 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 		canceller.join(timeout=5)
 		assert not canceller.is_alive()
 		assert lifetime.status == a.Future.CANCELLED
+		assert cleaned.is_done()
 		thread.stop()
+
+	# Interrupt native loop execution rather than request normal Thread shutdown.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _interrupt_loop():
+		raise KeyboardInterrupt('Interrupted native loop')
+
+	# Serve an adopted destination so an expected native interruption is observed.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _serve_interrupted_root(cls, entered, cleaning, released, cleaned, interrupted):
+		try:
+			a.Thread.get_current().start(partial(cls._retire_root, entered, cleaning, released, cleaned))
+		except KeyboardInterrupt as error:
+			interrupted.set_result(error)
+
+	# Preserve dependent cleanup across native loop exits, including during release.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_interrupted_root_lifetime(cls):
+		for interrupt in (False, True):
+			entered     = a.Future()
+			cleaning    = a.Future()
+			released    = a.Future()
+			cleaned     = a.Future()
+			interrupted = a.Future()
+
+			native_thread = NativeThread(target=partial(
+				cls._serve_interrupted_root, entered, cleaning, released, cleaned, interrupted
+			), daemon=True)
+			native_thread.start()
+
+			try:
+				lifetime_future, loop = entered.get_result(timeout=5)
+				operation = cls._interrupt_loop if interrupt else loop.stop
+				loop.call_soon_threadsafe(operation)
+				cleaning.get_result(timeout=5)
+				assert not lifetime_future.is_done()
+
+				loop.call_soon_threadsafe(operation)
+			finally:
+				released.set_result(None)
+				native_thread.join(timeout=5)
+
+			assert not native_thread.is_alive()
+			assert cleaned.is_done()
+			if interrupt:
+				assert lifetime_future.status == a.Future.FAILED
+				try:
+					lifetime_future.get_result(timeout=5)
+				except KeyboardInterrupt as error:
+					assert error is interrupted.get_result(timeout=5)
+				else:
+					assert False, 'Native loop failure was not propagated'
+			else:
+				assert lifetime_future.status == a.Future.CANCELLED
+				assert not interrupted.is_done()

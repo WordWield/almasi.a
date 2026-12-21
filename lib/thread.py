@@ -164,7 +164,20 @@ class Thread:
 		try:
 			with self._runner:
 				try:
-					self._loop.run_forever()
+					while True:
+						try:
+							self._loop.run_forever()
+						except BaseException as error:
+							if failure is None:
+								failure = error
+
+						with self._lock:
+							has_root = self._finished in self._operations
+
+						if has_root:
+							self._finished.__request_cancel__()
+						else:
+							break
 				finally:
 					with self._lock:
 						self._state = 'stopping'
@@ -185,6 +198,9 @@ class Thread:
 					tasks = owned | other
 					if tasks:
 						self._loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+
+				if failure is not None:
+					raise failure
 		except BaseException as error:
 			failure = error
 			raise
