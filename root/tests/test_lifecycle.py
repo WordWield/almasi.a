@@ -279,3 +279,39 @@ class TestLifecycle(a.Tester):
 			caller.run(cls._dedicated).get_result(timeout=10)
 		finally:
 			caller.stop()
+
+	# Reject readiness when a child has retired during the remaining startup work.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_readiness(cls):
+		class Owner(a.Lifecycle):
+
+			__children__ = 'children'
+
+			def __init__(self):
+				self.children = {'child': a.Lifecycle()}
+
+			async def __start__(self):
+				await self.__start_children__()
+				await self.children['child'].stop()
+
+		owner = Owner()
+
+		try:
+			await owner.start()
+		except RuntimeError as error:
+			assert str(error) == 'Owned child terminated: child'
+		else:
+			assert False, 'A retired child must prevent readiness'
+
+	# Exercise the readiness boundary through the existing native runner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_readiness(cls):
+		worker_thread = a.Thread()
+		worker_thread.start()
+
+		try:
+			worker_thread.run(cls._verify_readiness).get_result(timeout=10)
+		finally:
+			worker_thread.stop()

@@ -185,6 +185,9 @@ class Lifecycle(Module):
 
 		try:
 			await Lifecycle._invoke(self.__start__, *args, **kwargs)
+			if self.__children__ is not None:
+				self._check_children()
+
 			self._running = True
 			ready.set_result(None)
 
