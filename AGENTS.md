@@ -10,9 +10,9 @@ General approval to implement a class, feature or refactoring is not approval of
 
 ## Canonical code style
 
-Before writing, reviewing, or modifying code, read the current `code_style.md` directly from the `master` branch of `apodgorny/Knowledge`:
+Before writing, reviewing, or modifying code, read the current `style.code.md` directly from the `master` branch of `WordWield/almasi.culture`:
 
-https://github.com/apodgorny/Knowledge/blob/master/code_style.md
+https://github.com/WordWield/almasi.culture/blob/master/style.code.md
 
 This file is the sole authority for code style. Do not rely on copies in chats, project attachments, memory, or local directories: they may be outdated.
 
@@ -20,10 +20,10 @@ If the canonical file cannot be retrieved, report that limitation and do not cla
 
 ## Canonical architecture guidance
 
-Read the current architecture guides directly from `apodgorny/Knowledge` before designing or modifying Almasi components:
+Read the current architecture guides directly from `WordWield/almasi.culture` before designing or modifying Almasi components:
 
-- https://github.com/apodgorny/Knowledge/blob/master/almasi_style.md
-- https://github.com/apodgorny/Knowledge/blob/master/arch_style.md
+- https://github.com/WordWield/almasi.culture/blob/master/style.almasi.md
+- https://github.com/WordWield/almasi.culture/blob/master/style.architecture.md
 
 Do not maintain local copies of these guides. Repository-specific architecture remains documented in `docs/`.
 
