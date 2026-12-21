@@ -29,8 +29,12 @@ Do not maintain local copies of these guides. Repository-specific architecture r
 
 ## Canonical agent instructions
 
-Before starting work, read and follow the current [Knowledge/AGENTS.md](https://github.com/apodgorny/Knowledge/blob/master/AGENTS.md) in full. It defines shared instructions for all Almasi projects. Follow the canonical [Almasi CI and shared runner economy](https://github.com/WordWield/almasi.culture/blob/master/style.ci.md) rules. This local file adds repository-specific requirements.
+Before starting work, read and follow the current [Knowledge/AGENTS.md](https://github.com/apodgorny/Knowledge/blob/master/AGENTS.md) in full. It defines shared instructions for all Almasi projects. Follow the canonical [Almasi CI and shared runner economy](https://github.com/WordWield/almasi.culture/blob/master/style.git.md#almasi-ci-and-shared-runner-economy) rules. This local file adds repository-specific requirements.
 
 ## Core experimental benchmarks
 
 For Core's current review branches, request an experimental benchmark by applying the PR label `benchmark-stream` or `benchmark-tracker` (remove and reapply to repeat). The label trigger works before the workflow is merged into the default branch; `workflow_dispatch` is also available once the workflow exists there.
+
+## Codex review
+
+Codex reviews, including automatic reviews, must assess adherence to the current applicable [Almasi Culture](https://github.com/WordWield/almasi.culture/blob/master/AGENTS.md) rules in addition to technical correctness. Read and follow the canonical [review requirements](https://github.com/WordWield/almasi.culture/blob/master/style.git.md#codex-review-of-culture-adherence).
