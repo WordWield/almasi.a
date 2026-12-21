@@ -159,11 +159,12 @@ class Compiler(a.Module):
 	# Traverse the admitted region, retaining each distinct symbolic execution path.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _get_paths(cls, owner, instructions, offsets, allowed):
+	def _get_paths(cls, owner, instructions, offsets, allowed, is_selected):
 		pending = [(min(allowed), [], {}, (), (), ())]
 		paths   = []
 		roots   = defaultdict(set)
 		visits  = 0
+		reached = set()
 
 		while pending:
 			index, stack, bindings, guards, effects, visited = pending.pop()
@@ -176,6 +177,7 @@ class Compiler(a.Module):
 					raise AssertionError((owner.co_name, index, stack))
 			else:
 				if index not in visited:
+					reached.add(index)
 					visits += 1
 					if visits <= cls._MAX_DEPENDENCY_VISITS:
 						state = (index, stack, bindings, guards, effects, (*visited, index))
@@ -185,10 +187,10 @@ class Compiler(a.Module):
 				else:
 					raise AssertionError(('cyclic region', owner.co_name, index))
 
-		if paths:
+		if paths and (not is_selected or reached == allowed):
 			result = tuple(sorted(paths, key=repr)), roots
 		else:
-			raise AssertionError(('No completion paths', owner.co_name))
+			raise AssertionError(('Incomplete region traversal', owner.co_name))
 
 		return result
 
@@ -211,7 +213,7 @@ class Compiler(a.Module):
 				allowed      = set(indices.values()) if offsets is None else {indices[item] for item in offsets}
 
 				if allowed:
-					result = cls._get_paths(code, instructions, indices, allowed)
+					result = cls._get_paths(code, instructions, indices, allowed, offsets is not None)
 				else:
 					raise ValueError('Empty instruction region')
 			else:

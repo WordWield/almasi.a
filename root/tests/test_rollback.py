@@ -9,7 +9,9 @@
 # Delegates: Execution and discovery to the native Tester.
 # ==============================================================================
 
+import cProfile
 import dis
+import pstats
 import statistics
 import sys
 import timeit
@@ -28,6 +30,12 @@ class TestRollback(a.Tester):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _store(receiver, value):
+		receiver.value = value
+
+	# Exercise native fallback binding when a default or keyword is supplied.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _store_default(receiver, value=3):
 		receiver.value = value
 
 	# Expose the original exception after a native write.
@@ -93,6 +101,13 @@ class TestRollback(a.Tester):
 
 			offsets = {item.offset for item in dis.get_instructions(code)}
 			assert a.Compiler.get_dependencies(code, offsets) == (paths, roots)
+
+			try:
+				a.Compiler.get_dependencies(code, {min(offsets), max(offsets)})
+			except AssertionError:
+				assert True
+			else:
+				raise AssertionError('Disconnected instructions admitted')
 		else:
 			try:
 				a.Compiler.get_dependencies(code)
@@ -173,6 +188,39 @@ class TestRollback(a.Tester):
 			assert execute(container, file, False, values) is None
 			assert container.name == 'new'
 
+	# Recheck dynamic storage and current argument binding on every invocation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_revalidate(cls):
+		if sys.version_info[:2] == (3, 11):
+			Receiver = type('Receiver', (), {})
+			receiver = Receiver()
+			function = cls._store_default
+			execute  = a.rollback(function)
+			defaults = function.__defaults__
+
+			try:
+				execute(receiver)
+				assert receiver.value == 3
+				function.__defaults__ = (8,)
+				execute(receiver)
+				assert receiver.value == 8
+				execute(receiver, value=9)
+				assert receiver.value == 9
+				execute(receiver, 10)
+				assert receiver.value == 10
+
+				Receiver.value = property(lambda self: 11)
+
+				try:
+					execute(receiver, 12)
+				except a.exceptions.RollbackImpossible:
+					assert vars(receiver)['value'] == 10
+				else:
+					raise AssertionError('Changed attribute declaration admitted')
+			finally:
+				function.__defaults__ = defaults
+
 	# Reject invalid callable types before executing them.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -204,6 +252,14 @@ class TestRollback(a.Tester):
 				protected = cls._measure(partial(decorated, *args))
 				print(f'ROLLBACK_BENCH {name}: native={native:.3f} us protected={protected:.3f} us '
 					f'overhead={protected - native:.3f} us ratio={protected / native:.2f}x', flush=True)
+
+				profile = cProfile.Profile()
+				profile.enable()
+				for _ in range(1000):
+					decorated(*args)
+				profile.disable()
+				print(f'ROLLBACK_PROFILE {name}', flush=True)
+				pstats.Stats(profile).sort_stats('cumulative').print_stats(12)
 
 			decorated = a.rollback(cls._fail)
 			native    = cls._measure(partial(cls._catch_failure, cls._fail, receiver, error))

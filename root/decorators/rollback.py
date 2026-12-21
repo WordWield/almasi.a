@@ -28,6 +28,7 @@ class Rollback(a.base.Decorator):
 
 	_VALUES     = (type(None), bool, int, float, str, bytes, object)  # Values without custom lifetime effects.
 	_BOUNDARIES = inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR  # Deferred execution.
+	_VARIADIC   = inspect.CO_VARARGS | inspect.CO_VARKEYWORDS  # Calls requiring full signature binding.
 	_MISSING    = object()  # Distinguish an absent class declaration from an ordinary value.
 	_PROTOCOL   = ('__getattribute__', '__setattr__', '__delattr__')  # Native instance storage operations.
 	_DESCRIPTORS = ('__get__', '__set__', '__delete__')  # Attribute operations that may execute code.
@@ -79,7 +80,14 @@ class Rollback(a.base.Decorator):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _get_slot(cls, slots, name):
-		return next((slot[name] for slot in slots if name in slot), cls._MISSING)
+		result = cls._MISSING
+
+		for slot in slots:
+			if name in slot:
+				result = slot[name]
+				break
+
+		return result
 
 	# Admit only values whose storage or release cannot invoke a custom lifetime protocol.
 	# ----------------------------------------------------------------------
@@ -99,35 +107,49 @@ class Rollback(a.base.Decorator):
 		elif not any(kind is allowed for allowed in cls._VALUES):
 			raise a.exceptions.RollbackImpossible('Unproved value lifetime')
 
-	# Obtain the actual ordinary instance dictionary without invoking custom setters.
+	# Obtain native storage and validate every requested attribute against its actual declaration.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _get_storage(cls, receiver, targets):
-		slots = cls._get_slots(type(receiver))
+	def _get_storage(
+		cls,
+		receiver,
+		name,
+		storages = None
+	):
+		identity = id(receiver)
+		entry    = None if storages is None else storages.get(identity)
 
-		if all(cls._get_slot(slots, name) is vars(object)[name] for name in cls._PROTOCOL):
-			if type(cls._get_slot(slots, '__dict__')) is types.GetSetDescriptorType:
-				for name in targets:
-					declaration = cls._get_slot(slots, name)
+		if entry is None:
+			slots = cls._get_slots(type(receiver))
 
-					if declaration is not cls._MISSING:
-						protocol = cls._get_slots(type(declaration))
+			if all(cls._get_slot(slots, item) is vars(object)[item] for item in cls._PROTOCOL):
+				if type(cls._get_slot(slots, '__dict__')) is types.GetSetDescriptorType:
+					storage = object.__getattribute__(receiver, '__dict__')
 
-						if any(cls._get_slot(protocol, item) is not cls._MISSING for item in cls._DESCRIPTORS):
-							raise a.exceptions.RollbackImpossible('Custom attribute descriptor')
+					if type(storage) is dict and all(type(key) is str for key in storage):
+						entry = (receiver, storage, slots)
 
-				storage = object.__getattribute__(receiver, '__dict__')
-
-				if type(storage) is dict and all(type(key) is str for key in storage):
-					result = storage
+						if storages is not None:
+							storages[identity] = entry
+					else:
+						raise a.exceptions.RollbackImpossible('Unproved attribute mapping')
 				else:
-					raise a.exceptions.RollbackImpossible('Unproved attribute mapping')
+					raise a.exceptions.RollbackImpossible('Unproved instance storage')
 			else:
-				raise a.exceptions.RollbackImpossible('Unproved instance storage')
-		else:
-			raise a.exceptions.RollbackImpossible('Custom attribute protocol')
+				raise a.exceptions.RollbackImpossible('Custom attribute protocol')
 
-		return result
+		_, storage, slots = entry
+
+		if name is not None:
+			declaration = cls._get_slot(slots, name)
+
+			if declaration is not cls._MISSING:
+				protocol = cls._get_slots(type(declaration))
+
+				if any(cls._get_slot(protocol, item) is not cls._MISSING for item in cls._DESCRIPTORS):
+					raise a.exceptions.RollbackImpossible('Custom attribute descriptor')
+
+		return storage
 
 	# Validate function identity and metadata before inspecting its calling convention.
 	# ----------------------------------------------------------------------
@@ -209,7 +231,7 @@ class Rollback(a.base.Decorator):
 		elif len(term) == 2 and type(kind) is str and kind.startswith('attribute:'):
 			name        = kind.split(':', 1)[1]
 			receiver    = cls._resolve(function, arguments, term[1], journal)
-			storage     = cls._get_storage(receiver, ())
+			storage     = cls._get_storage(receiver, None)
 			declaration = cls._get_slot(cls._get_slots(type(receiver)), name)
 
 			if (id(storage), name) not in journal and name not in storage and type(declaration) is types.FunctionType:
@@ -242,11 +264,11 @@ class Rollback(a.base.Decorator):
 	# Record each actual storage cell once, before any native body effect.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _save(cls, function, arguments, effect, journal):
+	def _save(cls, function, arguments, effect, journal, storages):
 		name     = effect[0].split(':', 1)[1]
 		receiver = cls._resolve(function, arguments, effect[1], journal)
 		value    = cls._resolve(function, arguments, effect[2], journal)
-		storage  = cls._get_storage(receiver, (name,))
+		storage  = cls._get_storage(receiver, name, storages)
 		key      = (id(storage), name)
 
 		cls._check_value(value, set())
@@ -259,26 +281,47 @@ class Rollback(a.base.Decorator):
 	# Expand the selected invocation and its native callees into one restoration journal.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _get_plan(cls, function, args, kwargs, journal, active, paths=None):
+	def _get_plan(
+		cls,
+		function,
+		args,
+		kwargs,
+		journal,
+		active,
+		paths = None,
+		code  = None
+	):
 		if type(function) is types.MethodType:
 			args     = (function.__self__, *args)
 			function = function.__func__
 
-		code     = cls._get_native_code(function)
+		code     = cls._get_native_code(function) if code is None else code
 		identity = id(code)
 
 		if identity not in active:
-			paths   = cls._get_certificate(code) if paths is None else paths
-			binding = inspect.signature(function, follow_wrapped=False).bind(*args, **kwargs)
-			binding.apply_defaults()
-			arguments = binding.arguments
-			selected  = [path for path in paths if all(
+			paths = cls._get_certificate(code) if paths is None else paths
+
+			is_positional = (
+				not kwargs and len(args) == code.co_argcount and not code.co_kwonlyargcount
+				and not code.co_flags & cls._VARIADIC
+			)
+
+			if is_positional:
+				arguments = dict(zip(code.co_varnames, args))
+			else:
+				binding = inspect.signature(function, follow_wrapped=False).bind(*args, **kwargs)
+				binding.apply_defaults()
+				arguments = binding.arguments
+
+			selected = [path for path in paths if all(
 				cls._get_guard(function, arguments, guard[1], journal) is (guard[0] == 'true')
 				for guard in path[1][1:]
 			)]
 
 			if len(selected) == 1:
-				path = selected[0]
+				path     = selected[0]
+				storages = {}
+
 				active.add(identity)
 
 				try:
@@ -286,7 +329,7 @@ class Rollback(a.base.Decorator):
 						kind = effect[0]
 
 						if kind.startswith('store-attribute:'):
-							cls._save(function, arguments, effect, journal)
+							cls._save(function, arguments, effect, journal, storages)
 						elif kind == 'call':
 							callee = cls._resolve(function, arguments, effect[1], journal)
 							values = tuple(cls._resolve(function, arguments, term, journal) for term in effect[2:])
@@ -316,7 +359,7 @@ class Rollback(a.base.Decorator):
 			journal = {}
 
 			try:
-				cls._get_plan(function, args, kwargs, journal, set(), paths)
+				cls._get_plan(function, args, kwargs, journal, set(), paths, code)
 			except RecursionError as error:
 				raise a.exceptions.RollbackImpossible('Dependency budget exceeded') from error
 

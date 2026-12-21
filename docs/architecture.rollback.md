@@ -77,6 +77,11 @@ The native wrapper closure is the same required function-binding pattern
 as Core Strict. The code uses a single invocation-local dictionary for
 before-images; the static top-level paths are retained by the wrapper.
 No shared mutable cache or dependency on Almasi Code is introduced.
+A full positional call binds directly from native parameter slots; all
+other calls use the existing signature binding and current defaults.
+Each invocation validates a receiver's native storage once per selected
+path, while checking every target declaration separately. Storage facts
+are never reused across separate invocations.
 
 Performance is measured by the existing native Tester: median of five
 2,000-call samples for one write, four native Container writes, and a
