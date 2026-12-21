@@ -285,4 +285,4 @@ class Future:
 		self.__request_cancel__(exception)
 
 		if not self.is_done():
-			await self._await()
+			await almasi.a.Thread.__await_all__(self, cancel_on_error=True)

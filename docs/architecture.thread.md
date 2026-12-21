@@ -29,7 +29,7 @@ is true exactly for the last three terminal outcomes.
   observation.
 - `cancel(exception=None)` and `await acancel(exception=None)` request
   cancellation and wait until the actual outcome is terminal, returning
-  None. The optional exception is a BaseException instance, not injection
+  None. Cancellation of an asynchronous cancellation caller propagates only after the actual terminal outcome. Ordinary result observation remains independently cancellable. The optional exception is a BaseException instance, not injection
   into the operation. The first cancellation request supplies the reason.
   A CANCELLED outcome raises that reason on retrieval, or the native
   cancellation exception if none was supplied. Repeated cancellation of
@@ -84,7 +84,7 @@ returns the canonical main OS thread destination; `get_current()` returns
 the calling OS thread's canonical destination, adopting an external OS
 thread lazily. Neither getter starts a thread or allocates an event loop.
 
-- `start()` launches a new destination once. A created worker launches its
+- `start(operation=None) -> Future` launches a new destination once and returns its canonical lifetime. An optional zero-argument callable may return a value or an awaitable. It is the root operation, admitted using the Thread's own Future, not a separate operation Future. Normal return or failure initiates retirement; cancellation requests termination of the root first, leaving the destination available for its cleanup. Remaining work is retired only after the root ends. The root result, failure or cancellation is published after loop closure. A running destination accepts repeated parameterless `start()` only. The handle becomes terminal after the owned loop drains and closes. Cancelling it requests the same graceful shutdown as `stop()`; successful shutdown yields `None`. A created worker launches its
   owned loop and returns; an adopted OS thread serves its own loop until
   shutdown. Repeated calls while started return immediately without
   launching another loop, including calls from the destination itself.
@@ -105,7 +105,7 @@ thread lazily. Neither getter starts a thread or allocates an event loop.
   operations, drain owned cleanup and close the owned loop. The destination
   must have started. External callers wait; a caller inside the destination
   requests shutdown and returns, as it cannot await its own termination.
-  Repeated stop after start is harmless. Synchronous work already running
+  Repeated stop after start is harmless. External asynchronous shutdown drains and joins the worker before propagating cancellation of its caller. Synchronous work already running
   must return or raise. Stop never closes an externally owned loop.
 
 A local submission on an adopted OS thread with an already running foreign

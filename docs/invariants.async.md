@@ -584,3 +584,11 @@ execution, not a Thread instance or a separate Future. Preserve native delay,
 result, cancellation and zero-delay yielding semantics; introduce no additional
 scheduler, operation or lifecycle. Thread.run retains independent delayed
 execution. See architecture.thread.md for usage and constraints.
+
+## Lifetime Future: Thread
+
+A successful `Thread.start()` returns the existing canonical lifetime Future. Repeated starts of a running Thread return the same handle. For an adopted Thread, the initial start retains its blocking serving contract and returns the handle after retirement. Cancellation of the lifetime requests the same loop shutdown as stop; terminal success follows cleanup and loop closure. Waiting on one's own Thread lifetime from inside its execution is rejected. Ordinary operation Future semantics remain unchanged.
+
+### Root operation identity
+
+The owner-approved `Thread.start(operation=None)` uses the existing Thread lifetime as the optional root's canonical Future. The root remains able to execute and await dependent work during its cancellation cleanup. Its terminal outcome is published after the remaining owned operations drain and the loop closes. The existing external stop and join behavior is retained. `run_in_thread()` uses this same root operation contract.
