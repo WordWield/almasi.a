@@ -2,26 +2,32 @@
 # STREAM
 # ==============================================================================
 # PURPOSE:
-# Append binary data to a named file and read independent byte ranges.
+# Append binary data, read independent byte ranges and follow appended bytes.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Byte-oriented append, range access and retained file descriptors.
+# Owns: Byte-oriented append, range access and independent live readers.
 # Delegates: Filesystem identity and subscription to File.
 # ==============================================================================
 
 import os
 import sys
-from contextlib import suppress
-from threading  import Lock
+from collections.abc import AsyncIterator
+from contextlib      import suppress
+from functools       import partial
+from threading       import Lock
 
 from .change_queue import ChangeQueue
 from .file         import File
+from .future       import Future
 
 
 class Stream(File):
 
-	_metadata_queue = None
-	_metadata_lock  = Lock()
+	_CHUNK_SIZE   = 65536  # Maximum bytes delivered in one iteration.
+	_READ_TIMEOUT = 1      # Recheck if the physical observer misses a write.
+
+	_metadata_queue = None  # Shared metadata updates for open-file writes.
+	_metadata_lock  = Lock()  # Serialize creation of the shared metadata queue.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -43,9 +49,39 @@ class Stream(File):
 		self._writer = None
 		self._lock   = Lock()
 
+	# Follow the file independently until the consumer closes its iterator.
+	# ----------------------------------------------------------------------
+	async def __aiter__(self) -> AsyncIterator[bytes]:
+		wake_futures = [Future()]
+
+		with open(self.get_path(), 'rb') as source:
+			resource = self.subscribe(partial(self._notify, wake_futures))
+
+			try:
+				while True:
+					wake_futures[0] = Future()
+					data            = source.read(self._CHUNK_SIZE)
+
+					if data:
+						yield data
+					else:
+						try:
+							await wake_futures[0].aget_result(timeout=self._READ_TIMEOUT)
+						except TimeoutError:
+							wake_futures[0].cancel()
+			finally:
+				resource.unsubscribe()
+				wake_futures[0].cancel()
+
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Wake the current reader when the physical file changes.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _notify(wake_futures, _changes):
+		wake_futures[0].set_result(None)
 
 	# Make open-file writes visible to native macOS observation in batches.
 	# ----------------------------------------------------------------------

@@ -9,10 +9,13 @@
 # Delegates: Storage and notification delivery to Core.
 # ==============================================================================
 
+import asyncio
 import os
 import tempfile
 
+from collections.abc    import AsyncIterable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib        import aclosing
 from queue import Queue
 from time import monotonic, sleep
 from unittest import TestCase
@@ -21,6 +24,46 @@ from almasi import a
 
 
 class TestStreamResource(a.Tester):
+
+	# ======================================================================
+	# PRIVATE METHODS
+	# ======================================================================
+
+	# Verify independent iteration, appended bytes and cancellation while idle.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _read_async(stream):
+		assert isinstance(stream, AsyncIterable)
+		stream.write(b'abc')
+
+		async with aclosing(aiter(stream)) as first, aclosing(aiter(stream)) as second:
+			assert await asyncio.wait_for(anext(first), 5) == b'abc'
+			assert await asyncio.wait_for(anext(second), 5) == b'abc'
+
+			pending = asyncio.create_task(anext(first))
+
+			try:
+				await asyncio.sleep(0)
+				assert not pending.done()
+				stream.write(b'def')
+				assert await asyncio.wait_for(pending, 5) == b'def'
+				assert await asyncio.wait_for(anext(second), 5) == b'def'
+			finally:
+				if not pending.done():
+					pending.cancel()
+					await asyncio.gather(pending, return_exceptions=True)
+
+			pending = asyncio.create_task(anext(first))
+
+			try:
+				await asyncio.sleep(0)
+				assert not pending.done()
+			finally:
+				pending.cancel()
+				await asyncio.gather(pending, return_exceptions=True)
+
+			assert pending.cancelled()
+			assert first.ag_frame is None
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -47,6 +90,15 @@ class TestStreamResource(a.Tester):
 			assert directory.load('data.stream') == b'abcdef'
 			assert directory.touch('data.stream').read() == b'abcdef'
 			assert isinstance(directory.data, a.Stream)
+
+	# Follow a real native stream through the standard asynchronous protocol.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_async_iteration(cls):
+		with tempfile.TemporaryDirectory() as root:
+			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
+			asyncio.run(cls._read_async(stream))
+			stream.invalidate()
 
 	# Reject malformed coordinates and nonbinary writes.
 	# ----------------------------------------------------------------------

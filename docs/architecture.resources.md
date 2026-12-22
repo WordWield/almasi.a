@@ -109,6 +109,16 @@ reads from an absolute byte offset (None means zero) to EOF or a maximum length.
 There is no retention limit, EOF state, cursor or temporary file. Empty writes
 do not change the file.
 
+`aiter(stream)` creates a fresh asynchronous iterator of bytes starting at offset
+zero, delivering existing bytes and then waiting for appended bytes. Each iterator
+owns its read handle and observation; close it with `await iterator.aclose()` or
+`contextlib.aclosing` when finished. Cancellation while waiting releases both.
+Current EOF is not termination. A bounded one-second recheck preserves progress
+if physical observation misses a write. Multiple readers are independent; `Log`
+inherits the same raw-byte iteration contract. No additional Stream abstraction
+or explicit ABC inheritance is required: `Stream` implements `AsyncIterable`
+through Python's native `__aiter__` protocol.
+
 `Log.write(data: str)` appends one UTF-8 physical line containing a Unix timestamp,
 a tab and a JSON-escaped string terminated by LF. Embedded newlines and backslashes
 round-trip. `Log.read(position=None)` returns a list of (float timestamp, str text)
