@@ -1,38 +1,44 @@
 # Architecture: Process
 
-`a.Process(name, command, cwd=None, env=None, filter_log=None)` owns one local OS child.
-Name is one directory component. An active application is required; Process
-creates its directory at start using the native application mkdir operation:
-
-`root/processes/<name>/<pid>/`
-
-The directory contains stdout.log, stderr.log and state.json. Existing output
-is not truncated. The active application's processes directory is removed
-on the next application startup (main extend). Do not place source components
-or durable data under that reserved directory. A single active supervisor
-must own each application root; concurrent starts of the same application
-would otherwise remove one another's history.
+`a.Process(name, command, cwd=None, env=None, filter_log=None, stop_signal=signal.SIGTERM, stop_timeout=30)`
+owns one local OS child and inherits the native asynchronous Lifecycle.
+Name is one directory component; an active application and a serving Thread or
+asyncio event loop are required. One Process instance launches at most one
+successfully acquired child. The constructor does not acquire resources.
+`stop_signal` is a valid native signal; `stop_timeout` is a finite nonnegative
+number of seconds. Start returns the Lifetime Future after acquisition.
+Stop cancels the lifetime, delivers the configured signal, escalates to
+SIGKILL after the grace period and waits without a second deadline for actual
+exit, pipe draining, and final history publication. Observation timeouts
+do not cancel or complete an operation. Natural exit is SUCCEEDED even
+with a nonzero OS exit code; explicit stop is CANCELLED; genuine acquisition,
+capture or release failures propagate. The native exit code is stored in state.
+`send_signal(sig)` delivers a native signal without waiting or cancelling the
+lifetime. It is a no-op before acquisition. Stop before start returns None;
+repeated stop returns the same terminal handle. No compatibility wait method.
 
 ```python
+from almasi import a
+
 process = a.Process('example', ['python', '-c', 'print("hello")'])
-process.start()
-assert process.wait(timeout=10) == 0
+lifetime_future = await process.start()
+await lifetime_future.aget_result(timeout=10)
+assert process.state.load()['returncode'] == 0
 assert ''.join(text for _, text in process.stdout.read()) == 'hello\n'
 ```
 
-Before start, stdin, stdout, stderr and state are unavailable. After start,
-stdout and stderr are Log files; state is an ordinary JSON File.
-The process captures both pipes independently, using incremental UTF-8 decoding
-with replacement for invalid bytes. Without a filter each decoded chunk is a timestamped Log record.
-State snapshots are replaced atomically and report running, exited or failed,
-with returncode None while running and an integer afterward.
-
-start launches once; stop(sig=SIGTERM) sends a signal to the child.
-wait(timeout=None) waits for exit, drained pipes and final state publication;
-it raises TimeoutExpired on timeout or RuntimeError on capture failure.
-stdin is the native binary pipe; close it to send EOF. Observers retain the
-Resource returned from file.subscribe(callback) and unsubscribe from that object.
-Files remain after the child and its Process instance are gone.
+The application owns history at `root/processes/<name>/<pid>/`. The directory
+contains stdout.log, stderr.log and state.json. Existing output is not
+truncated. The active application's processes directory is removed on the
+next application startup (main extend). Do not place source or durable data
+under that reserved directory. A single active supervisor owns each application
+root. Before acquisition stdin, stdout, stderr and state are None. After
+acquisition stdin is the native binary pipe (close it to send EOF), stdout and
+stderr are Log files, and state is an ordinary JSON File. The resources retain
+their identity and files survive termination. State snapshots are atomic:
+running, exited or failed; returncode is None while running and the native
+integer afterward. Observers retain the Resource from file.subscribe(callback)
+and unsubscribe from that object.
 
 ## Filtering captured output
 
@@ -61,13 +67,13 @@ from almasi import a
 
 mask = partial(re.compile(re.escape(secret)).sub, '[REDACTED]')
 process = a.Process('provider', command, env=env, filter_log=mask)
-process.start()
+lifetime_future = await process.start()
 ```
 
 ## Interpreter-owned instance registry
 
 `Process.processes: dict[str, a.Process]` keeps actual references to successfully started children by their
-constructor names, with synchronized publication and withdrawal. Native wait
+constructor names, with synchronized publication and withdrawal. Native termination
 withdraws the matching instance before output draining finishes. No child
 environment metadata, PID catalog or transport is added.
 The dictionary belongs to the launching Python interpreter, not to the machine
