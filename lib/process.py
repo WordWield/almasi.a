@@ -10,14 +10,19 @@
 # ==============================================================================
 
 import codecs
+import fcntl
 import os
+import re
 import signal
+import socket
+import stat
 import subprocess
+from contextlib import suppress
 from functools import partial
 from io        import TextIOWrapper
 from math      import isfinite
 from operator  import attrgetter
-from threading import Lock
+from time     import time
 from typing    import BinaryIO, Callable
 
 from .lifecycle import Lifecycle
@@ -28,10 +33,9 @@ class Process(Lifecycle):
 
 	_CHUNK_SIZE   = 65536  # Maximum pipe read size.
 	_STOP_TIMEOUT = 30     # Default graceful termination deadline.
-
-	processes = {}  # Live named children owned by this interpreter.
-
-	_instances_lock = Lock()  # Serialize publication and withdrawal across owners.
+	_REGISTRY     = os.path.expanduser('~/.almasi/processes')  # Shared per-user socket namespace.
+	_SOCKET_NAME  = re.compile(r'(.+)\.([1-9][0-9]*)\.sock')   # Named owner execution identity.
+	_TIME_UNITS   = (1, 60, 3600, 86400)  # Units in the native ps elapsed-time column.
 
 	_name              = None  # Logical process name.
 	_command           = None  # Executable and arguments.
@@ -45,6 +49,7 @@ class Process(Lifecycle):
 	_stderr            = None  # Captured diagnostic output.
 	_state             = None  # Published native state.
 	_process           = None  # Acquired native child.
+	_socket            = None  # Owned registration endpoint.
 	_completion_future = None  # Native retirement and drained output.
 
 	stdout = property(attrgetter('_stdout'))  # Stable captured standard output.
@@ -93,6 +98,7 @@ class Process(Lifecycle):
 	def __start__(self):
 		if self._process is None:
 			if self.__app__ is not None:
+				self.__register__()
 				self._process = subprocess.Popen(
 					self._command,
 					cwd               = self._cwd,
@@ -111,9 +117,7 @@ class Process(Lifecycle):
 				self._stdout.filter = self._stderr.filter = self._filter_log
 				self._write_state('running', None)
 
-				with Process._instances_lock:
-					self._completion_future = Thread().start(self._complete)
-					Process.processes[self._name] = self
+				self._completion_future = Thread().start(self._complete)
 			else:
 				raise RuntimeError('Process requires an active Almasi application')
 		else:
@@ -127,26 +131,100 @@ class Process(Lifecycle):
 	# Apply one termination policy and await the acquired child's release.
 	# ----------------------------------------------------------------------
 	async def __stop__(self):
-		if self._completion_future is not None:
-			try:
-				if self._process.poll() is None:
-					try:
-						self.send_signal(self._stop_signal)
-					finally:
-						_, pending_futures = await Thread.__await_first__(
-							self._completion_future, timeout=self._stop_timeout
-						)
-						if pending_futures:
-							self.send_signal(signal.SIGKILL)
-			finally:
-				await self._completion_future
-		elif self._process is not None:
-			with self._process:
-				self._process.kill()
-				await Thread().start(self._process.wait)
+		try:
+			if self._completion_future is not None:
+				try:
+					if self._process.poll() is None:
+						try:
+							self.send_signal(self._stop_signal)
+						finally:
+							_, pending_futures = await Thread.__await_first__(
+								self._completion_future, timeout=self._stop_timeout
+							)
+							if pending_futures:
+								self.send_signal(signal.SIGKILL)
+				finally:
+					await self._completion_future
+			elif self._process is not None:
+				with self._process:
+					self._process.kill()
+					await Thread().start(self._process.wait)
 
-			if self._state is not None:
-				self._write_state('failed', self._process.returncode)
+				if self._state is not None:
+					self._write_state('failed', self._process.returncode)
+		finally:
+			self.__unregister__()
+
+	# Reserve a unique name and publish the owner's native communication endpoint.
+	# ----------------------------------------------------------------------
+	def __register__(self):
+		os.makedirs(self._REGISTRY, mode=0o700, exist_ok=True)
+		directory = os.open(self._REGISTRY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+		try:
+			info = os.fstat(directory)
+			if info.st_uid == os.getuid() and not info.st_mode & 0o077:
+				fcntl.flock(directory, fcntl.LOCK_EX)
+				if self._name not in self.__cleanup__():
+					self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+					try:
+						self._socket.bind(os.path.join(self._REGISTRY, f'{self._name}.{os.getpid()}.sock'))
+						self._socket.listen()
+					except BaseException:
+						self.__unregister__()
+						raise
+				else:
+					raise RuntimeError(f'Process name already registered: {self._name}')
+			else:
+				raise PermissionError('Process registry must be private to its owner')
+		finally:
+			os.close(directory)
+
+	# Withdraw only this execution's address and release its native endpoint.
+	# ----------------------------------------------------------------------
+	def __unregister__(self):
+		if self._socket is not None:
+			try:
+				path = self._socket.getsockname()
+				if path:
+					with suppress(FileNotFoundError):
+						os.unlink(path)
+			finally:
+				self._socket.close()
+				self._socket = None
+
+	# Remove dead owners without probing or filling live stream accept queues.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def __cleanup__(cls):
+		names = set()
+
+		with os.scandir(cls._REGISTRY) as entries:
+			snapshot = time()
+			output = subprocess.check_output(['ps', '-axo', 'pid=,etime=,stat='], text=True)
+			owners = {}
+			for line in output.splitlines():
+				pid, elapsed, state = line.split()
+				if not state.startswith('Z'):
+					parts = reversed(elapsed.replace('-', ':').split(':'))
+					seconds = sum(int(part) * unit for part, unit in zip(parts, cls._TIME_UNITS))
+					owners[int(pid)] = snapshot - seconds - 1
+
+			for entry in entries:
+				match = cls._SOCKET_NAME.fullmatch(entry.name)
+				if match is not None:
+					with suppress(FileNotFoundError):
+						info = entry.stat(follow_symlinks=False)
+						if stat.S_ISSOCK(info.st_mode):
+							name, pid = match.groups()
+							started = owners.get(int(pid))
+							created = getattr(info, 'st_birthtime', info.st_mtime)
+							if started is None or started > created:
+								os.unlink(entry.path)
+							else:
+								names.add(name)
+
+		return names
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -190,10 +268,6 @@ class Process(Lifecycle):
 					if self._process.poll() is None:
 						self._process.kill()
 						self._process.wait()
-
-					with Process._instances_lock:
-						if Process.processes.get(self._name) is self:
-							del Process.processes[self._name]
 
 					await Thread.__await_all__(*reader_futures)
 					for reader_future in reader_futures:
