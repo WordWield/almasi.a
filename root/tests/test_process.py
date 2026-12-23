@@ -9,16 +9,16 @@
 # Delegates: Storage and notification delivery to Core.
 # ==============================================================================
 
+import asyncio
 import os
 import re
 import signal
-import subprocess
 import sys
 import tempfile
 
 from functools import partial
 from queue import Queue
-from time import monotonic, sleep
+from time import monotonic
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -34,21 +34,21 @@ class TestProcess(a.Tester):
 	# Verify native stdin, independent pipe capture and final state.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_lifecycle(cls):
+	async def _test_lifecycle(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('echo', [sys.executable, '-c', 'import sys; data = sys.stdin.buffer.read(); sys.stdout.buffer.write(data); sys.stderr.buffer.write(b"error"); sys.exit(7)'])
-			with TestCase().assertRaises(RuntimeError):
-				process.stdout
+			assert process.stdout is None
 
 			try:
-				process.start()
+				process_future = await process.start()
 				stdout = process.stdout
 				stderr = process.stderr
 				state  = process.state
 				assert state.load() == {'status': 'running', 'returncode': None}
 				assert process.stdin.write(b'input') == 5
 				process.stdin.close()
-				assert process.wait(timeout=10) == 7
+				await process_future.aget_result(timeout=10)
+				assert process.state.load()['returncode'] == 7
 				assert process.stdout is stdout
 				assert process.stderr is stderr
 				assert process.state is state
@@ -58,79 +58,82 @@ class TestProcess(a.Tester):
 				assert os.path.dirname(stdout.get_path()) == os.path.dirname(state.get_path())
 				assert os.path.relpath(state.get_path(), os.path.realpath(root)).split(os.sep)[:2] == ['processes', 'echo']
 			finally:
-				process.stop()
+				await process.stop()
 
 	# Drain both pipes beyond OS buffer capacity.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_large_output(cls):
+	async def _test_large_output(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('large', [sys.executable, '-c', 'import os; os.write(1, b"a" * 1048576); os.write(2, b"b" * 1048576)'])
 			try:
-				process.start()
-				assert process.wait(timeout=10) == 0
+				process_future = await process.start()
+				await process_future.aget_result(timeout=10)
+				assert process.state.load()['returncode'] == 0
 				assert ''.join(text for _, text in process.stdout.read()) == 'a' * 1048576
 				assert ''.join(text for _, text in process.stderr.read()) == 'b' * 1048576
 			finally:
-				process.stop()
+				await process.stop()
 
 	# Observe real output and then terminate the child.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_stop(cls):
+	async def _test_stop(cls):
 		a.start()
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('live', [sys.executable, '-u', '-c', 'import time; time.sleep(1); print("ready"); time.sleep(60)'])
-			process.start()
+			process_future = await process.start()
 			events       = Queue()
 			subscription = process.stdout.subscribe(events.put)
 
 			try:
 				deadline = monotonic() + 10
 				while ''.join(text for _, text in process.stdout.read()) != 'ready\n':
-					events.get(timeout=max(0, deadline - monotonic()))
+					await asyncio.to_thread(events.get, timeout=max(0, deadline - monotonic()))
 
 				assert ''.join(text for _, text in process.stdout.read()) == 'ready\n'
-				with TestCase().assertRaises(subprocess.TimeoutExpired):
-					process.wait(timeout=0)
+				with TestCase().assertRaises(TimeoutError):
+					await process_future.aget_result(timeout=0)
 
-				process.stop()
-				assert process.wait(timeout=10) != 0
+				assert await process.stop() is process_future
+				assert process_future.status == a.Future.CANCELLED
+				assert process.state.load()['returncode'] != 0
 				assert process.state.load()['status'] == 'exited'
 			finally:
-				process.stop()
+				await process.stop()
 				subscription.unsubscribe()
 
 	# Preserve the child's session isolation and graceful interrupt behavior.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_graceful_interrupt(cls):
+	async def _test_graceful_interrupt(cls):
 		if os.name == 'posix':
 			with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 				process = a.Process('interrupt', [sys.executable, '-u', '-c', 'import os,time; print(os.getsid(0)==os.getpid()); time.sleep(60)'])
 				try:
-					process.start()
+					process_future = await process.start()
 					deadline = monotonic() + 10
 					while ''.join(text for _, text in process.stdout.read()) != 'True\n' and monotonic() < deadline:
-						sleep(0.05)
+						await a.sleep(0.05)
 					assert ''.join(text for _, text in process.stdout.read()) == 'True\n'
-					process.stop(signal.SIGINT)
-					process.wait(timeout=10)
+					process.send_signal(signal.SIGINT)
+					await process_future.aget_result(timeout=10)
 				finally:
-					process.stop()
+					await process.stop()
 
 	# Reject a second launch and preserve history after releasing Process.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_single_launch(cls):
+	async def _test_single_launch(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('once', [sys.executable, '-c', 'print("once")'])
-			process.start()
-			assert process.wait(timeout=10) == 0
+			process_future = await process.start()
+			await process_future.aget_result(timeout=10)
+			assert process.state.load()['returncode'] == 0
 			path = process.stdout.get_path()
 
 			with TestCase().assertRaises(RuntimeError):
-				process.start()
+				process_future = await process.start()
 
 			del process
 			assert os.path.isfile(path)
@@ -138,25 +141,25 @@ class TestProcess(a.Tester):
 	# Do not create a PID directory for a failed OS launch.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_launch_failure(cls):
+	async def _test_launch_failure(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('invalid', [''])
 
 			with TestCase().assertRaises(OSError):
-				process.start()
+				process_future = await process.start()
 
 			assert not os.path.exists(os.path.join(root, 'processes'))
-			with TestCase().assertRaises(RuntimeError):
-				process.state
+			assert process.state is None
 
 	# Keep the completed state in the application's namespace.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_state_file_lifetime(cls):
+	async def _test_state_file_lifetime(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('state', [sys.executable, '-c', 'pass'])
-			process.start()
-			assert process.wait(timeout=10) == 0
+			process_future = await process.start()
+			await process_future.aget_result(timeout=10)
+			assert process.state.load()['returncode'] == 0
 			state = process.state
 			path  = state.get_path()
 			del process
@@ -167,7 +170,7 @@ class TestProcess(a.Tester):
 	# Filter complete lines from both pipes even across separate child writes.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_filter_log(cls):
+	async def _test_filter_log(cls):
 		secret = 'fixture.+[secret]é'
 		mask   = partial(re.compile(re.escape(secret)).sub, '[REDACTED]')
 		env    = dict(os.environ, TEST_PROCESS_SECRET=secret)
@@ -183,7 +186,7 @@ class TestProcess(a.Tester):
 
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('filtered', command, env=env, filter_log=mask)
-			process.start()
+			process_future = await process.start()
 
 			try:
 				assert process.stdout.filter is mask
@@ -191,7 +194,7 @@ class TestProcess(a.Tester):
 
 				deadline = monotonic() + 10
 				while ''.join(text for _, text in process.stderr.read()) != 'partial\n' and monotonic() < deadline:
-					sleep(0.01)
+					await a.sleep(0.01)
 
 				assert ''.join(text for _, text in process.stderr.read()) == 'partial\n'
 				assert process.stdout.read() == []
@@ -200,11 +203,12 @@ class TestProcess(a.Tester):
 				deadline = monotonic() + 10
 				expected = 'before [REDACTED] [REDACTED]\n'
 				while ''.join(text for _, text in process.stdout.read()) != expected and monotonic() < deadline:
-					sleep(0.01)
+					await a.sleep(0.01)
 
 				assert ''.join(text for _, text in process.stdout.read()) == expected
 				process.stdin.close()
-				assert process.wait(timeout=10) == 0
+				await process_future.aget_result(timeout=10)
+				assert process.state.load()['returncode'] == 0
 				assert ''.join(text for _, text in process.stdout.read()) == expected + 'tail [REDACTED]'
 				assert ''.join(text for _, text in process.stderr.read()) == 'partial\nerror [REDACTED]\n'
 
@@ -212,79 +216,120 @@ class TestProcess(a.Tester):
 					with open(stream.get_path(), 'rb') as file:
 						assert secret.encode() not in file.read()
 			finally:
-				process.stop()
-				process.wait(timeout=10)
+				await process.stop()
 
 	# Fail closed if a filter violates its return contract.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_filter_failure(cls):
+	async def _test_filter_failure(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('invalid-filter', [sys.executable, '-c', 'print("private")'], filter_log=len)
-			process.start()
+			process_future = await process.start()
 
 			try:
-				process.wait(timeout=10)
+				await process_future.aget_result(timeout=10)
 			except RuntimeError:
 				assert process.stdout.read() == []
 				assert process.state.load()['status'] == 'failed'
 			else:
 				assert False, 'Invalid filter result must fail capture'
 			finally:
-				process.stop()
+				await process.stop()
 
 	# Retain actual live child references without changing the child environment.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_live_instances(cls):
+	async def _test_live_instances(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
 			first   = a.Process('registry-first', command)
 			second  = a.Process('registry-second', command)
 
 			assert 'registry-first' not in a.Process.processes
-			first.start()
+			first_future = await first.start()
 			try:
-				second.start()
+				second_future = await second.start()
 				try:
 					assert a.Process.processes['registry-first'] is first
 					assert a.Process.processes['registry-second'] is second
 
 					first.stdin.close()
-					assert first.wait(timeout=10) == 0
+					await first_future.aget_result(timeout=10)
+					assert first.state.load()['returncode'] == 0
 					assert 'registry-first' not in a.Process.processes
 					assert a.Process.processes['registry-second'] is second
 				finally:
-					second.stop()
-					second.wait(timeout=10)
+					await second.stop()
 			finally:
-				first.stop()
-				first.wait(timeout=10)
+				await first.stop()
 
 			assert 'registry-second' not in a.Process.processes
 
 	# Preserve the existing same-name launch contract and newer registry binding.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_instance_replacement(cls):
+	async def _test_instance_replacement(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
 			first   = a.Process('registry-shared', command)
 			second  = a.Process('registry-shared', command)
 
-			first.start()
+			first_future = await first.start()
 			try:
-				second.start()
+				second_future = await second.start()
 				try:
 					assert a.Process.processes['registry-shared'] is second
 					first.stdin.close()
-					assert first.wait(timeout=10) == 0
+					await first_future.aget_result(timeout=10)
+					assert first.state.load()['returncode'] == 0
 					assert a.Process.processes['registry-shared'] is second
 				finally:
-					second.stop()
-					second.wait(timeout=10)
+					await second.stop()
 			finally:
-				first.stop()
-				first.wait(timeout=10)
+				await first.stop()
 
 			assert 'registry-shared' not in a.Process.processes
+
+	@classmethod
+	def test_lifecycle(cls):
+		asyncio.run(cls._test_lifecycle())
+
+	@classmethod
+	def test_large_output(cls):
+		asyncio.run(cls._test_large_output())
+
+	@classmethod
+	def test_stop(cls):
+		asyncio.run(cls._test_stop())
+
+	@classmethod
+	def test_graceful_interrupt(cls):
+		asyncio.run(cls._test_graceful_interrupt())
+
+	@classmethod
+	def test_single_launch(cls):
+		asyncio.run(cls._test_single_launch())
+
+	@classmethod
+	def test_launch_failure(cls):
+		asyncio.run(cls._test_launch_failure())
+
+	@classmethod
+	def test_state_file_lifetime(cls):
+		asyncio.run(cls._test_state_file_lifetime())
+
+	@classmethod
+	def test_filter_log(cls):
+		asyncio.run(cls._test_filter_log())
+
+	@classmethod
+	def test_filter_failure(cls):
+		asyncio.run(cls._test_filter_failure())
+
+	@classmethod
+	def test_live_instances(cls):
+		asyncio.run(cls._test_live_instances())
+
+	@classmethod
+	def test_instance_replacement(cls):
+		asyncio.run(cls._test_instance_replacement())

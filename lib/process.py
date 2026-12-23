@@ -5,28 +5,46 @@
 # Own a child process and expose its output and lifecycle as live resources.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Launch, pipe draining, termination and completion.
-# Delegates: OS execution to subprocess; history and notifications to resources.
+# Owns: Native execution, pipe capture, termination policy and history.
+# Delegates: Lifetime to Lifecycle, execution waiting to Thread and Future.
 # ==============================================================================
 
 import codecs
 import os
 import signal
 import subprocess
-import sys
 from functools import partial
 from io        import TextIOWrapper
-from threading import Lock, Thread, current_thread
+from math      import isfinite
+from threading import Lock
 from typing    import BinaryIO, Callable
 
+from .lifecycle import Lifecycle
+from .thread    import Thread
 
-class Process:
 
-	_CHUNK_SIZE = 65536  # Maximum pipe read size.
+class Process(Lifecycle):
+
+	_CHUNK_SIZE   = 65536  # Maximum pipe read size.
+	_STOP_TIMEOUT = 30     # Default graceful termination deadline.
 
 	processes = {}  # Live named children owned by this interpreter.
 
-	_instances_lock = Lock()  # Serialize publication and withdrawal.
+	_instances_lock = Lock()  # Serialize publication and withdrawal across owners.
+
+	_name              = None  # Logical process name.
+	_command           = None  # Executable and arguments.
+	_cwd               = None  # Child working directory.
+	_env               = None  # Child environment.
+	_filter_log        = None  # Transform captured output.
+	_stop_signal       = None  # Initial termination signal.
+	_stop_timeout      = None  # Graceful termination deadline.
+	_directory         = None  # Retained process history.
+	_stdout            = None  # Captured standard output.
+	_stderr            = None  # Captured diagnostic output.
+	_state             = None  # Published native state.
+	_process           = None  # Acquired native child.
+	_completion_future = None  # Native retirement and drained output.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -36,36 +54,92 @@ class Process:
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		name       : str,                                 # Logical process name.
-		command    : str | list[str] | tuple[str, ...],   # Executable and arguments.
-		cwd        : str | None                  = None,  # Child working directory.
-		env        : dict[str, str] | None       = None,  # Child environment.
-		filter_log : Callable[[str], str] | None = None   # Transform each captured line before logging.
+		name         : str,                                             # Logical process name.
+		command      : str | list[str] | tuple[str, ...],               # Executable and arguments.
+		cwd          : str | None                    = None,            # Child working directory.
+		env          : dict[str, str] | None          = None,           # Child environment.
+		filter_log   : Callable[[str], str] | None    = None,           # Transform captured lines.
+		stop_signal  : int                           = signal.SIGTERM,  # Initial termination signal.
+		stop_timeout : float                         = _STOP_TIMEOUT    # Graceful termination deadline.
 	):
-		if isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name:
-			self._name = name
+		is_name = isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name
+		is_timeout = type(stop_timeout) in (int, float) and isfinite(stop_timeout) and stop_timeout >= 0
+		is_signal = isinstance(stop_signal, int) and not isinstance(stop_signal, bool)
+
+		if is_name:
+			if filter_log is None or callable(filter_log):
+				if is_timeout and is_signal and stop_signal in signal.valid_signals():
+					self._name         = name
+					self._command      = command
+					self._cwd          = cwd
+					self._env          = env
+					self._filter_log   = filter_log
+					self._stop_signal  = stop_signal
+					self._stop_timeout = stop_timeout
+				else:
+					raise ValueError('Invalid process termination policy')
+			else:
+				raise TypeError('filter_log must be callable or None')
 		else:
 			raise ValueError('Process name must be a single directory name')
 
-		if filter_log is None or callable(filter_log):
-			self._filter_log = filter_log
+	# Acquire one physical child and publish its stable resources.
+	# ----------------------------------------------------------------------
+	def __start__(self):
+		if self._process is None:
+			if self.__app__ is not None:
+				self._process = subprocess.Popen(
+					self._command,
+					cwd               = self._cwd,
+					env               = self._env,
+					stdin             = subprocess.PIPE,
+					stdout            = subprocess.PIPE,
+					stderr            = subprocess.PIPE,
+					bufsize           = 0,
+					start_new_session = os.name == 'posix'
+				)
+				self._directory = self.__app__.mkdir('processes', self._name, str(self._process.pid))
+				self._stdout    = self._directory.touch('stdout.log')
+				self._stderr    = self._directory.touch('stderr.log')
+				self._state     = self._directory.touch('state.json')
+
+				self._stdout.filter = self._stderr.filter = self._filter_log
+				self._write_state('running', None)
+
+				with Process._instances_lock:
+					self._completion_future = Thread().start(self._complete)
+					Process.processes[self._name] = self
+			else:
+				raise RuntimeError('Process requires an active Almasi application')
 		else:
-			raise TypeError('filter_log must be callable or None')
+			raise RuntimeError('Process has already started')
 
-		self._command = command
-		self._cwd     = cwd
-		self._env     = env
+	# Serve until native termination and output retirement are confirmed.
+	# ----------------------------------------------------------------------
+	def __serve__(self):
+		return self._completion_future
 
-		self._directory = None
-		self._stdout    = None
-		self._stderr    = None
-		self._state     = None
+	# Apply one termination policy and await the acquired child's release.
+	# ----------------------------------------------------------------------
+	async def __stop__(self):
+		if self._completion_future is not None:
+			try:
+				if self._process.poll() is None:
+					self.send_signal(self._stop_signal)
+					_, pending_futures = await Thread.__await_first__(
+						self._completion_future, timeout=self._stop_timeout
+					)
+					if pending_futures:
+						self.send_signal(signal.SIGKILL)
+			finally:
+				await self._completion_future
+		elif self._process is not None:
+			with self._process:
+				self._process.kill()
+				await Thread().start(self._process.wait)
 
-		self._process    = None
-		self._monitor    = None
-		self._readers    = ()
-		self._errors     = []
-		self._start_lock = Lock()
+			if self._state is not None:
+				self._write_state('failed', self._process.returncode)
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -91,32 +165,37 @@ class Process:
 					if text:
 						stream.write(text)
 		except Exception as error:
-			self._errors.append(error)
 			self._process.kill()
+			raise RuntimeError('Process output or notification failed') from error
 
-	# Publish completion only after both output streams have reached EOF.
+	# Retire the native child and all output on its dedicated worker.
 	# ----------------------------------------------------------------------
-	def _complete(self):
-		returncode = self._process.wait()
-
-		with Process._instances_lock:
-			if Process.processes.get(self._name) is self:
-				del Process.processes[self._name]
-
-		for reader in self._readers:
-			reader.join()
-
+	async def _complete(self):
+		reader_futures = []
 		try:
-			self._process.stdin.close()
-		except OSError as error:
-			self._errors.append(error)
+			with self._process:
+				try:
+					for pipe, stream in ((self._process.stdout, self._stdout), (self._process.stderr, self._stderr)):
+						reader_futures.append(Thread().start(partial(self._capture, pipe, stream)))
 
-		status = 'failed' if self._errors else 'exited'
+					self._process.wait()
+				finally:
+					if self._process.poll() is None:
+						self._process.kill()
+						self._process.wait()
 
-		try:
-			self._write_state(status, returncode)
-		except Exception as error:
-			self._errors.append(error)
+					with Process._instances_lock:
+						if Process.processes.get(self._name) is self:
+							del Process.processes[self._name]
+
+					await Thread.__await_all__(*reader_futures)
+					for reader_future in reader_futures:
+						await reader_future
+		except Exception:
+			self._write_state('failed', self._process.returncode)
+			raise
+		else:
+			self._write_state('exited', self._process.returncode)
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -125,123 +204,32 @@ class Process:
 	# Expose the child's native binary input pipe after launch.
 	# ----------------------------------------------------------------------
 	@property
-	def stdin(self) -> BinaryIO:
-		if self._process is not None:
-			result = self._process.stdin
-		else:
-			raise RuntimeError('Process has not started')
-
-		return result
+	def stdin(self) -> BinaryIO | None:
+		return self._process.stdin if self._process is not None else None
 
 	# Preserve output resource identity throughout the process lifetime.
 	# ----------------------------------------------------------------------
 	@property
 	def stdout(self):
-		if self._stdout is not None:
-			result = self._stdout
-		else:
-			raise RuntimeError('Process has not started')
-
-		return result
+		return self._stdout
 
 	# Keep diagnostic output independent of ordinary output.
 	# ----------------------------------------------------------------------
 	@property
 	def stderr(self):
-		if self._stderr is not None:
-			result = self._stderr
-		else:
-			raise RuntimeError('Process has not started')
-
-		return result
+		return self._stderr
 
 	# Expose the stable file containing the latest child lifecycle state.
 	# ----------------------------------------------------------------------
 	@property
 	def state(self):
-		if self._state is not None:
-			result = self._state
-		else:
-			raise RuntimeError('Process has not started')
+		return self._state
 
-		return result
-
-	# Start one child, without shell interpretation or restart policy.
+	# Send an explicit native signal without assuming termination.
 	# ----------------------------------------------------------------------
-	def start(self) -> None:
-		with self._start_lock:
-			if self._process is None:
-				app = sys.modules['almasi.a'].__app__
-				if app is None:
-					raise RuntimeError('Process requires an active Almasi application')
-
-				self._process = subprocess.Popen(
-					self._command,
-					cwd               = self._cwd,
-					env               = self._env,
-					stdin             = subprocess.PIPE,
-					stdout            = subprocess.PIPE,
-					stderr            = subprocess.PIPE,
-					bufsize           = 0,
-					start_new_session = os.name == 'posix'
-				)
-
-				try:
-					self._directory = app.mkdir('processes', self._name, str(self._process.pid))
-					self._stdout    = self._directory.touch('stdout.log')
-					self._stderr    = self._directory.touch('stderr.log')
-					self._state     = self._directory.touch('state.json')
-
-					self._stdout.filter = self._filter_log
-					self._stderr.filter = self._filter_log
-				except BaseException:
-					self._process.kill()
-					self._process.wait()
-					for pipe in (self._process.stdin, self._process.stdout, self._process.stderr):
-						pipe.close()
-					raise
-
-				self._readers = (
-					Thread(target=self._capture, args=(self._process.stdout, self._stdout)),
-					Thread(target=self._capture, args=(self._process.stderr, self._stderr))
-				)
-				self._monitor = Thread(target=self._complete)
-			else:
-				raise RuntimeError('Process has already started')
-
-		try:
-			self._write_state('running', None)
-			with Process._instances_lock:
-				Process.processes[self._name] = self
-		finally:
-			for reader in self._readers:
-				reader.start()
-
-			self._monitor.start()
-
-	# Request the child's own shutdown without blocking the caller.
-	# ----------------------------------------------------------------------
-	def stop(self, sig: int = signal.SIGTERM) -> None:
+	def send_signal(
+		self,
+		sig : int  # Signal delivered to the acquired native process.
+	) -> None:
 		if self._process is not None:
 			self._process.send_signal(sig)
-
-	# Wait for exit, drained output and publication of the final state.
-	# ----------------------------------------------------------------------
-	def wait(self, timeout: float | None = None) -> int:
-		has_monitor = self._monitor is not None and self._monitor.ident is not None
-		is_worker   = current_thread() in (*self._readers, self._monitor)
-
-		if has_monitor and not is_worker:
-			self._monitor.join(timeout)
-
-			if not self._monitor.is_alive():
-				if not self._errors:
-					result = self._process.returncode
-				else:
-					raise RuntimeError('Process output or notification failed') from self._errors[0]
-			else:
-				raise subprocess.TimeoutExpired(self._command, timeout)
-		else:
-			raise RuntimeError('Wait requires a started process outside its callbacks')
-
-		return result
