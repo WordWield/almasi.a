@@ -29,7 +29,7 @@ Do not maintain local copies of these guides. Repository-specific architecture r
 
 ## Canonical agent instructions
 
-Before starting work, read and follow the current [Knowledge/AGENTS.md](https://github.com/apodgorny/Knowledge/blob/master/AGENTS.md) in full. It defines shared instructions for all Almasi projects. Follow the canonical [Almasi CI and shared runner economy](https://github.com/WordWield/almasi.culture/blob/master/style.git.md#almasi-ci-and-shared-runner-economy) rules. This local file adds repository-specific requirements.
+Before starting work, read and follow the current [Almasi Culture/AGENTS.md](https://github.com/WordWield/almasi.culture/blob/master/AGENTS.md) in full. It defines shared instructions for all Almasi projects. Follow the canonical [Almasi CI and shared runner economy](https://github.com/WordWield/almasi.culture/blob/master/style.git.md#almasi-ci-and-shared-runner-economy) rules. This local file adds repository-specific requirements.
 
 ## Core experimental benchmarks
 
