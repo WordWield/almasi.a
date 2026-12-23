@@ -16,6 +16,7 @@ import subprocess
 from functools import partial
 from io        import TextIOWrapper
 from math      import isfinite
+from operator  import attrgetter
 from threading import Lock
 from typing    import BinaryIO, Callable
 
@@ -46,6 +47,10 @@ class Process(Lifecycle):
 	_process           = None  # Acquired native child.
 	_completion_future = None  # Native retirement and drained output.
 
+	stdout = property(attrgetter('_stdout'))  # Stable captured standard output.
+	stderr = property(attrgetter('_stderr'))  # Stable captured diagnostic output.
+	state  = property(attrgetter('_state'))   # Stable native state snapshot.
+
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
@@ -54,17 +59,17 @@ class Process(Lifecycle):
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		name         : str,                                             # Logical process name.
-		command      : str | list[str] | tuple[str, ...],               # Executable and arguments.
-		cwd          : str | None                    = None,            # Child working directory.
-		env          : dict[str, str] | None          = None,           # Child environment.
-		filter_log   : Callable[[str], str] | None    = None,           # Transform captured lines.
-		stop_signal  : int                           = signal.SIGTERM,  # Initial termination signal.
-		stop_timeout : float                         = _STOP_TIMEOUT    # Graceful termination deadline.
+		name         : str,                                           # Logical process name.
+		command      : str | list[str] | tuple[str, ...],             # Executable and arguments.
+		cwd          : str | None                  = None,            # Child working directory.
+		env          : dict[str, str] | None       = None,            # Child environment.
+		filter_log   : Callable[[str], str] | None = None,            # Transform captured lines.
+		stop_signal  : int                         = signal.SIGTERM,  # Initial termination signal.
+		stop_timeout : float                       = _STOP_TIMEOUT    # Graceful termination deadline.
 	):
-		is_name = isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name
+		is_name    = isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name
 		is_timeout = type(stop_timeout) in (int, float) and isfinite(stop_timeout) and stop_timeout >= 0
-		is_signal = isinstance(stop_signal, int) and not isinstance(stop_signal, bool)
+		is_signal  = isinstance(stop_signal, int) and not isinstance(stop_signal, bool)
 
 		if is_name:
 			if filter_log is None or callable(filter_log):
@@ -206,24 +211,6 @@ class Process(Lifecycle):
 	@property
 	def stdin(self) -> BinaryIO | None:
 		return self._process.stdin if self._process is not None else None
-
-	# Preserve output resource identity throughout the process lifetime.
-	# ----------------------------------------------------------------------
-	@property
-	def stdout(self):
-		return self._stdout
-
-	# Keep diagnostic output independent of ordinary output.
-	# ----------------------------------------------------------------------
-	@property
-	def stderr(self):
-		return self._stderr
-
-	# Expose the stable file containing the latest child lifecycle state.
-	# ----------------------------------------------------------------------
-	@property
-	def state(self):
-		return self._state
 
 	# Send an explicit native signal without assuming termination.
 	# ----------------------------------------------------------------------
