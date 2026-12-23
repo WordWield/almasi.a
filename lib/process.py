@@ -130,12 +130,14 @@ class Process(Lifecycle):
 		if self._completion_future is not None:
 			try:
 				if self._process.poll() is None:
-					self.send_signal(self._stop_signal)
-					_, pending_futures = await Thread.__await_first__(
-						self._completion_future, timeout=self._stop_timeout
-					)
-					if pending_futures:
-						self.send_signal(signal.SIGKILL)
+					try:
+						self.send_signal(self._stop_signal)
+					finally:
+						_, pending_futures = await Thread.__await_first__(
+							self._completion_future, timeout=self._stop_timeout
+						)
+						if pending_futures:
+							self.send_signal(signal.SIGKILL)
 			finally:
 				await self._completion_future
 		elif self._process is not None:

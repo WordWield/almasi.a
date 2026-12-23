@@ -333,3 +333,41 @@ class TestProcess(a.Tester):
 	@classmethod
 	def test_instance_replacement(cls):
 		asyncio.run(cls._test_instance_replacement())
+
+	# Fail the graceful signal while preserving actual forced termination.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _send_after_failure(send, sig):
+		if sig == signal.SIGKILL:
+			send(sig)
+		else:
+			raise OSError('Injected graceful signal failure')
+
+	# Verify failed graceful delivery cannot bypass native escalation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _test_signal_failure(cls):
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			process = a.Process('signal-failure', [sys.executable, '-c', 'import time; time.sleep(60)'],
+				stop_timeout=0.05)
+			lifetime_future = await process.start()
+			send = process.send_signal
+			try:
+				with patch.object(process, 'send_signal', side_effect=partial(cls._send_after_failure, send)) as signals:
+					with TestCase().assertRaisesRegex(OSError, 'Injected graceful signal failure'):
+						await asyncio.wait_for(process.stop(), timeout=5)
+
+					assert [call.args for call in signals.call_args_list] == [(signal.SIGTERM,), (signal.SIGKILL,)]
+				assert lifetime_future.status == a.Future.FAILED
+				assert process.state.load()['returncode'] == -signal.SIGKILL
+				assert process.stdin.closed
+				assert 'signal-failure' not in a.Process.processes
+			finally:
+				send(signal.SIGKILL)
+				await a.await_all(lifetime_future)
+
+	# Exercise the failed graceful signal on an actual child.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_signal_failure(cls):
+		asyncio.run(cls._test_signal_failure())
