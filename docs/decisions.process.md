@@ -96,3 +96,7 @@ new production class or new protocol has been authorized by this plan.
 Owner clarification: Process must not implement RPC. Its communication responsibility is a bidirectional Unix socket channel; message interpretation, method invocation, and argument/result serialization are outside its responsibility. The earlier unaccepted RPC recommendation is withdrawn. The eventual CLI goal remains a system-level goal, not a Core RPC requirement.
 
 Implementation remains suspended. Pending question 1: whether a Process discovered in another interpreter must expose the same owner-controlled stop and terminal Lifetime Future contract as a locally created Process, or only identity and access to the channel. Do not assume a native Python object is shared across interpreters. Pending subsequent questions: ownership handoff in daemon mode, and the exact channel access contract. No answer to these questions has been accepted yet.
+
+## Scope reduction after Question 1
+
+The owner rejected pursuing full indistinguishability of a discovered Process and the original owning Process as not worth its complexity. Do not introduce cross-interpreter Future replication, remote stdin equivalence, or an additional lifecycle mechanism merely for this symmetry. The existing local Process and Future contracts remain unchanged. The minimal discovery/access contract and independent startup remain to be agreed; this rejection does not authorize a new API or implementation.
