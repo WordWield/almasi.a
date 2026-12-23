@@ -17,7 +17,7 @@ import signal
 import socket
 import stat
 import subprocess
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from functools import partial
 from io        import TextIOWrapper
 from math      import isfinite
@@ -34,7 +34,7 @@ class Process(Lifecycle):
 	_CHUNK_SIZE   = 65536  # Maximum pipe read size.
 	_STOP_TIMEOUT = 30     # Default graceful termination deadline.
 	_REGISTRY     = os.path.expanduser('~/.almasi/processes')  # Shared per-user socket namespace.
-	_SOCKET_NAME  = re.compile(r'(.+)\.([1-9][0-9]*)\.sock', re.DOTALL)   # Named owner execution identity.
+	_SOCKET_NAME  = re.compile(r'(.+)\.([1-9][0-9]*)\.sock', re.DOTALL)   # Named native child identity.
 	_TIME_UNITS   = (1, 60, 3600, 86400)  # Units in the native ps elapsed-time column.
 
 	_name              = None  # Logical process name.
@@ -50,6 +50,7 @@ class Process(Lifecycle):
 	_state             = None  # Published native state.
 	_process           = None  # Acquired native child.
 	_socket            = None  # Owned registration endpoint.
+	_socket_identity   = None  # Identity of the published filesystem entry.
 	_completion_future = None  # Native retirement and drained output.
 
 	stdout = property(attrgetter('_stdout'))  # Stable captured standard output.
@@ -98,17 +99,21 @@ class Process(Lifecycle):
 	def __start__(self):
 		if self._process is None:
 			if self.__app__ is not None:
-				self.__register__()
-				self._process = subprocess.Popen(
-					self._command,
-					cwd               = self._cwd,
-					env               = self._env,
-					stdin             = subprocess.PIPE,
-					stdout            = subprocess.PIPE,
-					stderr            = subprocess.PIPE,
-					bufsize           = 0,
-					start_new_session = os.name == 'posix'
-				)
+				with self._lock_registry():
+					if self._name not in self.__cleanup__():
+						self._process = subprocess.Popen(
+							self._command,
+							cwd               = self._cwd,
+							env               = self._env,
+							stdin             = subprocess.PIPE,
+							stdout            = subprocess.PIPE,
+							stderr            = subprocess.PIPE,
+							bufsize           = 0,
+							start_new_session = os.name == 'posix'
+						)
+						self.__register__()
+					else:
+						raise RuntimeError(f'Process name already registered: {self._name}')
 				self._directory = self.__app__.mkdir('processes', self._name, str(self._process.pid))
 				self._stdout    = self._directory.touch('stdout.log')
 				self._stderr    = self._directory.touch('stderr.log')
@@ -155,45 +160,35 @@ class Process(Lifecycle):
 		finally:
 			self.__unregister__()
 
-	# Reserve a unique name and publish the owner's native communication endpoint.
+	# Publish the acquired child's PID as its only discovery address.
 	# ----------------------------------------------------------------------
 	def __register__(self):
-		os.makedirs(self._REGISTRY, mode=0o700, exist_ok=True)
-		directory = os.open(self._REGISTRY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+		self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+		path         = os.path.join(self._REGISTRY, f'{self._name}.{self._process.pid}.sock')
 
-		try:
-			info = os.fstat(directory)
-			if info.st_uid == os.getuid() and not info.st_mode & 0o077:
-				fcntl.flock(directory, fcntl.LOCK_EX)
-				if self._name not in self.__cleanup__():
-					self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-					try:
-						self._socket.bind(os.path.join(self._REGISTRY, f'{self._name}.{os.getpid()}.sock'))
-						self._socket.listen()
-					except BaseException:
-						self.__unregister__()
-						raise
-				else:
-					raise RuntimeError(f'Process name already registered: {self._name}')
-			else:
-				raise PermissionError('Process registry must be private to its owner')
-		finally:
-			os.close(directory)
+		self._socket.bind(path)
+		info                  = os.lstat(path)
+		self._socket_identity = info.st_dev, info.st_ino
+		self._socket.listen()
 
 	# Withdraw only this execution's address and release its native endpoint.
 	# ----------------------------------------------------------------------
 	def __unregister__(self):
 		if self._socket is not None:
 			try:
-				path = self._socket.getsockname()
-				if path:
-					with suppress(FileNotFoundError):
-						os.unlink(path)
+				if self._socket_identity is not None:
+					with self._lock_registry(), suppress(FileNotFoundError):
+						path = self._socket.getsockname()
+						info = os.lstat(path)
+
+						if (info.st_dev, info.st_ino) == self._socket_identity:
+							os.unlink(path)
 			finally:
 				self._socket.close()
-				self._socket = None
+				self._socket          = None
+				self._socket_identity = None
 
-	# Remove dead owners without probing or filling live stream accept queues.
+	# Remove dead native executions without filling live stream accept queues.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def __cleanup__(cls):
@@ -202,13 +197,13 @@ class Process(Lifecycle):
 		with os.scandir(cls._REGISTRY) as entries:
 			snapshot = time()
 			output = subprocess.check_output(['ps', '-axo', 'pid=,etime=,stat='], text=True)
-			owners = {}
+			processes = {}
 			for line in output.splitlines():
 				pid, elapsed, state = line.split()
 				if not state.startswith('Z'):
 					parts = reversed(elapsed.replace('-', ':').split(':'))
 					seconds = sum(int(part) * unit for part, unit in zip(parts, cls._TIME_UNITS))
-					owners[int(pid)] = snapshot - seconds - 1
+					processes[int(pid)] = snapshot - seconds - 1
 
 			for entry in entries:
 				match = cls._SOCKET_NAME.fullmatch(entry.name)
@@ -217,7 +212,7 @@ class Process(Lifecycle):
 						info = entry.stat(follow_symlinks=False)
 						if stat.S_ISSOCK(info.st_mode):
 							name, pid = match.groups()
-							started = owners.get(int(pid))
+							started = processes.get(int(pid))
 							created = getattr(info, 'st_birthtime', info.st_mtime)
 							if started is None or started > created:
 								os.unlink(entry.path)
@@ -229,6 +224,25 @@ class Process(Lifecycle):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Serialize name admission, publication and withdrawal across interpreters.
+	# ----------------------------------------------------------------------
+	@classmethod
+	@contextmanager
+	def _lock_registry(cls):
+		os.makedirs(cls._REGISTRY, mode=0o700, exist_ok=True)
+		directory = os.open(cls._REGISTRY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+		try:
+			info = os.fstat(directory)
+
+			if info.st_uid == os.getuid() and not info.st_mode & 0o077:
+				fcntl.flock(directory, fcntl.LOCK_EX)
+				yield
+			else:
+				raise PermissionError('Process registry must be private to its owner')
+		finally:
+			os.close(directory)
 
 	# Replace the state snapshot without exposing partially serialized JSON.
 	# ----------------------------------------------------------------------
