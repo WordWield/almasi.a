@@ -9,14 +9,18 @@
 # Delegates: Lifetime to Lifecycle, execution waiting to Thread and Future.
 # ==============================================================================
 
+import asyncio
 import codecs
 import fcntl
+import json
 import os
 import re
+import select
 import signal
 import socket
 import stat
 import subprocess
+import sys
 from contextlib import contextmanager, suppress
 from functools import partial
 from io        import TextIOWrapper
@@ -25,7 +29,10 @@ from operator  import attrgetter
 from time     import time
 from typing    import BinaryIO, Callable
 
+from .directory import Directory
+from .future    import Future
 from .lifecycle import Lifecycle
+from .lock      import Lock
 from .thread    import Thread
 
 
@@ -36,6 +43,9 @@ class Process(Lifecycle):
 	_REGISTRY     = os.path.expanduser('~/.almasi/processes')  # Shared per-user socket namespace.
 	_SOCKET_NAME  = re.compile(r'(.+)\.([1-9][0-9]*)\.sock', re.DOTALL)   # Named native child identity.
 	_TIME_UNITS   = (1, 60, 3600, 86400)  # Units in the native ps elapsed-time column.
+	_IO_TIMEOUT   = 5                    # Bound incomplete local protocol messages.
+	_POLL_TIMEOUT = 0.1                  # Observe endpoint retirement while idle.
+	_MESSAGE_SIZE = 65536                # Maximum control message in bytes.
 
 	_name              = None  # Logical process name.
 	_command           = None  # Executable and arguments.
@@ -52,6 +62,12 @@ class Process(Lifecycle):
 	_socket            = None  # Owned registration endpoint.
 	_socket_identity   = None  # Identity of the published filesystem entry.
 	_completion_future = None  # Native retirement and drained output.
+	_listener_future   = None  # Control endpoint admission until withdrawal.
+	_remote            = False # Whether this instance addresses an existing execution.
+	_remote_socket     = None  # Connected identity of the exact remote execution.
+	_remote_reader     = None  # Framed control replies from the connected owner.
+	_remote_lock       = None  # Serialize operations on the connected identity.
+	_remote_outcome    = None  # Terminal outcome reported by the original owner.
 
 	stdout = property(attrgetter('_stdout'))  # Stable captured standard output.
 	stderr = property(attrgetter('_stderr'))  # Stable captured diagnostic output.
@@ -94,6 +110,31 @@ class Process(Lifecycle):
 		else:
 			raise ValueError('Process name must be a single directory name')
 
+	# Acquire a connected identity without starting another native process.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def __class_getitem__(
+		cls,
+		key : str | int  # Registered name or native PID.
+	) -> 'Process | None':
+		result = None
+		path   = None
+
+		if type(key) in (str, int):
+			if os.path.isdir(cls._REGISTRY):
+				with cls._lock_registry():
+					for name, pid in cls.__cleanup__().items():
+						if key in (name, pid):
+							path = os.path.join(cls._REGISTRY, f'{name}.{pid}.sock')
+							break
+
+			if path is not None:
+				result = cls._connect(path)
+		else:
+			raise TypeError('Process key must be a name or PID')
+
+		return result
+
 	# Acquire one physical child and publish its stable resources.
 	# ----------------------------------------------------------------------
 	def __start__(self):
@@ -111,16 +152,16 @@ class Process(Lifecycle):
 							bufsize           = 0,
 							start_new_session = os.name == 'posix'
 						)
+						self._directory = self.__app__.mkdir('processes', self._name, str(self._process.pid))
+						self._stdout    = self._directory.touch('stdout.log')
+						self._stderr    = self._directory.touch('stderr.log')
+						self._state     = self._directory.touch('state.json')
+
+						self._stdout.filter = self._stderr.filter = self._filter_log
+						self._write_state('running', None)
 						self.__register__()
 					else:
 						raise RuntimeError(f'Process name already registered: {self._name}')
-				self._directory = self.__app__.mkdir('processes', self._name, str(self._process.pid))
-				self._stdout    = self._directory.touch('stdout.log')
-				self._stderr    = self._directory.touch('stderr.log')
-				self._state     = self._directory.touch('state.json')
-
-				self._stdout.filter = self._stderr.filter = self._filter_log
-				self._write_state('running', None)
 
 				self._completion_future = Thread().start(self._complete)
 			else:
@@ -158,7 +199,11 @@ class Process(Lifecycle):
 				if self._state is not None:
 					self._write_state('failed', self._process.returncode)
 		finally:
-			self.__unregister__()
+			try:
+				self.__unregister__()
+			finally:
+				if self._listener_future is not None:
+					await self._listener_future
 
 	# Publish the acquired child's PID as its only discovery address.
 	# ----------------------------------------------------------------------
@@ -170,6 +215,8 @@ class Process(Lifecycle):
 		info                  = os.lstat(path)
 		self._socket_identity = info.st_dev, info.st_ino
 		self._socket.listen()
+		self._socket.settimeout(self._POLL_TIMEOUT)
+		self._listener_future = Thread().start(partial(self._listen, self._socket))
 
 	# Withdraw only this execution's address and release its native endpoint.
 	# ----------------------------------------------------------------------
@@ -192,7 +239,7 @@ class Process(Lifecycle):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def __cleanup__(cls):
-		names = set()
+		names = {}
 
 		with os.scandir(cls._REGISTRY) as entries:
 			snapshot = time()
@@ -217,7 +264,7 @@ class Process(Lifecycle):
 							if started is None or started > created:
 								os.unlink(entry.path)
 							else:
-								names.add(name)
+								names[name] = int(pid)
 
 		return names
 
@@ -243,6 +290,150 @@ class Process(Lifecycle):
 				raise PermissionError('Process registry must be private to its owner')
 		finally:
 			os.close(directory)
+
+	# Connect to an existing execution and retain its native history carriers.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _connect(cls, path):
+		result     = None
+		connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+		reader     = None
+
+		try:
+			connection.settimeout(cls._IO_TIMEOUT)
+			connection.connect(path)
+			reader      = connection.makefile('rb')
+			description = cls._receive(reader)
+
+			if description is not None:
+				connection.settimeout(None)
+				directory = Directory(sys.modules['almasi.a'], description['directory'], description['name'])
+				result    = cls.__new__(cls)
+
+				result._name          = description['name']
+				result._directory     = directory
+				result._stdout        = directory['stdout.log']
+				result._stderr        = directory['stderr.log']
+				result._state         = directory['state.json']
+				result._remote        = True
+				result._remote_socket = connection
+				result._remote_reader = reader
+				result._remote_lock   = Lock()
+		except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, TimeoutError):
+			result = None
+		finally:
+			if result is None:
+				if reader is not None:
+					reader.close()
+
+				connection.close()
+
+		return result
+
+	# Admit independent connected operations until the listening endpoint is withdrawn.
+	# ----------------------------------------------------------------------
+	def _listen(self, listener):
+		try:
+			while listener.fileno() >= 0:
+				with suppress(TimeoutError):
+					connection, _ = listener.accept()
+					Thread().start(partial(self._serve_connection, connection))
+		except OSError:
+			if listener.fileno() >= 0:
+				raise
+
+	# Send one bounded JSON message on the connected execution identity.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _send(connection, message):
+		connection.sendall(json.dumps(message).encode('utf-8') + b'\n')
+
+	# Decode one control frame without loading executable Python objects.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _receive(cls, reader):
+		line = reader.readline(cls._MESSAGE_SIZE + 1)
+
+		if len(line) <= cls._MESSAGE_SIZE:
+			result = json.loads(line) if line else None
+		else:
+			raise ValueError('Process control message is too large')
+
+		return result
+
+	# Report actual retirement to an admitted observer even after socket withdrawal.
+	# ----------------------------------------------------------------------
+	def _serve_connection(self, connection):
+		with connection, connection.makefile('rb') as reader:
+			connection.settimeout(self._IO_TIMEOUT)
+
+			try:
+				if self._running and self._process.poll() is None:
+					self._send(connection, {'name': self._name, 'directory': self._directory.get_path()})
+					connected = True
+
+					while connected and not self._lifetime_future.is_done():
+						ready, _, _ = select.select((connection,), (), (), self._POLL_TIMEOUT)
+
+						if ready:
+							request   = self._receive(reader)
+							connected = request is not None
+
+							if connected:
+								if request == ['stop']:
+									self._lifetime_future.cancel()
+								elif isinstance(request, list) and len(request) == 2 and request[0] == 'signal':
+									self.send_signal(request[1])
+									self._send(connection, {'status': None})
+								else:
+									raise ValueError('Unknown Process control operation')
+
+					if connected:
+						self._send(connection, {'status': self._lifetime_future.status})
+				else:
+					self._send(connection, None)
+			except (OSError, ValueError, TypeError):
+				# Invalid or abandoned requests cannot terminate their target.
+				with suppress(OSError):
+					connection.shutdown(socket.SHUT_RDWR)
+
+	# Use the retained connection rather than resolving a possibly reused name or PID.
+	# ----------------------------------------------------------------------
+	def _exchange(self, request):
+		with self._remote_lock:
+			if self._remote_outcome is None:
+				with suppress(BrokenPipeError, ConnectionResetError):
+					self._send(self._remote_socket, request)
+
+				reply = self._receive(self._remote_reader)
+
+				if reply is not None:
+					if reply['status'] is not None:
+						self._remote_outcome = reply['status']
+						self._remote_reader.close()
+						self._remote_socket.close()
+
+					result = reply['status']
+				else:
+					raise ConnectionError('Process owner disconnected before reporting retirement')
+			else:
+				result = self._remote_outcome
+
+		return result
+
+	# Reflect the original owner's terminal outcome on the local execution handle.
+	# ----------------------------------------------------------------------
+	def _stop_remote(self):
+		outcome = self._exchange(['stop'])
+
+		if outcome == Future.SUCCEEDED:
+			result = None
+		elif outcome == Future.CANCELLED:
+			raise asyncio.CancelledError()
+		else:
+			raise RuntimeError('Remote Process failed during retirement')
+
+		return result
 
 	# Replace the state snapshot without exposing partially serialized JSON.
 	# ----------------------------------------------------------------------
@@ -296,6 +487,38 @@ class Process(Lifecycle):
 	# PUBLIC METHODS
 	# ======================================================================
 
+	# Launch only a newly constructed Process, never a discovered execution.
+	# ----------------------------------------------------------------------
+	async def start(
+		self,
+		*args,    # Inherited Lifecycle acquisition arguments.
+		**kwargs  # Inherited Lifecycle acquisition options.
+	) -> Future:
+		if not self._remote:
+			result = await super().start(*args, **kwargs)
+		else:
+			raise RuntimeError('Discovered Process has already started')
+
+		return result
+
+	# Stop the exact execution and retain the same terminal handle on repeated calls.
+	# ----------------------------------------------------------------------
+	async def stop(self) -> Future | None:
+		if self._remote:
+			if self._lifetime_future is None:
+				self._lifetime_future = Thread().start(self._stop_remote)
+
+			result = self._lifetime_future
+			if not result.is_done():
+				await Thread.__await_all__(result)
+
+				if result.status == Future.FAILED:
+					await result
+		else:
+			result = await super().stop()
+
+		return result
+
 	# Expose the child's native binary input pipe after launch.
 	# ----------------------------------------------------------------------
 	@property
@@ -308,5 +531,7 @@ class Process(Lifecycle):
 		self,
 		sig : int  # Signal delivered to the acquired native process.
 	) -> None:
-		if self._process is not None:
+		if self._remote:
+			self._exchange(['signal', sig])
+		elif self._process is not None:
 			self._process.send_signal(sig)

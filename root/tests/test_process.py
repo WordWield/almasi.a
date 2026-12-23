@@ -319,6 +319,59 @@ class TestProcess(a.Tester):
 			finally:
 				await second.stop()
 
+	# Resolve the same execution by name or PID, even in another interpreter.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _test_lookup(cls):
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			process = a.Process('lookup', [sys.executable, '-c', 'import sys; sys.stdin.read()'])
+			lifetime_future = await process.start()
+
+			try:
+				pid = int(os.path.basename(os.path.dirname(process.state.get_path())))
+				first  = a.Process['lookup']
+				second = a.Process[pid]
+				assert isinstance(first, a.Process)
+				assert isinstance(second, a.Process)
+				assert first.state.get_path() == second.state.get_path() == process.state.get_path()
+				assert a.Process['missing'] is None
+
+				script = '''import asyncio
+import sys
+from almasi import a
+a.Process._REGISTRY = sys.argv[1]
+process = a.Process[int(sys.argv[2])]
+assert isinstance(process, a.Process)
+assert process.state.load()['status'] == 'running'
+future = asyncio.run(process.stop())
+assert future.status == a.Future.CANCELLED
+'''
+				completed = await asyncio.to_thread(subprocess.run, [sys.executable, '-c', script,
+					a.Process._REGISTRY, str(pid)], capture_output=True, text=True, timeout=15)
+				assert completed.returncode == 0, completed.stderr
+				assert lifetime_future.status == a.Future.CANCELLED
+				assert a.Process['lookup'] is None
+
+				replacement = a.Process('lookup', [sys.executable, '-c', 'import sys; sys.stdin.read()'])
+				replacement_future = await replacement.start()
+
+				try:
+					old_future = await first.stop()
+					assert old_future.status == a.Future.CANCELLED
+					assert await first.stop() is old_future
+					second.send_signal(signal.SIGKILL)
+					assert not replacement_future.is_done()
+				finally:
+					await replacement.stop()
+			finally:
+				await process.stop()
+
+	# Exercise cross-interpreter lookup and identity-safe termination.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_lookup(cls):
+		asyncio.run(cls._test_lookup())
+
 	# A real independent interpreter leaves a socket after SIGKILL.
 	# ----------------------------------------------------------------------
 	@classmethod

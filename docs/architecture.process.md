@@ -90,7 +90,7 @@ startup rollback. `__cleanup__()` runs on every registration, examines native
 process identities and removes only socket entries with absent, zombie or
 demonstrably newer native PIDs. Retirement verifies the published filesystem
 identity before unlinking, so an old owner cannot remove a replacement. The file birth time (mtime on platforms
-without birth time) bounds the owner's start time. Native ps elapsed
+without birth time) bounds the native child's start time. Native ps elapsed
 times have second resolution; cleanup conservatively retains ambiguous
 same-second PID reuse. This comparison assumes no discontinuous wall-clock
 change between file creation and cleanup. Connection refusal is not used
@@ -99,8 +99,25 @@ to infer death, since a full macOS accept queue can refuse connections.
 A dead socket owner with a surviving native child is not yet retired by
 PID cleanup alone; parent-death supervision is deliberately deferred.
 
-The socket is an address reservation, not a remote execution protocol or
-an indication of application readiness. No connection handler, get/run
-API, View integration, detached startup or parent-death supervision is
-included in this change. Existing application-owned log/history paths
-remain unchanged. Tests isolate the namespace in a short temporary path.
+## Connected lookup
+
+`a.Process[name]` and `a.Process[pid]` return an instance of the existing
+Process class addressing an active execution, or None if not found.
+The returned Python object is a connected handle, not a copy of the remote
+interpreter's Python object. Lookup runs cleanup before discovery and
+retains the accepted Unix stream connection as the execution identity;
+operations never reconnect by name or PID. The lookup works without an
+active application in the calling interpreter. A discovered execution
+cannot be started again.
+
+Existing stdout/stderr/state carriers are bound to the actual native history
+files. Explicit signal and stop commands are sent on the retained connection.
+A stop reply follows actual Lifecycle retirement; repeated stop returns
+the same locally reflected terminal Future. A closed or broken owner
+connection cannot address a replacement. The listener is released by
+Lifecycle, while independent accepted request executions can report the
+terminal outcome after release. JSON is data only, not executable objects.
+
+This draft implements discovery and process-level control, not arbitrary
+Python function dispatch or remote stdin. Detached ownership, daemon startup,
+View integration and parent-death supervision remain to be completed.
