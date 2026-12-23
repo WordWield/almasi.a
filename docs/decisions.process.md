@@ -18,7 +18,7 @@ Extend the existing a.Process with named access across interpreter boundaries, i
 5. Input/output: whether remote stdin is necessary and how existing stdout/stderr contracts survive.
 6. Exact start/get/run/stop/wait contract, readiness, cancellation and abnormal termination.
 
-Question 4 recommendation (not accepted): transmit a symbolic operation name and serialized arguments to an explicitly supplied receiving-side dispatcher, not a caller's Python object or executable code. Core owns the communication and identity-safe request/response mechanics; the consumer owns operation resolution, admission and execution affinity. Function currently identifies local callable objects (including owner identity via id), not remote objects. Alternative: resolve importable qualified functions in the receiving interpreter, with an explicitly restricted callable set. Neither alternative should deserialize arbitrary executable objects. Exact public signatures and serialization contract remain pending.
+Question 4 historical recommendation (not accepted; withdrawn by the subsequent scope clarification below): transmit a symbolic operation name and serialized arguments to an explicitly supplied receiving-side dispatcher, not a caller's Python object or executable code. Core owns the communication and identity-safe request/response mechanics; the consumer owns operation resolution, admission and execution affinity. Function currently identifies local callable objects (including owner identity via id), not remote objects. Alternative: resolve importable qualified functions in the receiving interpreter, with an explicitly restricted callable set. Neither alternative should deserialize arbitrary executable objects. Exact public signatures and serialization contract remain pending.
 
 Record accepted answers individually before proceeding. Update this plan explicitly if a decision creates necessary additional questions.
 
@@ -90,3 +90,9 @@ Preserve every approved invariant and obtain approval for any additional
 public API or new production entity. Test native behavior on Linux/macOS
 and actual Project/Tunnel consumers before merge. No implementation,
 new production class or new protocol has been authorized by this plan.
+
+## Conflict resolution session
+
+Owner clarification: Process must not implement RPC. Its communication responsibility is a bidirectional Unix socket channel; message interpretation, method invocation, and argument/result serialization are outside its responsibility. The earlier unaccepted RPC recommendation is withdrawn. The eventual CLI goal remains a system-level goal, not a Core RPC requirement.
+
+Implementation remains suspended. Pending question 1: whether a Process discovered in another interpreter must expose the same owner-controlled stop and terminal Lifetime Future contract as a locally created Process, or only identity and access to the channel. Do not assume a native Python object is shared across interpreters. Pending subsequent questions: ownership handoff in daemon mode, and the exact channel access contract. No answer to these questions has been accepted yet.
