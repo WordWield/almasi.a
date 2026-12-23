@@ -34,7 +34,7 @@ class Process(Lifecycle):
 	_CHUNK_SIZE   = 65536  # Maximum pipe read size.
 	_STOP_TIMEOUT = 30     # Default graceful termination deadline.
 	_REGISTRY     = os.path.expanduser('~/.almasi/processes')  # Shared per-user socket namespace.
-	_SOCKET_NAME  = re.compile(r'(.+)\.([1-9][0-9]*)\.sock')   # Named owner execution identity.
+	_SOCKET_NAME  = re.compile(r'(.+)\.([1-9][0-9]*)\.sock', re.DOTALL)   # Named owner execution identity.
 	_TIME_UNITS   = (1, 60, 3600, 86400)  # Units in the native ps elapsed-time column.
 
 	_name              = None  # Logical process name.

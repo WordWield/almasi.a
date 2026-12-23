@@ -286,9 +286,9 @@ class TestProcess(a.Tester):
 	async def _test_instance_replacement(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
-			first   = a.Process('registry-shared', command)
-			second  = a.Process('registry-shared', command)
-			path    = os.path.join(a.Process._REGISTRY, f'registry-shared.{os.getpid()}.sock')
+			first   = a.Process('registry\nshared', command)
+			second  = a.Process('registry\nshared', command)
+			path    = os.path.join(a.Process._REGISTRY, f'registry\nshared.{os.getpid()}.sock')
 
 			first_future = await first.start()
 			try:
