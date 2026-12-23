@@ -363,7 +363,7 @@ class Process(Lifecycle):
 
 	# Report actual retirement to an admitted observer even after socket withdrawal.
 	# ----------------------------------------------------------------------
-	def _serve_connection(self, connection):
+	async def _serve_connection(self, connection):
 		with connection, connection.makefile('rb') as reader:
 			connection.settimeout(self._IO_TIMEOUT)
 
@@ -381,7 +381,7 @@ class Process(Lifecycle):
 
 							if connected:
 								if request == ['stop']:
-									self._lifetime_future.cancel()
+									await self._lifetime_future.acancel()
 								elif isinstance(request, list) and len(request) == 2 and request[0] == 'signal':
 									self.send_signal(request[1])
 									self._send(connection, {'status': None})
@@ -402,8 +402,10 @@ class Process(Lifecycle):
 	def _exchange(self, request):
 		with self._remote_lock:
 			if self._remote_outcome is None:
-				with suppress(BrokenPipeError, ConnectionResetError):
-					self._send(self._remote_socket, request)
+				ready, _, _ = select.select((self._remote_socket,), (), (), 0)
+				if not ready:
+					with suppress(BrokenPipeError, ConnectionResetError):
+						self._send(self._remote_socket, request)
 
 				reply = self._receive(self._remote_reader)
 
@@ -512,8 +514,8 @@ class Process(Lifecycle):
 			if not result.is_done():
 				await Thread.__await_all__(result)
 
-				if result.status == Future.FAILED:
-					await result
+			if result.status == Future.FAILED:
+				await result
 		else:
 			result = await super().stop()
 
