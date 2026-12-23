@@ -73,26 +73,31 @@ lifetime_future = await process.start()
 ## Filesystem instance registry
 
 One per-user directory, `~/.almasi/processes/`, contains one native Unix
-stream socket per live named Process, `<name>.<owner-pid>.sock`. The PID is
-that of the interpreter owning the Process and socket, not the managed OS
-child. The directory must belong to the current user and have no group or
+stream socket per live named Process, `<name>.<pid>.sock`. The PID is
+that of the managed native child, not the interpreter owning the socket. The directory must belong to the current user and have no group or
 other permissions. The OS limits Unix socket pathname length. Linux/macOS
 are the supported registry platforms. No JSON, persistent in-memory
 registry, extra lock file or background manager is used.
 
-`__register__()` reserves the name before launching the child; a directory
-flock serializes cleanup and publication across interpreters. Names are
+Lifecycle acquires a directory flock, cleans stale entries and checks the
+name before launching the child. `__register__()` publishes its actual PID
+under the same lock before readiness. The lock serializes admission and
+withdrawal across interpreters. Names are
 unique across the user's registry, replacing the previous same-name
 replacement rule. A conflict raises RuntimeError without starting a child.
 `__unregister__()` withdraws the address in the Lifecycle stop path, including
 startup rollback. `__cleanup__()` runs on every registration, examines native
 process identities and removes only socket entries with absent, zombie or
-demonstrably newer PID owners. The file birth time (mtime on platforms
+demonstrably newer native PIDs. Retirement verifies the published filesystem
+identity before unlinking, so an old owner cannot remove a replacement. The file birth time (mtime on platforms
 without birth time) bounds the owner's start time. Native ps elapsed
 times have second resolution; cleanup conservatively retains ambiguous
 same-second PID reuse. This comparison assumes no discontinuous wall-clock
 change between file creation and cleanup. Connection refusal is not used
 to infer death, since a full macOS accept queue can refuse connections.
+
+A dead socket owner with a surviving native child is not yet retired by
+PID cleanup alone; parent-death supervision is deliberately deferred.
 
 The socket is an address reservation, not a remote execution protocol or
 an indication of application readiness. No connection handler, get/run
