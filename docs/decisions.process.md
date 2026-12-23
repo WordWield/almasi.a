@@ -21,3 +21,72 @@ Extend the existing a.Process with named access across interpreter boundaries, i
 Question 4 recommendation (not accepted): transmit a symbolic operation name and serialized arguments to an explicitly supplied receiving-side dispatcher, not a caller's Python object or executable code. Core owns the communication and identity-safe request/response mechanics; the consumer owns operation resolution, admission and execution affinity. Function currently identifies local callable objects (including owner identity via id), not remote objects. Alternative: resolve importable qualified functions in the receiving interpreter, with an explicitly restricted callable set. Neither alternative should deserialize arbitrary executable objects. Exact public signatures and serialization contract remain pending.
 
 Record accepted answers individually before proceeding. Update this plan explicitly if a decision creates necessary additional questions.
+
+## Owner clarifications after the decision session
+
+- Process is universal: ordinary native executables and Almasi applications
+  use the same launch and ownership contract. Only code capable of receiving
+  an application-level invocation can execute one.
+- The constructor accepts `daemon=False` by default. CLI start uses
+  `daemon=True`; the launched execution may outlive the initiating
+  interpreter. The ordinary mode remains owned by Lifecycle.
+- The discovery name contains the native target PID, not the owner's PID.
+  `a.Process[name]` and `a.Process[pid]` return a Process or None.
+- The executing code does not create, own, manage or clean up Process
+  communication infrastructure. Core must remain independent of App.
+- The owner has deferred the abnormal parent-death invariant. Do not claim
+  it is already guaranteed by ordinary subprocess ownership.
+
+## Redesign plan (proposed, not authorization to implement)
+
+PR #97 was closed without merge at the owner's request. Its branch was
+restored to the exact original master tree (commit 663b29415465216093e4a07612a00b4a1633d369).
+The rejected experiment added 410 production lines by implementing a
+second lifecycle and private request/response machinery inside Process.
+Passing behavioral tests did not establish architectural simplicity.
+
+Preserve the existing Popen acquisition, pipe capture, native completion,
+signal/stop policy, history carriers and Lifecycle/Future contracts.
+Distinguish ownership of one execution from the location of its caller.
+Do not create another process type or a parallel registry.
+
+1. Identity and admission. Produce the smallest diff that changes the
+   existing socket name to the native child PID. Hold existing admission
+   exclusion through child acquisition and publication; prove duplicate
+   names, failed launch, retirement, stale identity and PID reuse.
+   Do not mistake a native PID for proof of a live owning endpoint.
+2. Independent lifetime. Prototype a fresh owner interpreter only for
+   daemon=True. It must invoke the same existing ordinary Process lifecycle
+   rather than implement capture, stopping or completion again. Reuse
+   native startup/descriptor handoff and demonstrate readiness, rollback,
+   ordinary ownership, and survival of the initiator's exit. Resolve the
+   existing application history deletion rule for independent owners and
+   any filter serialization limitation before choosing the production diff.
+3. Access. Prototype a connected handle to the existing execution. A
+   connected identity must never resolve a replacement by name or PID.
+   Reuse the owner's actual operations and terminal outcome; no second
+   stop policy, state machine, persistent registry or per-handle polling
+   loop. Establish the minimum control exchange and Future observation
+   contract before adding it. A native Python object cannot be shared
+   between independent interpreters.
+4. CLI integration. Inspect and reuse existing App operation publication
+   and dispatch for a cooperating target. A Process owner cannot invoke
+   a function in an arbitrary executable's address space. Do not move
+   App-specific dispatch into Core or add a second catalog. Demonstrate
+   start, lookup, a controller call in the running App, and stop.
+
+Current reuse findings: Core has Lifecycle, Thread, Future, Process and
+a filesystem socket reservation, but no existing generic RPC implementation.
+O's Unix transport relays ontology invalidation sets, not requests/results.
+App's existing Protocol, Proxy and Transport are higher-layer contracts;
+the current Proxy accepts HTTP(S) addresses, not generic Core IPC. Do not
+assume these are interchangeable or import the higher layers from Core.
+
+Implementation gate for every stage: show the exact proposed production
+diff and its total delta first; distinguish genuinely new capabilities
+from duplicated behavior. If the diff expands unexpectedly, stop and
+redesign, rather than move lines elsewhere or add another abstraction.
+Preserve every approved invariant and obtain approval for any additional
+public API or new production entity. Test native behavior on Linux/macOS
+and actual Project/Tunnel consumers before merge. No implementation,
+new production class or new protocol has been authorized by this plan.
