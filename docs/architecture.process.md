@@ -1,6 +1,6 @@
 # Architecture: Process
 
-`a.Process(name, command, cwd=None, env=None, filter_log=None, stop_signal=signal.SIGTERM, stop_timeout=30, daemon=False)`
+`a.Process(name, command, cwd=None, env=None, filter_log=None, stop_signal=signal.SIGTERM, stop_timeout=30)`
 owns one local OS child and inherits the native asynchronous Lifecycle.
 Name is one directory component; an active application and a serving Thread or
 asyncio event loop are required. One Process instance launches at most one
@@ -73,78 +73,29 @@ lifetime_future = await process.start()
 ## Filesystem instance registry
 
 One per-user directory, `~/.almasi/processes/`, contains one native Unix
-stream socket per live named Process, `<name>.<pid>.sock`. The PID is
-that of the managed native child, not the interpreter owning the socket. The directory must belong to the current user and have no group or
+stream socket per live named Process, `<name>.<owner-pid>.sock`. The PID is
+that of the interpreter owning the Process and socket, not the managed OS
+child. The directory must belong to the current user and have no group or
 other permissions. The OS limits Unix socket pathname length. Linux/macOS
 are the supported registry platforms. No JSON, persistent in-memory
 registry, extra lock file or background manager is used.
 
-Lifecycle acquires a directory flock, cleans stale entries and checks the
-name before launching the child. `__register__()` publishes its actual PID
-under the same lock before readiness. The lock serializes admission and
-withdrawal across interpreters. Names are
+`__register__()` reserves the name before launching the child; a directory
+flock serializes cleanup and publication across interpreters. Names are
 unique across the user's registry, replacing the previous same-name
 replacement rule. A conflict raises RuntimeError without starting a child.
 `__unregister__()` withdraws the address in the Lifecycle stop path, including
 startup rollback. `__cleanup__()` runs on every registration, examines native
 process identities and removes only socket entries with absent, zombie or
-demonstrably newer native PIDs. Retirement verifies the published filesystem
-identity before unlinking, so an old owner cannot remove a replacement. The file birth time (mtime on platforms
-without birth time) bounds the native child's start time. Native ps elapsed
+demonstrably newer PID owners. The file birth time (mtime on platforms
+without birth time) bounds the owner's start time. Native ps elapsed
 times have second resolution; cleanup conservatively retains ambiguous
 same-second PID reuse. This comparison assumes no discontinuous wall-clock
 change between file creation and cleanup. Connection refusal is not used
 to infer death, since a full macOS accept queue can refuse connections.
 
-A dead socket owner with a surviving native child is not yet retired by
-PID cleanup alone; parent-death supervision is deliberately deferred.
-
-## Connected lookup
-
-`a.Process[name]` and `a.Process[pid]` return an instance of the existing
-Process class addressing an active execution, or None if not found.
-The returned Python object is a connected handle, not a copy of the remote
-interpreter's Python object. Lookup runs cleanup before discovery and
-retains the accepted Unix stream connection as the execution identity;
-operations never reconnect by name or PID. The lookup works without an
-active application in the calling interpreter. A discovered execution
-cannot be started again.
-
-Existing stdout/stderr/state carriers are bound to the actual native history
-files. Explicit signal and stop commands are sent on the retained connection.
-A stop reply follows actual Lifecycle retirement; repeated stop returns
-the same locally reflected terminal Future. A closed or broken owner
-connection cannot address a replacement. The listener is released by
-Lifecycle, while independent accepted request executions can report the
-terminal outcome after release. JSON is data only, not executable objects.
-
-## Independent lifetime
-
-The default `daemon=False` retains the ordinary owned child contract. With
-`daemon=True`, a fresh Core interpreter owns the same ordinary Process
-lifecycle, launches the actual executable, captures its output and serves
-its native socket. The initiating interpreter need not remain alive.
-The target command, Python or native executable, does not manage the socket.
-A private inherited socket transfers launch configuration and confirms
-ownership before returning readiness. Only this private launcher channel
-uses Python pickle; the discoverable socket accepts JSON control messages
-only. A daemon filter must be serializable and importable in the new
-interpreter; ordinary filters keep their original contract. The initiating
-handle retains the normal state/stdout/stderr carriers and a locally
-observed Lifetime Future that does not keep its interpreter alive. Explicit
-cancellation or stop requests the owner's actual retirement. Startup
-failures reported by the independent owner cross the boundary as RuntimeError.
-
-```python
-process = a.Process('example', ['/bin/sleep', '60'], daemon=True)
-lifetime_future = await process.start()
-# The initiating interpreter may exit without stopping the command.
-# From another interpreter:
-process = a.Process['example']
-if process is not None:
-	await process.stop()
-```
-
-Process-level control does not execute arbitrary functions inside a target
-program. Remote stdin, application controller dispatch, View integration,
-parent-death supervision and integration with CLI remain outside this draft.
+The socket is an address reservation, not a remote execution protocol or
+an indication of application readiness. No connection handler, get/run
+API, View integration, detached startup or parent-death supervision is
+included in this change. Existing application-owned log/history paths
+remain unchanged. Tests isolate the namespace in a short temporary path.
