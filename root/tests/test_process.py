@@ -13,8 +13,6 @@ import asyncio
 import os
 import re
 import signal
-import socket
-import subprocess
 import sys
 import tempfile
 
@@ -152,7 +150,6 @@ class TestProcess(a.Tester):
 
 			assert not os.path.exists(os.path.join(root, 'processes'))
 			assert process.state is None
-			assert not os.path.exists(os.path.join(a.Process._REGISTRY, f'invalid.{os.getpid()}.sock'))
 
 	# Keep the completed state in the application's namespace.
 	# ----------------------------------------------------------------------
@@ -239,17 +236,7 @@ class TestProcess(a.Tester):
 			finally:
 				await process.stop()
 
-	# Isolate the real socket namespace for every native Process test.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def run(cls):
-		with tempfile.TemporaryDirectory(dir='/tmp') as root:
-			with patch.object(a.Process, '_REGISTRY', os.path.join(root, 'processes')):
-				result = super().run()
-
-		return result
-
-	# Verify registration precedes readiness and retirement removes the address.
+	# Retain actual live child references without changing the child environment.
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _test_live_instances(cls):
@@ -257,104 +244,51 @@ class TestProcess(a.Tester):
 			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
 			first   = a.Process('registry-first', command)
 			second  = a.Process('registry-second', command)
-			first_path  = os.path.join(a.Process._REGISTRY, f'registry-first.{os.getpid()}.sock')
-			second_path = os.path.join(a.Process._REGISTRY, f'registry-second.{os.getpid()}.sock')
 
+			assert 'registry-first' not in a.Process.processes
 			first_future = await first.start()
 			try:
-				assert os.path.exists(first_path)
-				with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-					client.connect(first_path)
-
 				second_future = await second.start()
 				try:
-					assert os.path.exists(second_path)
+					assert a.Process.processes['registry-first'] is first
+					assert a.Process.processes['registry-second'] is second
+
 					first.stdin.close()
 					await first_future.aget_result(timeout=10)
-					assert not os.path.exists(first_path)
-					assert os.path.exists(second_path)
+					assert first.state.load()['returncode'] == 0
+					assert 'registry-first' not in a.Process.processes
+					assert a.Process.processes['registry-second'] is second
 				finally:
 					await second.stop()
 			finally:
 				await first.stop()
 
-			assert not os.path.exists(second_path)
+			assert 'registry-second' not in a.Process.processes
 
-	# Reject a concurrent name without launching a second native child.
+	# Preserve the existing same-name launch contract and newer registry binding.
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _test_instance_replacement(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
-			first   = a.Process('registry\nshared', command)
-			second  = a.Process('registry\nshared', command)
-			path    = os.path.join(a.Process._REGISTRY, f'registry\nshared.{os.getpid()}.sock')
+			first   = a.Process('registry-shared', command)
+			second  = a.Process('registry-shared', command)
 
 			first_future = await first.start()
 			try:
+				second_future = await second.start()
 				try:
-					await second.start()
-				except RuntimeError as error:
-					assert 'already registered' in str(error)
-				else:
-					assert False, 'Duplicate name must be rejected'
-
-				assert second.stdin is None
-				assert os.path.exists(path)
+					assert a.Process.processes['registry-shared'] is second
+					first.stdin.close()
+					await first_future.aget_result(timeout=10)
+					assert first.state.load()['returncode'] == 0
+					assert a.Process.processes['registry-shared'] is second
+				finally:
+					await second.stop()
 			finally:
 				await first.stop()
 
-			assert not os.path.exists(path)
-			second_future = await second.start()
-			try:
-				assert os.path.exists(path)
-			finally:
-				await second.stop()
-
-	# A real independent interpreter leaves a socket after SIGKILL.
-	# ----------------------------------------------------------------------
-	@classmethod
-	async def _test_crash_cleanup(cls):
-		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
-			script = '''from almasi import a
-import sys
-a.Process._REGISTRY = sys.argv[1]
-process = a.Process('crashed', ['unused'])
-process.__register__()
-print('ready', flush=True)
-sys.stdin.read()
-'''
-			with subprocess.Popen([sys.executable, '-c', script, a.Process._REGISTRY],
-				stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
-				try:
-					assert await asyncio.wait_for(asyncio.to_thread(owner.stdout.readline), timeout=10) == 'ready\n'
-					path = os.path.join(a.Process._REGISTRY, f'crashed.{owner.pid}.sock')
-					assert os.path.exists(path)
-					process = a.Process('crashed', [sys.executable, '-c', 'import sys; sys.stdin.read()'])
-					try:
-						await process.start()
-					except RuntimeError as error:
-						assert 'already registered' in str(error)
-					else:
-						assert False, 'Independent owner must reserve the name'
-
-					assert os.path.exists(path)
-				finally:
-					owner.kill()
-					owner.wait(timeout=5)
-
-				assert os.path.exists(path)
-				lifetime_future = await process.start()
-				try:
-					assert not os.path.exists(path)
-				finally:
-					await process.stop()
-
-	# Exercise crash recovery through the existing native runner.
-	# ----------------------------------------------------------------------
-	@classmethod
-	def test_crash_cleanup(cls):
-		asyncio.run(cls._test_crash_cleanup())
+			assert 'registry-shared' not in a.Process.processes
 
 	@classmethod
 	def test_lifecycle(cls):
@@ -427,7 +361,7 @@ sys.stdin.read()
 				assert lifetime_future.status == a.Future.FAILED
 				assert process.state.load()['returncode'] == -signal.SIGKILL
 				assert process.stdin.closed
-				assert not os.path.exists(os.path.join(a.Process._REGISTRY, f'signal-failure.{os.getpid()}.sock'))
+				assert 'signal-failure' not in a.Process.processes
 			finally:
 				send(signal.SIGKILL)
 				await a.await_all(lifetime_future)

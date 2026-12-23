@@ -70,32 +70,14 @@ process = a.Process('provider', command, env=env, filter_log=mask)
 lifetime_future = await process.start()
 ```
 
-## Filesystem instance registry
+## Interpreter-owned instance registry
 
-One per-user directory, `~/.almasi/processes/`, contains one native Unix
-stream socket per live named Process, `<name>.<owner-pid>.sock`. The PID is
-that of the interpreter owning the Process and socket, not the managed OS
-child. The directory must belong to the current user and have no group or
-other permissions. The OS limits Unix socket pathname length. Linux/macOS
-are the supported registry platforms. No JSON, persistent in-memory
-registry, extra lock file or background manager is used.
-
-`__register__()` reserves the name before launching the child; a directory
-flock serializes cleanup and publication across interpreters. Names are
-unique across the user's registry, replacing the previous same-name
-replacement rule. A conflict raises RuntimeError without starting a child.
-`__unregister__()` withdraws the address in the Lifecycle stop path, including
-startup rollback. `__cleanup__()` runs on every registration, examines native
-process identities and removes only socket entries with absent, zombie or
-demonstrably newer PID owners. The file birth time (mtime on platforms
-without birth time) bounds the owner's start time. Native ps elapsed
-times have second resolution; cleanup conservatively retains ambiguous
-same-second PID reuse. This comparison assumes no discontinuous wall-clock
-change between file creation and cleanup. Connection refusal is not used
-to infer death, since a full macOS accept queue can refuse connections.
-
-The socket is an address reservation, not a remote execution protocol or
-an indication of application readiness. No connection handler, get/run
-API, View integration, detached startup or parent-death supervision is
-included in this change. Existing application-owned log/history paths
-remain unchanged. Tests isolate the namespace in a short temporary path.
+`Process.processes: dict[str, a.Process]` keeps actual references to successfully started children by their
+constructor names, with synchronized publication and withdrawal. Native termination
+withdraws the matching instance before output draining finishes. No child
+environment metadata, PID catalog or transport is added.
+The dictionary belongs to the launching Python interpreter, not to the machine
+or the container as a whole. Existing same-name concurrent launches remain
+accepted: the latest registration wins and an older completion cannot remove
+it. This is not an exhaustive index for duplicate active names; a uniqueness
+contract has not been approved. Treat the shared dictionary as read-only; Process owns membership.
