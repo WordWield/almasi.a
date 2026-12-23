@@ -14,6 +14,7 @@ import codecs
 import fcntl
 import json
 import os
+import pickle
 import re
 import select
 import signal
@@ -26,13 +27,13 @@ from functools import partial
 from io        import TextIOWrapper
 from math      import isfinite
 from operator  import attrgetter
+from threading import Lock as NativeLock
 from time     import time
 from typing    import BinaryIO, Callable
 
 from .directory import Directory
 from .future    import Future
 from .lifecycle import Lifecycle
-from .lock      import Lock
 from .thread    import Thread
 
 
@@ -45,9 +46,14 @@ class Process(Lifecycle):
 	_TIME_UNITS   = (1, 60, 3600, 86400)  # Units in the native ps elapsed-time column.
 	_IO_TIMEOUT   = 5                    # Bound incomplete local protocol messages.
 	_POLL_TIMEOUT = 0.1                  # Observe endpoint retirement while idle.
-	_MESSAGE_SIZE = 65536                # Maximum control message in bytes.
+	_MESSAGE_SIZE  = 65536  # Maximum control message in bytes.
+	_START_TIMEOUT = 30     # Maximum startup handoff time.
+	_DAEMON_ENTRY  = 'from almasi import a; a.Process._run_daemon()'  # Invoke the existing owner.
 
 	_name              = None  # Logical process name.
+	_daemon            = False # Whether execution survives the initiating interpreter.
+	_owner_process     = None  # Independent interpreter owning a detached execution.
+	_launch_future     = None  # Startup handoff in progress.
 	_command           = None  # Executable and arguments.
 	_cwd               = None  # Child working directory.
 	_env               = None  # Child environment.
@@ -87,7 +93,8 @@ class Process(Lifecycle):
 		env          : dict[str, str] | None       = None,            # Child environment.
 		filter_log   : Callable[[str], str] | None = None,            # Transform captured lines.
 		stop_signal  : int                         = signal.SIGTERM,  # Initial termination signal.
-		stop_timeout : float                       = _STOP_TIMEOUT    # Graceful termination deadline.
+		stop_timeout : float                       = _STOP_TIMEOUT,   # Graceful termination deadline.
+		daemon       : bool                        = False            # Preserve execution after caller exit.
 	):
 		is_name    = isinstance(name, str) and name not in ('', '.', '..') and os.path.basename(name) == name
 		is_timeout = type(stop_timeout) in (int, float) and isfinite(stop_timeout) and stop_timeout >= 0
@@ -95,8 +102,9 @@ class Process(Lifecycle):
 
 		if is_name:
 			if filter_log is None or callable(filter_log):
-				if is_timeout and is_signal and stop_signal in signal.valid_signals():
+				if is_timeout and is_signal and stop_signal in signal.valid_signals() and type(daemon) is bool:
 					self._name         = name
+					self._daemon       = daemon
 					self._command      = command
 					self._cwd          = cwd
 					self._env          = env
@@ -118,18 +126,15 @@ class Process(Lifecycle):
 		key : str | int  # Registered name or native PID.
 	) -> 'Process | None':
 		result = None
-		path   = None
 
 		if type(key) in (str, int):
 			if os.path.isdir(cls._REGISTRY):
 				with cls._lock_registry():
 					for name, pid in cls.__cleanup__().items():
 						if key in (name, pid):
-							path = os.path.join(cls._REGISTRY, f'{name}.{pid}.sock')
+							path   = os.path.join(cls._REGISTRY, f'{name}.{pid}.sock')
+							result = cls._connect(path)
 							break
-
-			if path is not None:
-				result = cls._connect(path)
 		else:
 			raise TypeError('Process key must be a name or PID')
 
@@ -291,6 +296,21 @@ class Process(Lifecycle):
 		finally:
 			os.close(directory)
 
+	# Retain the actual execution and its history, independent of its caller.
+	# ----------------------------------------------------------------------
+	def _bind_connection(self, connection, reader, description):
+		directory = Directory(sys.modules['almasi.a'], description['directory'], description['name'])
+
+		self._name          = description['name']
+		self._directory     = directory
+		self._stdout        = directory['stdout.log']
+		self._stderr        = directory['stderr.log']
+		self._state         = directory['state.json']
+		self._remote_socket = connection
+		self._remote_reader = reader
+		self._remote_lock   = NativeLock()
+		self._remote        = True
+
 	# Connect to an existing execution and retain its native history carriers.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -307,18 +327,9 @@ class Process(Lifecycle):
 
 			if description is not None:
 				connection.settimeout(None)
-				directory = Directory(sys.modules['almasi.a'], description['directory'], description['name'])
-				result    = cls.__new__(cls)
-
-				result._name          = description['name']
-				result._directory     = directory
-				result._stdout        = directory['stdout.log']
-				result._stderr        = directory['stderr.log']
-				result._state         = directory['state.json']
-				result._remote        = True
-				result._remote_socket = connection
-				result._remote_reader = reader
-				result._remote_lock   = Lock()
+				candidate = cls.__new__(cls)
+				candidate._bind_connection(connection, reader, description)
+				result = candidate
 		except (FileNotFoundError, ConnectionRefusedError, ConnectionResetError, TimeoutError):
 			result = None
 		finally:
@@ -329,6 +340,127 @@ class Process(Lifecycle):
 				connection.close()
 
 		return result
+
+	# Hand ownership to a fresh interpreter through a private inherited socket.
+	# ----------------------------------------------------------------------
+	def _launch_daemon(self):
+		if self.__app__ is not None:
+			configuration = pickle.dumps({
+				'root'     : self.__app__.join(),
+				'registry' : self._REGISTRY,
+				'options'  : {
+					'name'         : self._name,
+					'command'      : self._command,
+					'cwd'          : self._cwd,
+					'env'          : self._env,
+					'filter_log'   : self._filter_log,
+					'stop_signal'  : self._stop_signal,
+					'stop_timeout' : self._stop_timeout
+				}
+			})
+			connection, child = socket.socketpair()
+			reader = None
+
+			try:
+				with child:
+					self._owner_process = subprocess.Popen(
+						[sys.executable, '-c', self._DAEMON_ENTRY, str(child.fileno())],
+						pass_fds          = (child.fileno(),),
+						stdin             = subprocess.DEVNULL,
+						stdout            = subprocess.DEVNULL,
+						stderr            = subprocess.DEVNULL,
+						start_new_session = True
+					)
+
+				connection.settimeout(self._START_TIMEOUT)
+				connection.sendall(configuration)
+				reader      = connection.makefile('rb')
+				description = self._receive(reader)
+
+				if description is not None and 'error' not in description:
+					connection.settimeout(None)
+					self._bind_connection(connection, reader, description)
+					self._send(connection, ['ready'])
+				else:
+					reason = description['error'] if description is not None else 'Owner exited before readiness'
+					raise RuntimeError(reason)
+			except BaseException:
+				if reader is not None:
+					reader.close()
+
+				connection.close()
+				self._remote = False
+
+				if self._owner_process is not None:
+					self._owner_process.wait()
+
+				raise
+		else:
+			raise RuntimeError('Process requires an active Almasi application')
+
+	# Enter the same Process lifecycle with configuration from our own launcher.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _run_daemon(cls):
+		with socket.socket(fileno=int(sys.argv[1])) as connection, connection.makefile('rb') as reader:
+			connection.settimeout(cls._START_TIMEOUT)
+			configuration = pickle.load(reader)
+			lib           = sys.modules['almasi.a']
+			lib.A.__app__ = Directory(lib, configuration['root'], 'process_owner')
+			cls._REGISTRY = configuration['registry']
+			process       = cls(**configuration['options'])
+
+			asyncio.run(process._own_daemon(connection, reader))
+
+	# Transfer readiness once, then let the ordinary Lifecycle own retirement.
+	# ----------------------------------------------------------------------
+	async def _own_daemon(self, connection, reader):
+		try:
+			lifetime_future = await self.start()
+		except Exception as error:
+			with suppress(OSError):
+				self._send(connection, {'error': str(error)})
+
+			raise
+
+		try:
+			self._send(connection, self._describe())
+
+			if await Thread.run_in_thread(self._receive, reader) != ['ready']:
+				raise ConnectionError('Process startup handoff was abandoned')
+		except BaseException:
+			await self.stop()
+			raise
+
+		session_future = Thread().start(partial(self._serve_connection, connection, reader))
+
+		await Thread.__await_all__(lifetime_future, session_future)
+
+		if lifetime_future.status == Future.FAILED:
+			await lifetime_future
+
+	# Observe detached ownership without keeping the initiating interpreter alive.
+	# ----------------------------------------------------------------------
+	async def _observe_daemon(self, ready_future):
+		ready_future.set_result(None)
+
+		try:
+			while self._owner_process.poll() is None:
+				await asyncio.sleep(self._POLL_TIMEOUT)
+		except asyncio.CancelledError:
+			try:
+				outcome = await Thread.run_in_thread(self._exchange, ['stop'])
+			finally:
+				await Thread.run_in_thread(self._owner_process.wait)
+		else:
+			outcome = self._exchange(['status'])
+
+		self._check_outcome(outcome)
+
+	# Describe the acquired resources without reproducing their state.
+	# ----------------------------------------------------------------------
+	def _describe(self):
+		return {'name': self._name, 'directory': self._directory.get_path()}
 
 	# Admit independent connected operations until the listening endpoint is withdrawn.
 	# ----------------------------------------------------------------------
@@ -363,13 +495,16 @@ class Process(Lifecycle):
 
 	# Report actual retirement to an admitted observer even after socket withdrawal.
 	# ----------------------------------------------------------------------
-	async def _serve_connection(self, connection):
-		with connection, connection.makefile('rb') as reader:
+	async def _serve_connection(self, connection, reader=None):
+		acquired = reader is not None
+
+		with connection, (reader if acquired else connection.makefile('rb')) as reader:
 			connection.settimeout(self._IO_TIMEOUT)
 
 			try:
-				if self._running and self._process.poll() is None:
-					self._send(connection, {'name': self._name, 'directory': self._directory.get_path()})
+				if acquired or (self._running and self._process.poll() is None):
+					if not acquired:
+						self._send(connection, self._describe())
 					connected = True
 
 					while connected and not self._lifetime_future.is_done():
@@ -426,8 +561,12 @@ class Process(Lifecycle):
 	# Reflect the original owner's terminal outcome on the local execution handle.
 	# ----------------------------------------------------------------------
 	def _stop_remote(self):
-		outcome = self._exchange(['stop'])
+		self._check_outcome(self._exchange(['stop']))
 
+	# Preserve the terminal meaning of the owner's original Lifetime Future.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _check_outcome(outcome):
 		if outcome == Future.SUCCEEDED:
 			result = None
 		elif outcome == Future.CANCELLED:
@@ -496,10 +635,37 @@ class Process(Lifecycle):
 		*args,    # Inherited Lifecycle acquisition arguments.
 		**kwargs  # Inherited Lifecycle acquisition options.
 	) -> Future:
-		if not self._remote:
-			result = await super().start(*args, **kwargs)
+		if not self._remote and self._launch_future is None:
+			if self._daemon:
+				if not args and not kwargs:
+					self._launch_future = Thread().start(self._launch_daemon)
+
+					try:
+						await self._launch_future
+						ready_future = Future()
+						result = self._lifetime_future = Thread(daemon=True).start(
+							partial(self._observe_daemon, ready_future)
+						)
+						await ready_future
+					except BaseException:
+						await Thread.__await_all__(self._launch_future)
+
+						if self._remote:
+							if self._lifetime_future is not None:
+								await self._lifetime_future.acancel()
+							else:
+								await Thread.__await_all__(Thread().start(self._stop_remote))
+								await Thread.run_in_thread(self._owner_process.wait)
+						else:
+							self._launch_future = None
+
+						raise
+				else:
+					raise TypeError('Process start accepts no arguments')
+			else:
+				result = await super().start(*args, **kwargs)
 		else:
-			raise RuntimeError('Discovered Process has already started')
+			raise RuntimeError('Process has already started')
 
 		return result
 
@@ -512,10 +678,13 @@ class Process(Lifecycle):
 
 			result = self._lifetime_future
 			if not result.is_done():
-				await Thread.__await_all__(result)
+				if self._daemon:
+					await result.acancel()
+				else:
+					await Thread.__await_all__(result)
 
-			if result.status == Future.FAILED:
-				await result
+				if result.status == Future.FAILED:
+					await result
 		else:
 			result = await super().stop()
 

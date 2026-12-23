@@ -372,6 +372,73 @@ assert future.status == a.Future.CANCELLED
 	def test_lookup(cls):
 		asyncio.run(cls._test_lookup())
 
+	# Detach an arbitrary executable from the interpreter that launched it.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _test_daemon(cls):
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			script = '''import asyncio
+import os
+import sys
+from almasi import a
+
+async def main():
+	a.A.__app__ = a.Directory(a, sys.argv[2], 'process_test')
+	a.Process._REGISTRY = sys.argv[1]
+	process = a.Process('detached', ['/bin/sleep', '60'], daemon=True)
+	await process.start()
+	print(os.path.basename(os.path.dirname(process.state.get_path())), flush=True)
+
+asyncio.run(main())
+'''
+			completed = await asyncio.to_thread(subprocess.run, [sys.executable, '-c', script,
+				a.Process._REGISTRY, root], capture_output=True, text=True, timeout=40)
+			assert completed.returncode == 0, completed.stderr
+			pid     = int(completed.stdout.strip().splitlines()[-1])
+			process = a.Process['detached']
+
+			try:
+				assert isinstance(process, a.Process)
+				assert a.Process[pid] is not None
+				assert process.state.load() == {'status': 'running', 'returncode': None}
+			finally:
+				if process is not None:
+					lifetime_future = await process.stop()
+					assert lifetime_future.status == a.Future.CANCELLED
+
+			assert a.Process[pid] is None
+			assert process.state.load()['status'] == 'exited'
+
+	# Preserve the initiating handle's completion and explicit stop contracts.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _test_daemon_lifetime(cls):
+		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
+			process = a.Process('detached-once', ['/bin/echo', 'hello'], daemon=True)
+			lifetime_future = await process.start()
+			await lifetime_future.aget_result(timeout=15)
+			assert process.state.load()['returncode'] == 0
+			assert ''.join(text for _, text in process.stdout.read()) == 'hello\n'
+
+			process = a.Process('detached-stop', ['/bin/sleep', '60'], daemon=True)
+			lifetime_future = await process.start()
+
+			try:
+				assert await process.stop() is lifetime_future
+				assert lifetime_future.status == a.Future.CANCELLED
+			finally:
+				await process.stop()
+
+	# Exercise detached ownership through the native runner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_daemon(cls):
+		asyncio.run(cls._test_daemon())
+
+	@classmethod
+	def test_daemon_lifetime(cls):
+		asyncio.run(cls._test_daemon_lifetime())
+
 	# A real independent interpreter leaves a socket after SIGKILL.
 	# ----------------------------------------------------------------------
 	@classmethod

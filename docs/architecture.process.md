@@ -1,6 +1,6 @@
 # Architecture: Process
 
-`a.Process(name, command, cwd=None, env=None, filter_log=None, stop_signal=signal.SIGTERM, stop_timeout=30)`
+`a.Process(name, command, cwd=None, env=None, filter_log=None, stop_signal=signal.SIGTERM, stop_timeout=30, daemon=False)`
 owns one local OS child and inherits the native asynchronous Lifecycle.
 Name is one directory component; an active application and a serving Thread or
 asyncio event loop are required. One Process instance launches at most one
@@ -118,6 +118,33 @@ connection cannot address a replacement. The listener is released by
 Lifecycle, while independent accepted request executions can report the
 terminal outcome after release. JSON is data only, not executable objects.
 
-This draft implements discovery and process-level control, not arbitrary
-Python function dispatch or remote stdin. Detached ownership, daemon startup,
-View integration and parent-death supervision remain to be completed.
+## Independent lifetime
+
+The default `daemon=False` retains the ordinary owned child contract. With
+`daemon=True`, a fresh Core interpreter owns the same ordinary Process
+lifecycle, launches the actual executable, captures its output and serves
+its native socket. The initiating interpreter need not remain alive.
+The target command, Python or native executable, does not manage the socket.
+A private inherited socket transfers launch configuration and confirms
+ownership before returning readiness. Only this private launcher channel
+uses Python pickle; the discoverable socket accepts JSON control messages
+only. A daemon filter must be serializable and importable in the new
+interpreter; ordinary filters keep their original contract. The initiating
+handle retains the normal state/stdout/stderr carriers and a locally
+observed Lifetime Future that does not keep its interpreter alive. Explicit
+cancellation or stop requests the owner's actual retirement. Startup
+failures reported by the independent owner cross the boundary as RuntimeError.
+
+```python
+process = a.Process('example', ['/bin/sleep', '60'], daemon=True)
+lifetime_future = await process.start()
+# The initiating interpreter may exit without stopping the command.
+# From another interpreter:
+process = a.Process['example']
+if process is not None:
+	await process.stop()
+```
+
+Process-level control does not execute arbitrary functions inside a target
+program. Remote stdin, application controller dispatch, View integration,
+parent-death supervision and integration with CLI remain outside this draft.
