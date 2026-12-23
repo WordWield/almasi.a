@@ -100,3 +100,7 @@ Implementation remains suspended. Pending question 1: whether a Process discover
 ## Scope reduction after Question 1
 
 The owner rejected pursuing full indistinguishability of a discovered Process and the original owning Process as not worth its complexity. Do not introduce cross-interpreter Future replication, remote stdin equivalence, or an additional lifecycle mechanism merely for this symmetry. The existing local Process and Future contracts remain unchanged. The minimal discovery/access contract and independent startup remain to be agreed; this rejection does not authorize a new API or implementation.
+
+## Final scope decision (2026-12-23)
+
+Owner approved ending the socket-registry and remote CLI experiment and reverting only Core #96 and Tunnel #7. The previously proposed cross-interpreter lookup, communication API, independent daemon startup and remote CLI controller design are suspended, not requirements for further implementation. The socket registry decision is explicitly superseded. Preserve the existing foreground CLI and local Process Lifecycle contract, including the Project #34 and Tunnel #6 integrations. Core master revert 6fbd7af3732436c496ae255539b775550c3e2584 and Tunnel master revert 14a0755415876a0835dc9f90e7b089f39106e9f5 restore the exact respective pre-registry trees. No additional implementation is authorized.
