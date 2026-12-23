@@ -152,7 +152,7 @@ class TestProcess(a.Tester):
 
 			assert not os.path.exists(os.path.join(root, 'processes'))
 			assert process.state is None
-			assert not any(name.startswith('invalid.') for name in os.listdir(a.Process._REGISTRY))
+			assert not os.path.exists(os.path.join(a.Process._REGISTRY, f'invalid.{os.getpid()}.sock'))
 
 	# Keep the completed state in the application's namespace.
 	# ----------------------------------------------------------------------
@@ -257,23 +257,17 @@ class TestProcess(a.Tester):
 			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
 			first   = a.Process('registry-first', command)
 			second  = a.Process('registry-second', command)
+			first_path  = os.path.join(a.Process._REGISTRY, f'registry-first.{os.getpid()}.sock')
+			second_path = os.path.join(a.Process._REGISTRY, f'registry-second.{os.getpid()}.sock')
 
 			first_future = await first.start()
-			first_pid    = int(os.path.basename(os.path.dirname(first.state.get_path())))
-			first_path   = os.path.join(a.Process._REGISTRY, f'registry-first.{first_pid}.sock')
-
 			try:
-				assert first_pid != os.getpid()
 				assert os.path.exists(first_path)
 				with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
 					client.connect(first_path)
 
 				second_future = await second.start()
-				second_pid    = int(os.path.basename(os.path.dirname(second.state.get_path())))
-				second_path   = os.path.join(a.Process._REGISTRY, f'registry-second.{second_pid}.sock')
-
 				try:
-					assert first_pid != second_pid
 					assert os.path.exists(second_path)
 					first.stdin.close()
 					await first_future.aget_result(timeout=10)
@@ -294,10 +288,9 @@ class TestProcess(a.Tester):
 			command = [sys.executable, '-c', 'import sys; sys.stdin.read()']
 			first   = a.Process('registry\nshared', command)
 			second  = a.Process('registry\nshared', command)
+			path    = os.path.join(a.Process._REGISTRY, f'registry\nshared.{os.getpid()}.sock')
 
 			first_future = await first.start()
-			first_pid    = os.path.basename(os.path.dirname(first.state.get_path()))
-			path         = os.path.join(a.Process._REGISTRY, f'registry\nshared.{first_pid}.sock')
 			try:
 				try:
 					await second.start()
@@ -313,9 +306,8 @@ class TestProcess(a.Tester):
 
 			assert not os.path.exists(path)
 			second_future = await second.start()
-			second_pid    = os.path.basename(os.path.dirname(second.state.get_path()))
 			try:
-				assert os.path.exists(os.path.join(a.Process._REGISTRY, f'registry\nshared.{second_pid}.sock'))
+				assert os.path.exists(path)
 			finally:
 				await second.stop()
 
@@ -324,27 +316,19 @@ class TestProcess(a.Tester):
 	@classmethod
 	async def _test_crash_cleanup(cls):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
-			script = '''import asyncio
-import os
+			script = '''from almasi import a
 import sys
-from almasi import a
-
-async def main():
-	a.A.__app__ = a.Directory(a, sys.argv[2], 'process_test')
-	a.Process._REGISTRY = sys.argv[1]
-	process = a.Process('crashed', [sys.executable, '-c', 'import sys; sys.stdin.read()'])
-	await process.start()
-	print(os.path.basename(os.path.dirname(process.state.get_path())), flush=True)
-	await asyncio.Event().wait()
-
-asyncio.run(main())
+a.Process._REGISTRY = sys.argv[1]
+process = a.Process('crashed', ['unused'])
+process.__register__()
+print('ready', flush=True)
+sys.stdin.read()
 '''
-			with subprocess.Popen([sys.executable, '-c', script, a.Process._REGISTRY, root],
+			with subprocess.Popen([sys.executable, '-c', script, a.Process._REGISTRY],
 				stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
 				try:
-					pid = int(await asyncio.wait_for(asyncio.to_thread(owner.stdout.readline), timeout=10))
-					path = os.path.join(a.Process._REGISTRY, f'crashed.{pid}.sock')
-					assert pid != owner.pid
+					assert await asyncio.wait_for(asyncio.to_thread(owner.stdout.readline), timeout=10) == 'ready\n'
+					path = os.path.join(a.Process._REGISTRY, f'crashed.{owner.pid}.sock')
 					assert os.path.exists(path)
 					process = a.Process('crashed', [sys.executable, '-c', 'import sys; sys.stdin.read()'])
 					try:
@@ -360,16 +344,6 @@ asyncio.run(main())
 					owner.wait(timeout=5)
 
 				assert os.path.exists(path)
-				deadline = monotonic() + 10
-
-				while monotonic() < deadline:
-					status = subprocess.run(['ps', '-p', str(pid), '-o', 'stat='],
-						capture_output=True, text=True).stdout.strip()
-					if not status or status.startswith('Z'):
-						break
-
-					await a.sleep(0.05)
-
 				lifetime_future = await process.start()
 				try:
 					assert not os.path.exists(path)
@@ -453,7 +427,7 @@ asyncio.run(main())
 				assert lifetime_future.status == a.Future.FAILED
 				assert process.state.load()['returncode'] == -signal.SIGKILL
 				assert process.stdin.closed
-				assert not any(name.startswith('signal-failure.') for name in os.listdir(a.Process._REGISTRY))
+				assert not os.path.exists(os.path.join(a.Process._REGISTRY, f'signal-failure.{os.getpid()}.sock'))
 			finally:
 				send(signal.SIGKILL)
 				await a.await_all(lifetime_future)
