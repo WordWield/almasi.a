@@ -7,3 +7,5 @@ Owner approved: Container inherits Lifecycle; the first await is readiness, the 
 - [ ] Complete Access and Traefik integration in Platform.
 
 Core base: 123c9f2f0ce3dd80c3f9b51969bd2b521e22e757. No merge or deployment. Docker verification pending.
+
+Iteration evidence: Core Python tests passed at 6118e4a9f10e11882d9d7eed4cf7cd6211ac5bfe (51544406291). Real Docker tests reached the existing nested application fixture, which lacked yaspin (51544406295). Correct its dependency installation and obsolete synchronous Process usage; verify health readiness, independence from caller Thread and cancellation using the existing integration test. No additional test workflow.

@@ -23,7 +23,7 @@ from .thread import Thread
 class Lifecycle(Module):
 
 	__children__ = None  # Name of the public owned collection.
-	__thread__   = None  # Name of the public dedicated execution destination.
+	__thread__   = None  # Name of the dedicated execution destination.
 
 	_lifetime_future  = None   # Complete owned execution.
 	_running          = False  # Readiness and serving admission.

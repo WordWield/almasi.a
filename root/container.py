@@ -52,20 +52,21 @@ class Container(a.Lifecycle):
 	# Wait for the selected execution's native health before publishing readiness.
 	# ----------------------------------------------------------------------
 	async def __start__(self):
-		state = await a.run_in_thread(self._start)
+		state      = await a.run_in_thread(self._start)
 		generation = state['StartedAt']
+		has_health = 'Health' in state
 
-		while state.get('Health', {}).get('Status') == 'starting':
+		while self._is_generation(state, generation) and state.get('Health', {}).get('Status') == 'starting':
 			await a.sleep(self._POLL_INTERVAL)
 			state = await a.run_in_thread(self._get_state)
 
-			if not self._is_generation(state, generation):
-				raise RuntimeError('Container execution changed before readiness')
-
-		if state.get('Health', {}).get('Status') in (None, 'healthy'):
+		is_ready = not has_health or (
+			self._is_generation(state, generation) and state.get('Health', {}).get('Status') == 'healthy'
+		)
+		if is_ready:
 			self._generation = generation
 		else:
-			raise RuntimeError('Container healthcheck failed')
+			raise RuntimeError('Container changed or failed before readiness')
 
 	# Observe the actual native execution rather than the acquiring Platform.
 	# ----------------------------------------------------------------------
@@ -142,13 +143,14 @@ class Container(a.Lifecycle):
 					if not native.attrs['State']['Running']:
 						native.start()
 						native.reload()
+					result = native.attrs['State']
 				else:
 					native = self._get_native(client.containers, self._id)
 
-					if native is None or not native.attrs['State']['Running']:
+					if native is not None and native.attrs['State']['Running']:
+						result = native.attrs['State']
+					else:
 						raise RuntimeError('Container is not running')
-
-				result = native.attrs['State']
 		else:
 			raise ValueError(self._AUTO_REMOVE_ERROR)
 

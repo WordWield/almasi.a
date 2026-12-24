@@ -27,25 +27,30 @@ class TestContainer(a.Tester):
 	_IMAGE   = 'python:3.11-slim'                                     # Existing integration image.
 	_FLAG    = 'ALMASI_TEST_DOCKER'                                   # Enable real Engine integration.
 	_COMMAND = ['python', '-u', '-c', 'import time; time.sleep(600)']  # Keep fixtures alive.
-	_APP_SOURCE = '''import subprocess
+	_APP_SOURCE = '''import asyncio
+import subprocess
 import sys
 from almasi import a
 
 application = a.extend('probe')
-child = a.Process('petal', [sys.executable, '-c',
-	'import sys; print("petal"); print("diagnostic", file=sys.stderr); sys.stdin.read()'])
-child.start()
-try:
-	assert a.Process.processes == {'petal': child}
-	subprocess.run([sys.executable, '-c',
-		'from almasi import a; assert a.Process.processes == {}'], check=True)
-	print('PASS registry identity and independent interpreter isolation', flush=True)
-finally:
-	child.stdin.close()
-	assert child.wait(timeout=10) == 0
-assert a.Process.processes == {}
-assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
-assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
+async def main():
+	child = a.Process('petal', [sys.executable, '-c',
+		'import sys; print("petal"); print("diagnostic", file=sys.stderr); sys.stdin.read()'])
+	lifetime_future = await child.start()
+	try:
+		assert a.Process.processes == {'petal': child}
+		subprocess.run([sys.executable, '-c',
+			'from almasi import a; assert a.Process.processes == {}'], check=True)
+		print('PASS registry identity and independent interpreter isolation', flush=True)
+	finally:
+		child.stdin.close()
+		await lifetime_future.aget_result(timeout=10)
+	assert child.state.load()['returncode'] == 0
+	assert a.Process.processes == {}
+	assert ''.join(text for _, text in child.stdout.read()) == 'petal\\n'
+	assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
+
+asyncio.run(main())
 '''  # Native Process logging in a container.
 
 	# ======================================================================
@@ -58,9 +63,12 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 	async def _verify_lifecycle(cls, name, directory):
 		container = a.Container(
 			name, cls._IMAGE,
-			command = cls._COMMAND,
+			command = ['python', '-u', '-c',
+				'import time; time.sleep(2); open("/tmp/ready", "w").close(); time.sleep(600)'],
 			labels  = {'owner': name},
-			volumes = {directory: {'bind': '/external', 'mode': 'rw'}}
+			volumes = {directory: {'bind': '/external', 'mode': 'rw'}},
+			healthcheck = {'test': ['CMD', 'test', '-f', '/tmp/ready'],
+				'interval': 10**9, 'timeout': 10**9, 'start_period': 10**10, 'retries': 1}
 		)
 		assert await a.Container.get(name) is None
 
@@ -72,10 +80,20 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 			assert False, 'Unacquired container executed a command'
 
 		try:
-			lifetime_future = await container.start()
+			caller_thread = a.Thread()
+			caller_thread.start()
+			try:
+				lifetime_future = await caller_thread.run(container.start)
+			finally:
+				await caller_thread.astop()
+
 			assert isinstance(lifetime_future, a.Future) and not lifetime_future.is_done()
 			identifier = container.id
 			assert identifier is not None
+
+			with closing(docker.from_env()) as client:
+				state = client.api.inspect_container(identifier)['State']
+				assert state['Running'] and state['Health']['Status'] == 'healthy'
 
 			found = await a.Container.get(name, labels={'owner': name})
 			assert isinstance(found, a.Container)
@@ -146,7 +164,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 				assert (await a.Container.get(name, labels={'owner': name})).id == leftover.id
 
 			replacement = a.Container(name, cls._IMAGE, command=cls._COMMAND, labels={'owner': name})
-			await replacement.start()
+			replacement_future = await replacement.start()
 			assert replacement.id != leftover.id
 
 			try:
@@ -160,7 +178,8 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 				await container.stop()
 				assert (await a.Container.get(name)).id == replacement.id
 			finally:
-				await replacement.stop()
+				await replacement_future.acancel()
+				assert await a.Container.get(name) is None
 
 			with open(os.path.join(directory, 'sentinel'), 'r') as file:
 				assert file.read() == 'preserved'
@@ -205,7 +224,8 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 
 		container = a.Container(
 			name, cls._IMAGE,
-			command=['sh', '-c', 'cp -a /probe /tmp/application && exec python -u /tmp/application/probe.py'],
+			command=['sh', '-c', 'python -m pip install -q -r /libs/almasi.a/requirements.txt && '
+				'cp -a /probe /tmp/application && exec python -u /tmp/application/probe.py'],
 			environment={'PYTHONPATH': '/loader', 'ALMASI_PATH': '/libs', 'PYTHONDONTWRITEBYTECODE': '1'},
 			volumes={
 				core:      {'bind': '/libs/almasi.a', 'mode': 'ro'},
