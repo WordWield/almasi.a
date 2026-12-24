@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: WordWield/almasi
-          ref: a2761d702a9e679f235dbd96980541ac611a5f7c
+          ref: 0a0c537310a541899a0fb17a18bffb849b746c9f
           path: loader
       - uses: actions/setup-python@v5
         with:
@@ -39,7 +39,7 @@ jobs:
           ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-docker.XXXXXX")"
           echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
           mkdir "$ci_root/almasi.a"
-          cp -a core/a.py core/lib core/root core/plugins core/requirements.txt "$ci_root/almasi.a/"
+          cp -a core/main.py core/lib core/root core/plugins core/requirements.txt "$ci_root/almasi.a/"
           python -m pip install ./loader -r core/requirements.txt
       - name: Verify real Docker integration through native Tester
         env:

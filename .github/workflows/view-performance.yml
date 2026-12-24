@@ -30,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: WordWield/almasi
-          ref: master
+          ref: 0a0c537310a541899a0fb17a18bffb849b746c9f
           path: loader
       - name: Prepare isolated Python
         run: |
@@ -42,7 +42,7 @@ jobs:
           "$ci_root/venv/bin/python" -m pip install ./loader -r ./after/requirements.txt
           for revision in before after; do
             mkdir -p "$ci_root/$revision/almasi.a"
-            cp -a "$revision/a.py" "$revision/lib" "$revision/root" "$revision/plugins" "$revision/requirements.txt" "$ci_root/$revision/almasi.a/"
+            cp -a "$revision"/*.py "$revision/lib" "$revision/root" "$revision/plugins" "$revision/requirements.txt" "$ci_root/$revision/almasi.a/"
           done
       - name: Compare equivalent operations in six alternating rounds
         run: |

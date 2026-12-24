@@ -28,7 +28,7 @@ class TestLibrary(a.Tester):
 
 		assert os.path.realpath(a.__path__) == root_path
 		assert os.path.realpath(a.__lib_path__) == lib_path
-		assert os.path.basename(a.__lib_file__) == 'a.py'
+		assert os.path.basename(a.__lib_file__) == 'main.py'
 		assert a.__path__ != a.__lib_path__
 
 	# ----------------------------------------------------------------------
