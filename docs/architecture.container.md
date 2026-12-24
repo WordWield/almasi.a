@@ -70,8 +70,9 @@ finally:
 ```
 
 Container replaces the former `a.services.Docker` service; that service is
-removed. Docker SDK requests run on a Core Thread with one short-lived SDK
-connection per operation. The SDK uses its native DOCKER_HOST and TLS
+removed. Lifecycle's dedicated daemon Thread executes its own Docker SDK
+requests directly; independent get, execute and stop operations use a Core
+worker when needed. SDK connections are short-lived. The SDK uses its native DOCKER_HOST and TLS
 configuration. Non-NotFound SDK and transport errors propagate; cancellation
 of a wait cannot retract an issued Engine request. Engine access is privileged. No Docker socket is exposed to containers. No new registry or
 transport is introduced. Direct external Docker lifecycle operations and

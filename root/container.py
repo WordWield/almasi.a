@@ -52,35 +52,34 @@ class Container(a.Lifecycle):
 	# Wait for the selected execution's native health before publishing readiness.
 	# ----------------------------------------------------------------------
 	async def __start__(self):
-		state      = await a.run_in_thread(self._start)
+		state      = self._start()
 		generation = state['StartedAt']
-		has_health = 'Health' in state
 
-		while self._is_generation(state, generation) and state.get('Health', {}).get('Status') == 'starting':
-			await a.sleep(self._POLL_INTERVAL)
-			state = await a.run_in_thread(self._get_state)
+		if 'Health' in state:
+			while state is not None and state['Health']['Status'] == 'starting':
+				await a.sleep(self._POLL_INTERVAL)
+				state = self._get_state(generation)
 
-		is_ready = not has_health or (
-			self._is_generation(state, generation) and state.get('Health', {}).get('Status') == 'healthy'
-		)
-		if is_ready:
-			self._generation = generation
+			if state is not None and state['Running'] and state['Health']['Status'] == 'healthy':
+				self._generation = generation
+			else:
+				raise RuntimeError('Container changed or failed before readiness')
 		else:
-			raise RuntimeError('Container changed or failed before readiness')
+			self._generation = generation
 
 	# Observe the actual native execution rather than the acquiring Platform.
 	# ----------------------------------------------------------------------
 	async def __serve__(self):
-		while self._is_generation(await a.run_in_thread(self._get_state), self._generation):
+		while self._get_state(self._generation) is not None:
 			await a.sleep(self._POLL_INTERVAL)
 
 		self._generation = None
 
 	# Release an admitted execution on explicit lifetime cancellation or failure.
 	# ----------------------------------------------------------------------
-	async def __stop__(self):
+	def __stop__(self):
 		if self._generation is not None:
-			await a.run_in_thread(self._stop)
+			self._stop()
 			self._generation = None
 
 	# ======================================================================
@@ -123,14 +122,14 @@ class Container(a.Lifecycle):
 
 		return result
 
-	# Acquire a running environment or validate the exact previously discovered instance.
+	# Acquire a new instance or validate the exact previously discovered instance.
 	# ----------------------------------------------------------------------
 	def _start(self):
 		if not self._options.get('auto_remove'):
 			with closing(docker.from_env()) as client:
-				if self._id is None:
-					native = self._get_native(client.containers, self._name, self._options.get('labels'))
+				native = self._get_native(client.containers, self._id or self._name, self._options.get('labels'))
 
+				if self._id is None:
 					if native is not None and not native.attrs['State']['Running']:
 						native.remove(force=False, v=False)
 						native = None
@@ -143,33 +142,27 @@ class Container(a.Lifecycle):
 					if not native.attrs['State']['Running']:
 						native.start()
 						native.reload()
+
+					result = native.attrs['State']
+				elif native is not None and native.attrs['State']['Running']:
 					result = native.attrs['State']
 				else:
-					native = self._get_native(client.containers, self._id)
-
-					if native is not None and native.attrs['State']['Running']:
-						result = native.attrs['State']
-					else:
-						raise RuntimeError('Container is not running')
+					raise RuntimeError('Container is not running')
 		else:
 			raise ValueError(self._AUTO_REMOVE_ERROR)
 
 		return result
 
-	# Read the exact acquired native identity without following a replacement.
+	# Observe the original running generation without following a replacement.
 	# ----------------------------------------------------------------------
-	def _get_state(self):
+	def _get_state(self, generation):
 		with closing(docker.from_env()) as client:
 			native = self._get_native(client.containers, self._id)
-			result = native.attrs['State'] if native is not None else None
+			state  = native.attrs['State'] if native is not None else None
+
+			result = state if state is not None and state['Running'] and state['StartedAt'] == generation else None
 
 		return result
-
-	# Confirm that the original native execution is still running.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def _is_generation(state, generation):
-		return state is not None and state['Running'] and state['StartedAt'] == generation
 
 	# Remove only the acquired instance after requesting graceful shutdown.
 	# ----------------------------------------------------------------------
