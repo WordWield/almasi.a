@@ -368,13 +368,10 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 		is_main     = self._is_main()
 		source_name = module_name.rsplit('.', 1)[-1]
 
-		if is_main:
-			source_name = os.path.splitext(os.path.basename(module.__file__))[0]
-
 		if not _Libraries.is_valid_name(name):
 			raise ValueError(f'Invalid library name: `{name}`')
 
-		if source_name not in (name, '_' + name):
+		if not is_main and source_name not in (name, '_' + name):
 			raise ValueError(f'Library `{name}` must match its Python module name')
 
 		full_name         = name if is_main else module_name

@@ -278,16 +278,16 @@ if __name__ == '__main__':
 			assert app.__name__ == 'extend_app'
 			assert app.__short_name__ == 'extend_app'
 
-	# Accept an underscore-prefixed entry while preserving standalone publication.
+	# Accept a common entry filename while preserving standalone publication.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_extend_from_prefixed_main(cls):
+	def test_extend_from_common_main(cls):
 		with cls._runtime() as root:
 			app_dir = cls._source(root, 'extend_app', '''from almasi import a
 
 extend_app = a.extend('extend_app')
 ''')
-			entry = os.path.join(app_dir, '_extend_app.py')
+			entry = os.path.join(app_dir, 'main.py')
 			os.rename(os.path.join(app_dir, 'extend_app.py'), entry)
 
 			main   = sys.modules['__main__']
