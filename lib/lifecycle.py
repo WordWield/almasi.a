@@ -248,8 +248,11 @@ class Lifecycle(Module):
 		if self._lifetime_future is None or self._lifetime_future.is_done():
 			ready           = Future()
 			operation       = partial(self._run, ready, args, kwargs)
-			lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
-				else Thread().start(operation))
+			if self.__thread__ is None:
+				lifetime_future = Thread.get_current().run(operation)
+			else:
+				owner_thread = getattr(self, self.__thread__, None) or Thread()
+				lifetime_future = owner_thread.start(operation)
 
 			self._lifetime_future = lifetime_future
 			await Thread.__await_first__(ready, lifetime_future, cancel_on_error=True)

@@ -72,7 +72,8 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 			assert False, 'Unacquired container executed a command'
 
 		try:
-			await container.start()
+			lifetime_future = await container.start()
+			assert isinstance(lifetime_future, a.Future) and not lifetime_future.is_done()
 			identifier = container.id
 			assert identifier is not None
 
@@ -129,6 +130,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 				assert stopped.id == identifier
 
 			await stopped.stop()
+			await lifetime_future.aget_result(timeout=10)
 			assert await a.Container.get(name) is None
 			with closing(docker.from_env()) as client:
 				try:
@@ -242,7 +244,7 @@ assert ''.join(text for _, text in child.stderr.read()) == 'diagnostic\\n'
 		container = a.Container('example', cls._IMAGE)
 
 		assert type(container) is a.Container
-		assert isinstance(container, a.Module)
+		assert isinstance(container, a.Lifecycle)
 		assert not isinstance(container, a.Singleton)
 		assert not hasattr(a.services, 'Docker')
 		assert container.name == 'example'

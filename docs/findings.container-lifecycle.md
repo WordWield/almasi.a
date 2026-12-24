@@ -1,0 +1,5 @@
+# Container Lifecycle findings
+
+- Docker already owns healthcheck execution. Container can await native state and Lifecycle can publish the existing readiness boundary.
+- Platform root Thread cancels its owned operations on shutdown. Container needs a dedicated daemon Thread so its native execution stays independent. Reuse Thread's existing daemon option and Lifecycle's declared destination; no extra Future or registry.
+- A handle returned by Container.get must continue to stop an existing native instance without first starting it. Natural exit must leave a discoverable stopped instance, preserving the existing Docker contract.
