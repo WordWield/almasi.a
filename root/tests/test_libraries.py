@@ -313,10 +313,10 @@ class Item(fork_sample.Module):
 		finally:
 			a.Imports.__lib__, a.Tester.__lib__, a.Undefined.__lib__ = ownership
 
-	# Recheck requirements for each new process, but not each repeated import.
+	# Reuse a successful requirements digest in the same Python environment.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_requirements_run_once_per_loaded_library(cls):
+	def test_requirements_run_once_per_environment(cls):
 		ownership = cls._ownership()
 
 		try:
@@ -327,7 +327,7 @@ class Item(fork_sample.Module):
 				with open(requirements, 'w') as stream:
 					stream.write('test-package>=1\n')
 
-				with patch.dict(os.environ, {'ALMASI_PATH': home}):
+				with patch.dict(os.environ, {'ALMASI_PATH': home}), patch.object(sys, 'prefix', home):
 					with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as runner:
 						log = StringIO()
 
@@ -339,7 +339,7 @@ class Item(fork_sample.Module):
 							with patch.dict(sys.modules):
 								_Libraries.imp('deps_lib')
 
-						assert runner.call_count == 2
+						assert runner.call_count == 1
 						assert runner.call_args.args[0] == [
 							sys.executable, '-m', 'pip', 'install', '-r', requirements
 						]
