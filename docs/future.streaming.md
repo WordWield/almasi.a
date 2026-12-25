@@ -333,7 +333,7 @@ State, observation, projection, lifetime, and movement are different concepts. T
 
 **Opened:** 2026-12-25. **State:** Decisions in progress; no implementation roadmap approved.
 
-At the owner's explicit instruction, maintain the decision protocol in this document rather than creating a separate `decisions.streaming.md`. This is a document-placement exception to the standard Culture convention for this session. If published to Core, the agent must treat the accepted decisions in this section as mandatory context and make their location discoverable without duplicating the decisions themselves. The working copy is presently a conversation attachment; no repository publication is implied.
+At the owner's explicit instruction, maintain the decision protocol in this document rather than creating a separate `decisions.streaming.md`. This is a document-placement exception to the standard Culture convention for this session. If published to Core, the agent must treat the accepted decisions in this section as mandatory context and make their location discoverable without duplicating the decisions themselves. The authoritative working copy for this session is this file in the Core streaming branch; it is not yet a master contract or an approved implementation roadmap.
 
 ### Objective
 
@@ -439,6 +439,33 @@ The following finite list is provisional only in the sense allowed by Decisions 
 - Verified source facts: `DataManager` owns an active Resource list and delegates source instrumentation to subclasses; `Resource` has a single callback and observed ID set; `Tracker.track_reads()` and `track_writes()` collect identity sets within execution scopes rather than ordered per-operation values. Existing file observation must not be claimed to intercept arbitrary external file reads. Current file-backed Stream retains independent reader offsets. Preserve these capabilities without inventing new source APIs or observers unless a necessity is proven.
 - Weak references alone do not establish deterministic retirement: avoid retaining the Stream through a bound callback or task; define explicit stop, release and failure handling. Do not create workers per Stream. Whether a source or Observer creates a particular Stream is still an open ownership/API decision; independent streams per logical consumer remain binding.
 - Question 5 remains open. The three axes are agreed conceptual coordinates, not approved public parameters or an implementation roadmap. Questions 6–8 must incorporate them without silently changing the agenda.
+
+### Question 5 continuation — Three coordinates tested against the existing contracts (2026-12-25)
+
+**Verified evidence (source, not an implementation result):**
+
+- [DataManager](../lib/data_manager.py) already owns the single active Resource list, shared physical observation and source-adapter fan-out; [Resource](../lib/resource.py) owns the concrete observed identity set, membership and one callback. A separate Observer registry would duplicate existing ownership. Investigate moving the existing orchestration into the proposed Observer rather than stacking it on top. The source-adapter contract and Core's independence from O must survive.
+- [Tracker](../root/services/tracker.py) already unifies read/write collection via one scoped operation. It yields sets of identities, not ordered read/write events or their historical values. Scope isolation, successful dependency replacement, rollback on computation failure and no suspension during native commit must survive. The existing FileManager implements read tracking but not filesystem write tracking; the [O ObjectManager](https://github.com/WordWield/almasi.o/blob/master/root/services/object_manager.py) captures successful local commits, not all external writes or historical values. Physical invalidation is not equivalent to observing a write invocation.
+- FileManager supplies initial ADDED identities; ObjectManager._subscribe returns None because O change reception is already active. Uniform initial values or initial additions for O therefore require an explicit reading/enumeration contract; they are not provided by current Resource subscription. Resource changes are identity invalidations/membership events, not byte-range patches or captured values.
+- [Lifecycle](../lib/lifecycle.py) starts an execution Future via a bound _run operation, even for a passive component. Its stop cancels that execution and waits for cleanup; it is not graceful end-of-input. Reusing it unchanged for each Stream must be checked against passive channel ownership, retention, and the prohibition on a dedicated worker. Do not complete the lifetime Future manually before cleanup.
+
+**Proposed semantic model (not additional approved API):**
+
+An observation selects a sequence of observable units and determines their representation and lifetime. One/many is not a coordinate. The three owner-confirmed pairs remain independent where meaningful:
+
+| Coordinate | Meaning |
+| --- | --- |
+| once / ever | One bounded observation (possibly many units) / continuing observation until the owning scope ends or the source terminates |
+| self / contents | The selected entity / units contained by that entity, with source-specific membership and depth |
+| values / changes | The observed units / changes relative to an established baseline |
+
+A File can yield byte chunks; a Directory can yield members; O can yield an object or its properties/collection members. The same Stream contract delivers those units regardless of cardinality. For a growing file, temporary EOF is not termination; appending bytes is a delta, while replacing or truncating bytes is not an append. Do not claim that a file notification provides the changed bytes or that every chunk is a separate snapshot. File content and native read offsets must remain naturally owned by file access, not copied into a second history just for observation.
+
+Reads and writes are possible subjects of observation (execution-scoped accesses), not an extra lifetime or representation axis. The existing Tracker's result is the set of accessed identities, which may subsequently be observed as dependencies; an ordered event trace would be a different, currently unapproved capability. A realtime generated sequence such as Face vectors can use the same typed Stream without pretending to be an O/file state change, inventing a stored snapshot, or routing every item through Resource. Direct producer publication remains valid.
+
+**Initial delivery hypothesis:** when the intent is to observe the current population from an empty baseline, once + changes yields initial additions, and ever + changes can yield the same initial additions followed by relevant changes. Changes since some historical state are not recoverable without that state or history. This baseline convention is a candidate, not accepted; exact self/contents semantics, initial delivery and change representation belong to Question 6. Not every Cartesian combination is necessarily meaningful for every source.
+
+**Question 5 remains open:** finite observation naturally stops producing when its bounded operation completes; continuing observation uses its own termination condition. Successful completion closes admission while preserving already admitted values for the consumer; cancellation abandons remaining values and releases the observation. These are different outcomes, not different Stream kinds. The concrete public operation(s), use of the existing Lifecycle contract and cleanup ordering remain to be resolved. Neither an extra Producer superclass, registry, worker nor a new public method is authorized by this analysis.
 
 ### Accepted decisions during this session
 
