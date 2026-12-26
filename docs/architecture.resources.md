@@ -8,7 +8,7 @@ Observation is independent of data access. A Resource is a set of observed data 
 
 | Component | Responsibility |
 | --- | --- |
-| a.Resource | Committed and provisional identity sets and membership-change signal |
+| a.Resource | Observed identity set and membership-change signal |
 | a.DataManager | One weak Stream registration mapping, delivery, dispatch and tracking lifecycle fan-out |
 | a.services.FileManager | Physical filesystem observation and matching |
 | a.services.Tracker | Scoped read/write identity collection |
@@ -24,10 +24,8 @@ O supplies its own ObjectManager and ObjectChangeQueue; Core does not import O. 
 Import with `from almasi import a`. Core automatically calls `a.start()` on import. Calling it again takes no arguments, returns None and reuses the loaded FileManager. The shared observation Thread starts lazily on the first access, normally the first nonempty filesystem subscription.
 
 - `a.Resource(observed_ids=None)` constructs an independent description of canonical physical path strings and O integer IDs.
-- `observed_ids` exposes an immutable committed set outside tracking and a mutable provisional set inside tracking.
-- `committed_ids` is the authoritative immutable set for physical observation.
+- `observed_ids` exposes the sole immutable authoritative membership set, including during tracking.
 - `update_ids(ids, replacement=True) -> None` replaces committed IDs and signals changed membership. Explicit replacement may produce a new initial mapping; native additions/removals use replacement=False and are delivered once as the original change batch.
-- `collect_ids(ids)` is the Tracker-owned collection context. It exposes the supplied provisional set and commits the outermost collection only on successful exit.
 - `callback` is a framework-owned membership-change signal, not a data callback. Do not assign it from application code.
 - `receive_updates(changes) -> None` applies native ADDED/REMOVED changes to committed membership.
 
@@ -73,7 +71,7 @@ The startup gap remains: writes before native observation begins may be missed. 
 
 ## Tracker
 
-`a.services.Tracker.track_reads(resource=None)` and `track_writes(resource=None)` are context managers, yielding a new Resource or the supplied one. During the scope, `resource.observed_ids` is the live collection of accessed IDs and may be edited in place before exit. The previous committed set remains authoritative on failure; successful outermost replacement updates physical observation without replacing the Stream. Native updates continue to match committed membership during tracking; they are not suppressed. A failed computation discards only its candidate dependencies, not real native membership changes. Do not concurrently track or change membership on the same Resource. Matching nested scopes collect into separate sets, including reads/writes within nested scopes in their enclosing matching scopes. Execution contexts are isolated by thread and asyncio task. Read and write scopes are independent.
+`a.services.Tracker.track_reads(resource=None)` and `track_writes(resource=None)` are context managers, yielding a new Resource or the supplied one. Tracker collects candidate IDs locally; `resource.observed_ids` always describes actual observation, never the candidates. Successful outermost collection for that Resource in the execution context replaces the observed set without replacing the Stream. Failed collection does not publish candidates. Native updates continue to match committed membership during tracking; they are not suppressed. A failed computation discards only its candidate dependencies, not real native membership changes. Do not concurrently track or change membership on the same Resource. Matching nested scopes collect into separate sets, including reads/writes within nested scopes in their enclosing matching scopes. Execution contexts are isolated by thread and asyncio task. Read and write scopes are independent.
 
 ```python
 from almasi import a
@@ -89,7 +87,7 @@ async for changes in stream:
 	print(changes)
 ```
 
-If successful collection changes dependencies, Resource signals replacement of its committed set; DataManager retains the same Stream. This may produce a new initial ADDED mapping. An unchanged set preserves observation. An exception in the computation leaves previous dependencies unchanged, and normal scope cleanup restores instrumentation. Installer.install(record) and Installer.uninstall() call their source-specific private _install(record) and _uninstall() hooks through a.__succeed_or_fail__(operation, *args). Any BaseException from either hook is logged at CRITICAL with its traceback and terminates the process with exit status 1, without rollback or ordinary shutdown. This applies to direct Installer calls and tracking scopes alike. Application exceptions inside a tracking scope are not fatal by this policy. Source hooks outside Installer (including O write tracking) are not covered by this guarantee.
+If successful collection changes dependencies, Resource signals replacement of its committed set; DataManager retains the same Stream. This may produce a new initial ADDED mapping. An unchanged set preserves observation. An exception in the computation leaves observed membership unaffected by candidate collection, and normal scope cleanup restores instrumentation. Installer.install(record) and Installer.uninstall() call their source-specific private _install(record) and _uninstall() hooks through a.__succeed_or_fail__(operation, *args). Any BaseException from either hook is logged at CRITICAL with its traceback and terminates the process with exit status 1, without rollback or ordinary shutdown. This applies to direct Installer calls and tracking scopes alike. Application exceptions inside a tracking scope are not fatal by this policy. Source hooks outside Installer (including O write tracking) are not covered by this guarantee.
 
 FileReadTracking installs temporary properties for cached data-file namespace attributes and intercepts cold namespace access and explicit File.read() and File.load() calls. Semantic loading of executable Python components (.py) is excluded, for both cached and cold namespace access; explicit raw reads of Python source are tracked. Explicit File change streams and path-based Resource observation remain available for Python files. Last scope exit restores the native methods and removes installed properties. Inactive reads avoid persistent tracking descriptors. FileManager implements read tracking; filesystem write tracking is not implemented. O write tracking must collect successful local commits in the originating execution context, not remote invalidations or aborted writes; its full verification belongs to O. Handling writes committed before a subsequently failed scope remains unresolved. Computed value caching and MCP read integration are not responsibilities of Tracker.
 

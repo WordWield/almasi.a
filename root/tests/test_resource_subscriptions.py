@@ -47,7 +47,7 @@ class TestResourceSubscriptions(a.Tester):
 		try:
 			stream = a.stream(resource, values=False)
 			async with aclosing(aiter(stream)) as iterator:
-				if any(isinstance(identifier, str) for identifier in resource.committed_ids):
+				if any(isinstance(identifier, str) for identifier in resource.observed_ids):
 					callback(await anext(iterator))
 				ready.set()
 				async for changes in iterator:

@@ -63,10 +63,10 @@ class Tracker(a.Singleton):
 
 			if collections:
 				if type(ids) is int or type(ids) is str:
-					for collection in collections:
+					for _, collection in collections:
 						collection.add(ids)
 				else:
-					for collection in collections:
+					for _, collection in collections:
 						collection.update(ids)
 
 	# Collect IDs read in the current execution context.
@@ -88,17 +88,26 @@ class Tracker(a.Singleton):
 		ids         = set()
 
 		try:
-			with resource.collect_ids(ids):
-				start(record)
-				collections.append(ids)
-				try:
-					yield resource
-				finally:
-					collections.pop()
-					end()
+			start(record)
+			collections.append((resource, ids))
+			try:
+				yield resource
+			finally:
+				collections.pop()
+				end()
 		finally:
 			if not collections:
 				del self._thread.scopes[(self._get_current_task(), operation)]
+
+		# An enclosing scope of the same Resource owns its final replacement.
+		# ----------------------------------------------------------------------
+		if not any(
+			owner is resource
+			for (task, _), active in self._thread.scopes.items()
+			if task is self._get_current_task()
+			for owner, _ in active
+		):
+			resource.update_ids(ids)
 
 	# ======================================================================
 	# PUBLIC METHODS

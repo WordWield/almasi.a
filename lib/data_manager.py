@@ -80,7 +80,7 @@ class DataManager(Singleton):
 				if not any(other is resource for other, _ in DataManager._resources.values()):
 					resource.callback = None
 
-				cls._update_observation(resource, resource.committed_ids, replacement=False)
+				cls._update_observation(resource, resource.observed_ids, replacement=False)
 
 	# Schedule or deliver a batch without retaining its consuming Stream.
 	# ----------------------------------------------------------------------
@@ -129,10 +129,10 @@ class DataManager(Singleton):
 	):
 		with DataManager._lock:
 			ids = None if once else set().union(*(
-				other.committed_ids for other, _ in DataManager._resources.values()
+				other.observed_ids for other, _ in DataManager._resources.values()
 			))
-			initial_ids  = resource.committed_ids if replacement else ()
-			affected_ids = resource.committed_ids | frozenset(previous_ids or ())
+			initial_ids  = resource.observed_ids if replacement else ()
+			affected_ids = resource.observed_ids | frozenset(previous_ids or ())
 			initial      = {}
 
 			for manager in DataManager.__subclasses__():
@@ -207,7 +207,7 @@ class DataManager(Singleton):
 				resources.setdefault(resource, []).append(deliver)
 
 			for resource, deliveries in resources.items():
-				matched = self._match(resource.committed_ids, changes)
+				matched = self._match(resource.observed_ids, changes)
 				if matched:
 					resource.receive_updates(matched)
 					for deliver in deliveries:

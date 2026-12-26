@@ -681,6 +681,8 @@ Owner requested exploration of variant A without changing the approved API. This
 
 41. **No observation pause during tracking (2026-12-26, Decisions).** Owner explicitly approved removing Resource.is_paused and delivering native changes unconditionally against committed_ids. Resource.receive_updates(changes) applies membership and returns None; DataManager delivers matching batches without an acceptance flag. Candidate collection is not a reason to suppress actual changes to committed dependencies. The previous requirement to discard changes during tracking is superseded. Failed tracking must not publish candidate dependencies; it must not undo real native changes. No additional state or API. Owner subsequently questioned whether _collecting_ids remains necessary; the existing live editable observed_ids contract within tracking scopes has not yet been explicitly revised.
 
+42. **One authoritative observed set (2026-12-26, Decisions).** Owner explicitly approved removal of Resource._collecting_ids, collect_ids() and committed_ids. Resource.observed_ids always exposes the final immutable membership; Tracker alone owns candidate collections. On successful collection Tracker invokes the existing Resource.update_ids(ids); failure discards candidates without reverting real native changes. Preserve outermost publication for nested scopes sharing a Resource within one execution context using Tracker's existing scope collections. No additional registry, Resource state or public method. This supersedes the former live editable provisional observed_ids behavior.
+
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
 ### Roadmap
