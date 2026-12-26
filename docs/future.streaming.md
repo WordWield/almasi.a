@@ -550,6 +550,8 @@ A callable passed to stream() selects continuing observation of dependencies, as
 
 5. **Callable lifetime selection (2026-12-25).** Owner accepted Alternative A: “переданный метод определяет непрерывное наблюдение за его зависимостями, обнаруживаемыми при его вызовах.” A supplied method selects ever, not a finite access trace. Discover and refresh dependencies on the method's actual invocations. This is a partial acceptance within Question 5; it does not settle how to associate invocations, finite-source syntax, terminal/restart semantics, initial delivery, or representation. Do not infer authorization for automatic re-execution, a global method registry, or a new public API.
 
+6. **Deferred HTTP/MCP observation cardinality (2026-12-25).** Owner approved the future invariant: one active URI corresponds to one observation Stream in its protocol, independently of the number of subscribers. HTTP GET and HEAD may discover different dependencies of the same URI; preserve all necessary dependencies without separate observation Streams for those verbs. Preserve public APIs (except explicitly agreed changes), notification semantics, lifecycle cleanup and performance. Do not conflate an observation Stream with a response-body data Stream. Investigate the necessary commonality of HTTP and MCP ownership when this deferred work is undertaken; no common base implementation or dependency-merging mechanism is approved yet. **Deferred: do not implement as part of the current migration.**
+
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
 ### Roadmap
