@@ -42,7 +42,7 @@ class DataManager(Singleton):
 	# Apply desired observation and report the requested initial identities.
 	# ----------------------------------------------------------------------
 	def _subscribe(self, ids, initial_ids, affected_ids):
-		raise NotImplementedError
+		return None
 
 	# Match native source events to observed IDs and return the Resource changes dict.
 	# ----------------------------------------------------------------------

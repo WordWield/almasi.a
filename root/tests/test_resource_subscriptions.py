@@ -53,6 +53,7 @@ class TestResourceSubscriptions(a.Tester):
 				async for changes in iterator:
 					callback(changes)
 		finally:
+			stream = None
 			ready.set()
 
 	# Own a test consumer separately from the source's possibly blocked thread.
@@ -510,7 +511,7 @@ class TestResourceSubscriptions(a.Tester):
 
 				assert events.get(timeout=5) == {path: a.DataManager.REMOVED}
 				assert resource.observed_ids == set()
-				assert resource.callback is None
+				assert resource.callback is not None
 			finally:
 				cls._release(resource)
 

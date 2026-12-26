@@ -103,9 +103,46 @@ class TestStreamResource(a.Tester):
 					with TestCase().assertRaises(StopAsyncIteration):
 						await asyncio.wait_for(anext(consumer), 5)
 
+	# Keep one Resource's independent consumers alive through empty membership.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _read_resource(file):
+		path     = file.get_path()
+		resource = a.Resource()
+		initial  = {path: a.DataManager.ADDED}
+
+		with TestCase().assertRaises(TypeError):
+			a.stream(resource)
+
+		assert [changes async for changes in a.stream(resource, once=True, values=False)] == []
+
+		left  = a.stream(resource, values=False)
+		right = a.stream(resource, values=False)
+
+		async with aclosing(aiter(left)) as first, aclosing(aiter(right)) as second:
+			resource.update_ids({path})
+			assert await asyncio.wait_for(anext(first), 5) == initial
+			assert await asyncio.wait_for(anext(second), 5) == initial
+
+			resource.update_ids(set())
+			assert not resource.observed_ids
+			resource.update_ids({path})
+			assert await asyncio.wait_for(anext(first), 5) == initial
+			assert await asyncio.wait_for(anext(second), 5) == initial
+
+		assert [changes async for changes in a.stream(resource, once=True, values=False)] == [initial]
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Verify finite and continuing observation of an explicitly owned Resource.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_resource_streams(cls):
+		with tempfile.TemporaryDirectory() as root:
+			file = a.Directory(a, root, 'resource_stream_test').touch('data.stream')
+			asyncio.run(cls._read_resource(file))
 
 	# Read independent ranges from one persistent physical file.
 	# ----------------------------------------------------------------------
