@@ -415,7 +415,7 @@ class Directory(FilesystemItem):
 
 		if os.path.splitext(name)[1] == '.stream':
 			if isinstance(value, bytes):
-				self.touch(name).write(value, append=True)
+				self.touch(name).append(value)
 			else:
 				raise TypeError('Stream file content must be bytes')
 		elif os.path.splitext(name)[1] == '.log':

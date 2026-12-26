@@ -20,7 +20,7 @@ def measure(size, count, operation, directory):
 	stream = directory.touch('data.stream') if hasattr(a.Directory, 'touch') else a.Stream()
 	data   = b'x' * size
 	is_file = not isinstance(stream, a.Stream)
-	write = partial(stream.write, append=True) if is_file else stream.write
+	write = stream.append if is_file else stream.write
 	read  = partial(stream.read, binary=True, position=0, length=size) if is_file else partial(stream.read, 0, size)
 
 	if operation == 'read':

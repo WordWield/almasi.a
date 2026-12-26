@@ -878,7 +878,7 @@ class {class_name}(a.Tester):
 			directory.touch('notes.txt').write('first')
 			assert directory.notes == 'first'
 			assert directory.touch('notes.txt').read() == 'first'
-			directory.touch('notes.txt').write('é', append=True)
+			directory.touch('notes.txt').append('é')
 			assert directory.notes == 'firsté'
 			assert directory.touch('notes.txt').read(position=5, length=1) == 'é'
 

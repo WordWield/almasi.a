@@ -37,7 +37,7 @@ class TestStreamResource(a.Tester):
 	@staticmethod
 	async def _read_async(stream):
 		assert isinstance(stream, AsyncIterable)
-		stream.write(b'abc', append=True)
+		stream.append(b'abc')
 
 		async with aclosing(aiter(stream)) as first, aclosing(aiter(stream)) as second:
 			assert await asyncio.wait_for(anext(first), 5) == b'abc'
@@ -48,7 +48,7 @@ class TestStreamResource(a.Tester):
 			try:
 				await asyncio.sleep(0)
 				assert not pending.done()
-				stream.write(b'def', append=True)
+				stream.append(b'def')
 				assert await asyncio.wait_for(pending, 5) == b'def'
 				assert await asyncio.wait_for(anext(second), 5) == b'def'
 			finally:
@@ -91,8 +91,8 @@ class TestStreamResource(a.Tester):
 			assert isinstance(stream, a.File)
 			assert not isinstance(stream, a.Resource)
 			assert stream.read(binary=True) == b''
-			stream.write(b'abc', append=True)
-			directory.data.write(b'def', append=True)
+			stream.append(b'abc')
+			directory.data.append(b'def')
 
 			assert stream.read(binary=True) == b'abcdef'
 			assert stream.read(binary=True, position=2, length=3) == b'cde'
@@ -123,7 +123,7 @@ class TestStreamResource(a.Tester):
 					stream.read(binary=True, position=position, length=length)
 
 			with TestCase().assertRaises(TypeError):
-				stream.write(123, append=True)
+				stream.append(123)
 
 			assert stream.read(binary=True) == b''
 
@@ -135,7 +135,7 @@ class TestStreamResource(a.Tester):
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
 			path      = stream.get_path()
-			stream.write(b'abc', append=True)
+			stream.append(b'abc')
 			del stream
 			assert os.path.isfile(path)
 			assert a.Directory(a, root, 'reopened').data.read(binary=True) == b'abc'
@@ -156,7 +156,7 @@ class TestStreamResource(a.Tester):
 			try:
 				assert left.get(timeout=2) == right.get(timeout=2) == {path: a.DataManager.ADDED}
 				sleep(0.5)
-				stream.write(b'abc', append=True)
+				stream.append(b'abc')
 
 				for events in (left, right):
 					deadline = monotonic() + 5
@@ -164,7 +164,7 @@ class TestStreamResource(a.Tester):
 						assert monotonic() <= deadline
 
 				first.unsubscribe()
-				stream.write(b'def', append=True)
+				stream.append(b'def')
 				assert right.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert stream.read(binary=True) == b'abcdef'
 			finally:
@@ -178,11 +178,11 @@ class TestStreamResource(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
 			data   = bytes(range(256)) * 4096
-			stream.write(data, append=True)
+			stream.append(data)
 
 			with ThreadPoolExecutor(max_workers=3) as pool:
 				futures = [pool.submit(stream.read, True, 1, 1024) for _ in range(30)]
-				stream.write(data, append=True)
+				stream.append(data)
 
 				for future in futures:
 					assert future.result() == data[1:1025]
@@ -197,9 +197,9 @@ class TestStreamResource(a.Tester):
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
 			other     = a.Directory(a, root, 'reopened').data
-			stream.write(b'abc', append=True)
+			stream.append(b'abc')
 			assert other.read(binary=True, position=0, length=3) == b'abc'
-			other.write(b'def', append=True)
+			other.append(b'def')
 			assert stream.read(binary=True) == b'abcdef'
 			assert other.read(binary=True, position=0, length=6) == b'abcdef'
 
@@ -216,7 +216,7 @@ class TestStreamResource(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
-			stream.write(b'old', append=True)
+			stream.append(b'old')
 			assert stream.read(binary=True) == b'old'
 
 			with open(directory.join('replacement'), 'wb') as file:
@@ -225,5 +225,5 @@ class TestStreamResource(a.Tester):
 			os.replace(directory.join('replacement'), stream.get_path())
 			directory.invalidate('data.stream')
 			assert stream.read(binary=True) == b'new'
-			stream.write(b'!', append=True)
+			stream.append(b'!')
 			assert directory.data.read(binary=True) == b'new!'

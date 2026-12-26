@@ -132,24 +132,18 @@ File remains the physical storage carrier; Log inherits File. Neither is a Resou
 Use `directory.touch('output.stream')` or `lib.touch('output.log')` to reopen or create
 persistent files. Namespace access returns live carriers for these formats.
 
-`File.read(binary=False, position=None, length=None)` reads text or bytes; position
+File.read(binary=False, position=None, length=None) reads text or bytes; position
 and length are nonnegative integers or None. Binary ranges use absolute byte offsets;
-text offsets must begin at a valid UTF-8 character boundary and length counts
-characters. The default reads UTF-8 text. `File.write(data, append=False)` accepts str
-or bytes, replaces by default, or appends when requested. Empty appends are no-ops.
-Retained append and binary-range handles are retired on native invalidation; ordinary
-full reads open the current path. The existing macOS metadata batching remains
-owned by File. `Directory.save` appends to .stream and .log formats as before.
+text offsets must start at a valid UTF-8 character boundary and length counts
+characters. The default reads UTF-8 text. File.write(data) replaces physical content;
+File.append(data) appends str or bytes in native append mode and returns None.
+Invalid content raises TypeError; invalid ranges raise ValueError. Empty appends
+are no-ops. Each operation opens and closes its own handle. Native namespace
+invalidation is preserved. Directory.write retains its existing contract.
 
-`aiter(file)` follows existing and appended raw bytes independently from offset zero.
-It owns a read handle and a temporary observation, coalesces readiness notifications
-in an event, and closes both on cancellation or explicit aclose(). Current EOF is not
-termination. Until the DataManager/Resource migration, physical notifications cross
-from FileManager into the consumer event loop using native thread-safe scheduling.
-The previous one-second fallback remains for missed physical events. It belongs
-to file following, not Stream itself. Independent readers each have their own
-readiness event and byte position. The generic Stream carries data, not redundant
-file-readiness signals.
+File has no asynchronous iterator, retained descriptor, polling, lock, queue,
+or platform-specific branch. Streaming consumers will use a.stream(file);
+that source integration is not yet implemented in this PR.
 
 `Log.write(data: str)` appends a timestamp, tab and JSON-escaped UTF-8 text terminated
 by LF. `Log.read(position=None)` returns (float timestamp, str text) records in file
@@ -158,11 +152,11 @@ character. Invalid UTF-8 in a complete record still raises. The time bound is in
 The optional per-carrier `filter` is None or a callable returning str.
 Callback exceptions or invalid return values prevent writing. Assign it before
 writing; it is not persisted or shared with independently resolved carriers.
-Log retains the raw-byte file iteration contract while its record API is textual.
+Log inherits physical append and uses a textual record API.
 
 ```python
 file = directory.touch('output.stream')
-file.write(b'hello', append=True)
+file.append(b'hello')
 assert file.read(binary=True, position=1, length=2) == b'el'
 
 log = directory.touch('output.log')

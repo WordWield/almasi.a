@@ -67,7 +67,7 @@ class Log(File):
 
 			if isinstance(data, str):
 				record = f'{time()}\t{json.dumps(data, ensure_ascii=False)}\n'
-				super().write(record, append=True)
+				super().append(record)
 			else:
 				raise TypeError('Log filter must return a string')
 		else:
