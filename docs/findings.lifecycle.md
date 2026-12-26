@@ -67,3 +67,7 @@ Codex review at https://github.com/WordWield/almasi.a/pull/98#discussion_r505989
 ## Verified dynamic acquisition and merge
 
 Docker integration run 51929965173 with ALMASI_TEST_DOCKER=1 verified the actual owner registration cancellation witness on 6e5e98f. The direct readiness observer remains independent while the composition owner drains the unpublished candidate. Review finding resolved, Core merged a11c073; automatic review at draft transition reported no findings. Peer CI pins now reference the same candidate production trees, not outdated revisions that still use the old readiness predicate. Their actual joint native acceptance remains pending.
+
+## Consumer regression attribution
+
+HTTP job 160558726507 fails a.Stream(http,path,route) against new passive Stream constructor; MCP job 160558739917 fails File.write(b'first') against explicit binary mode, while Onion smoke passed. These are concrete Streaming migration witnesses rather than Lifecycle regressions. Project job 160558748332 fails mock App.__stop__ when validation rejects the URL before App.__start__; actual App.__stop__ guards transports is not None. The test fixture also attempted patching the now-derived read-only startup predicate. Correct fixture without changing real ownership or weakening assertions. Fresh acceptance pending. Bus/App joint checks green.
