@@ -9,7 +9,7 @@ Observation is independent of data access. A Resource is a set of observed data 
 | Component | Responsibility |
 | --- | --- |
 | a.Resource | Observed identity set, one callback, membership and observation lifetime |
-| a.DataManager | One active Resource list, dispatch and tracking lifecycle fan-out |
+| a.DataManager | One active Resource mapping, stream delivery, dispatch and tracking lifecycle fan-out |
 | a.services.FileManager | Physical filesystem observation and matching |
 | a.services.Tracker | Scoped read/write identity collection |
 | a.installers.FileReadTracking | Temporary file-read instrumentation |
@@ -30,7 +30,7 @@ Import with `from almasi import a`. Core automatically calls `a.start()` on impo
 - `unsubscribe() -> None`: release the callback and registration, idempotently. It does not erase the identity set or wait for a callback already in progress.
 - `receive_updates(changes) -> None`: framework delivery method, receiving a nonempty mapping of identities to `a.DataManager.ADDED` ('added'), `REMOVED` ('removed') or `CHANGED` ('changed'). ADDED includes an ID, REMOVED excludes it, CHANGED preserves membership. If the resulting set is empty, unsubscribe before the final callback. The callback receives the mapping after membership is updated.
 
-Independent Resources may observe the same identity. They have independent callback lifetimes. Physical observation is released when no remaining Resource needs an ID. Active registration holds a strong reference; callers must unsubscribe when finished. There are no subscription IDs, generic Writable, generic Resource[T], or a.resources namespace in the new contract.
+Independent Resources may observe the same identity. They have independent callback lifetimes. Physical observation is released when no remaining Resource needs an ID. Legacy callback registration holds a strong Resource reference; callers must unsubscribe when finished. Stream registrations use weak Stream keys and strong Resource values in the same mapping. There are no subscription IDs, generic Writable, generic Resource[T], or a.resources namespace in the new contract.
 
 Initial delivery is synchronous in the subscribing caller. Native filesystem callbacks run on FileManager's event loop. Source notification batches may coalesce or repeat; callbacks reread the owning data source. There is no per-write delivery guarantee or atomic read-to-subscription boundary. Do not block the observer. Resource logs and suppresses Exception raised by its callback, including initial delivery, without undoing membership changes or retrying the callback. Other Resource errors propagate. Concurrent subscription changes are not serialized: a last-unsubscribe racing with a new subscription for the same ID can stop physical observation despite a remaining registration. This limitation is explicitly deferred by the owner.
 
@@ -145,8 +145,26 @@ closes its own handle. Directory.write retains its signature and delegates
 physical writing to File; namespace invalidation remains in Directory.
 
 File has no asynchronous iterator, retained descriptor, polling, lock, queue,
-or platform-specific branch. Streaming consumers will use a.stream(file);
-that source integration is not yet implemented in this PR.
+or platform-specific branch. Use `a.stream(file, once=False, values=True)` for
+streaming; every successful call returns a.Stream. In this stage File (including
+Log as raw physical bytes) is the supported source; other source types raise
+TypeError until their source contracts are migrated. By default, the Stream
+delivers existing bytes and subsequent appended bytes, with an independent
+offset per consumer. With values=False it delivers native change dictionaries,
+including the initial ADDED mapping. With once=True it delivers the initial
+data or mapping and ends without starting an observation. Live calls require
+a running asyncio event loop, and source callbacks schedule delivery in that
+loop. Normal file deletion ends the stream; read failures end it with the
+original exception. Native watcher startup and coalescing limitations above
+also apply to live streams; streams do not promise a record per write.
+The consumer owns the Stream reference; dropping its last strong reference
+retires the corresponding Resource through DataManager's weak-reference key.
+The existing callback API remains for consumers migrated in later stages.
+
+```python
+async for chunk in a.stream(file, once=True):
+	print(chunk)
+```
 
 `Log.write(data: str)` appends a timestamp, tab and JSON-escaped UTF-8 text terminated
 by LF. `Log.read(position=None)` returns (float timestamp, str text) records in file
@@ -168,8 +186,8 @@ assert log.read()[0][1] == 'first\nsecond'
 ```
 
 Process retains stdout/stderr Logs and an ordinary JSON state File.
-The unified source observation API and weak-reference retirement are subsequent
-Roadmap stages, not implemented by this first migration.
+The File source uses the common observation and weak-reference retirement path.
+Other source types, Tracker, View and protocol consumers are subsequent stages.
 
 ## Verification and remaining work
 

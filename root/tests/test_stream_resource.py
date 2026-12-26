@@ -13,15 +13,12 @@ import asyncio
 import os
 import tempfile
 
-from collections.abc    import AsyncIterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib        import aclosing
 from queue import Queue
 from time import monotonic, sleep
 from unittest import TestCase
-from unittest.mock import patch
-
-from watchfiles import Change
+from weakref import ref
 
 from almasi import a
 
@@ -32,49 +29,63 @@ class TestStreamResource(a.Tester):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Verify independent iteration, appended bytes and cancellation while idle.
+	# Verify independent streams, appended bytes and retirement of each consumer.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def _read_async(stream):
-		assert isinstance(stream, AsyncIterable)
-		stream.append(b'abc', binary=True)
+	async def _read_async(file):
+		file.append(b'abc', binary=True)
+		left  = a.stream(file)
+		right = a.stream(file)
 
-		async with aclosing(aiter(stream)) as first, aclosing(aiter(stream)) as second:
+		assert isinstance(left, a.Stream)
+		assert not hasattr(file, '__aiter__')
+
+		async with aclosing(aiter(left)) as first, aclosing(aiter(right)) as second:
 			assert await asyncio.wait_for(anext(first), 5) == b'abc'
 			assert await asyncio.wait_for(anext(second), 5) == b'abc'
 
-			pending = asyncio.create_task(anext(first))
+			# Native watcher registration is asynchronous.
+			await asyncio.sleep(0.5)
+			file.append(b'def', binary=True)
+			assert await asyncio.wait_for(anext(first), 5) == b'def'
+			assert await asyncio.wait_for(anext(second), 5) == b'def'
 
-			try:
-				await asyncio.sleep(0)
-				assert not pending.done()
-				stream.append(b'def', binary=True)
-				assert await asyncio.wait_for(pending, 5) == b'def'
-				assert await asyncio.wait_for(anext(second), 5) == b'def'
-			finally:
-				if not pending.done():
-					pending.cancel()
-					await asyncio.gather(pending, return_exceptions=True)
+			await first.aclose()
+			reference = ref(left)
+			del left
+			assert reference() is None
 
-			source = first.ag_frame.f_locals['source']
+			file.append(b'ghi', binary=True)
+			assert await asyncio.wait_for(anext(second), 5) == b'ghi'
 
-			with patch.object(source, 'read', wraps=source.read) as read:
-				for _ in range(100):
-					a.services.FileManager.receive_updates({(Change.modified, stream.get_path())})
-
-				await asyncio.sleep(0)
-				pending = asyncio.create_task(anext(first))
-
-				try:
-					await asyncio.sleep(0)
-					assert not pending.done()
-					assert read.call_count == 1
-				finally:
-					pending.cancel()
-					await asyncio.gather(pending, return_exceptions=True)
-
+			pending = asyncio.create_task(anext(second))
+			await asyncio.sleep(0)
+			assert not pending.done()
+			pending.cancel()
+			await asyncio.gather(pending, return_exceptions=True)
 			assert pending.cancelled()
-			assert first.ag_frame is None
+
+		reference = ref(right)
+		del right
+		assert reference() is None
+
+	# Verify both one-shot representations and the ordinary change stream.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _read_modes(file):
+		file.append(b'abc', binary=True)
+		assert [value async for value in a.stream(file, once=True)] == [b'abc']
+
+		initial = {file.get_path(): a.DataManager.ADDED}
+		assert [value async for value in a.stream(file, once=True, values=False)] == [initial]
+
+		stream = a.stream(file, values=False)
+
+		async with aclosing(aiter(stream)) as iterator:
+			assert await asyncio.wait_for(anext(iterator), 5) == initial
+			await asyncio.sleep(0.5)
+			file.append(b'def', binary=True)
+			assert await asyncio.wait_for(anext(iterator), 5) == {file.get_path(): a.DataManager.CHANGED}
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -110,6 +121,14 @@ class TestStreamResource(a.Tester):
 			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
 			asyncio.run(cls._read_async(stream))
 			stream.invalidate()
+
+	# Verify initial bytes, finite exhaustion and live change delivery.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_stream_modes(cls):
+		with tempfile.TemporaryDirectory() as root:
+			file = a.Directory(a, root, 'stream_test').touch('data.stream')
+			asyncio.run(cls._read_modes(file))
 
 	# Verify positional replacement, suffix preservation and native EOF writes.
 	# ----------------------------------------------------------------------
