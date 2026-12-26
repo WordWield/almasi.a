@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–17 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–18 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -351,7 +351,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 2 | Element type declaration, default, runtime validation and value ownership | Accepted: A |
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
-| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13 and 17; normal/exceptional completion accepted; repeated completion, admission after end and synchronization open |
+| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–18; normal/exceptional completion and strict post-end behavior accepted; iterator reuse, exact contracts and synchronization open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Pending |
@@ -596,6 +596,8 @@ Candidate B: a weak-key mapping (Stream to Resource), provided Resource and all 
 16. **Approval of every method contract (2026-12-25, owner instruction).** Before implementation, reach explicit agreement on every public and private method API introduced, modified or removed by this migration, including framework and protected methods. Present the exact signatures, return values, responsibilities, relevant failure behavior, caller/owner relationships and deletion targets. Include retained methods whose contracts are affected. Do not treat generic roadmap approval as method-level approval; do not invent unreviewed private methods during implementation. If another method becomes necessary, return to Decisions. This requirement applies to this streaming migration. It adds Question 13 (method-by-method API and ownership review) to the existing agenda; questions 5–12 retain their original scope and accepted portions. No implementation authorized.
 
 17. **Unified normal and exceptional completion (2026-12-25, Decisions).** Owner explicitly approved `stream.end(error=None)`: “Утверждаю A: stream.end(error=None), накопленные данные передаются до завершения или исключения.” The existing producer-side completion operation accepts an optional exception. The consumer receives every previously admitted element in FIFO order, then ordinary asynchronous iteration ends successfully when error is None or raises the supplied exception when an error is present. Terminal markers remain private and are not delivered as values. No separate fail() method. This extends Decision 13 and partially resolves Question 5; valid exception types, repeated completion, admission after completion, return values and cross-thread synchronization remain open. No production implementation authorized.
+
+18. **Strict producer termination (2026-12-25, Decisions).** Owner explicitly approved: “Утверждаю B: любые попытки записи или повторного завершения после end() вызывают RuntimeError.” After successful admission of the terminal marker by end(error=None), no later call to Stream.__call__ or Stream.end is admitted, even while preceding elements remain queued. Both operations raise RuntimeError on terminal misuse; repeated end is not idempotent and cannot replace the original terminal outcome. This extends Decisions 13 and 17. The check and admission must be atomic relative to each other, preserving the existing FIFO/no-silent-loss contract for accepted items. No new public state query is implied. Exact error types admitted by end, success return values, iterator reuse and synchronization implementation remain to be agreed. No production implementation authorized.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
