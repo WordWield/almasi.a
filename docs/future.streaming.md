@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–24 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–25 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -354,7 +354,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–24; public Stream API, exception-class boundary, consumer-scoped abandonment and rejection of locks/Futures accepted; waiting and source execution-context integration open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
-| 8 | File/Log/Process storage API, naming and independent readers | Pending |
+| 8 | File/Log/Process storage API, naming and independent readers | Partially accepted: Decision 25; File owns storage, no AppendFile; exact storage and streaming contracts open |
 | 9 | View projection publication, synchronous readiness and lifetime | Partially accepted: Decision 15 preserves public API; internal integration open |
 | 10 | MCP/HTTP URI/URL interests, shared delivery, remote bridges and shutdown | Partially accepted: future one-to-one URI cardinality, implementation deferred; other choices pending |
 | 11 | Socket controller declaration, typed invocation, duplex ownership and protocol integration | Pending |
@@ -646,6 +646,8 @@ Owner requested exploration of variant A without changing the approved API. This
 23. **Lightweight exception propagation (2026-12-25, Voice Decisions).** Following confirmation that Stream is passive and does not inherit Lifecycle or own a lifetime Future, the owner accepted the proposed simple exception policy: `end(error=None)` accepts an instance of BaseException (including asyncio.CancelledError) or None, except StopIteration and StopAsyncIteration, including their subclasses, which are reserved for Python iteration and would not preserve transparent propagation. Invalid arguments on the first completion raise TypeError without closing the stream. Subsequent end calls are ignored as in Decision 22. After draining admitted data, the iterator raises the original accepted exception without classification, conversion, or a separate error-handling mechanism. No production implementation authorized.
 
 24. **Single-context lightweight Stream (2026-12-25, Decisions).** Owner explicitly rejected locks and Futures in Stream after the discussion of single-thread delivery: "Yes, no lock, no futures, Geez! :)". Stream is a passive, single-purpose channel; no Stream-owned execution context, lock or explicit Future. Keep admission, completion and consumption in one execution context. Preserve synchronous nonblocking publication, FIFO, asynchronous waiting without polling, completion wakeup and consumer-scoped ownership. Current FileManager._start_loop creates a separate native watcher thread and _watch calls receive_updates directly; same-context delivery is not yet guaranteed by the existing implementation. Investigate how existing source and execution boundaries can satisfy this requirement without adding redundant mechanisms or losing performance. No replacement waiting primitive, source delivery adapter or production implementation approved.
+
+25. **File remains File; Stream changes meaning (2026-12-25, Decisions).** Owner rejected renaming the existing file-backed Stream to AppendFile and explicitly directed that Stream be completely redefined as the agreed passive data channel. File remains the storage carrier and migrates to using the new Stream. Do not retain a parallel append-file class or old Stream compatibility alias. Log and physical file operations must retain their required capabilities at their natural storage owners. Current File.write replaces content while old Stream.write appends; the Streams plugin currently resolves .stream to Stream and .log to Log, and Log inherits Stream. Their necessary API and integration changes remain to be specified and approved before merging a coherent production change. Owner requests separate merged PRs for successive implementation stages. No claim of a completed migration or merge.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
