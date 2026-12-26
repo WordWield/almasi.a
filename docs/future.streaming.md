@@ -351,7 +351,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 2 | Element type declaration, default, runtime validation and value ownership | Accepted: A |
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
-| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–23; public Stream API and exception-class boundary accepted; private synchronization and consumer-abandonment contracts open |
+| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–23; public Stream API, exception-class boundary and consumer-scoped abandonment accepted; private synchronization contracts open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Pending |
