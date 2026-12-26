@@ -63,3 +63,7 @@ CI 51927644123 and 51927644105 passed on source 6c6f30f merged into Streaming #1
 ## Dynamic acquisition rollback boundary
 
 Codex review at https://github.com/WordWield/almasi.a/pull/98#discussion_r5059891753 confirmed a gap introduced by independent Container readiness observation. Lifecycle.__set_child__ started the candidate before entering its existing retirement finally. The composition owner, not the readiness observer, owns rollback of an unpublished candidate. Moving child.start inside that same try retains the old mapping on cancellation and delegates release to the candidate's existing stop, including the independent lifetime. No separate rollback path is necessary. Native acceptance pending. Codex did not explicitly report full Culture coverage; independent source/contract inspection remains required before merge.
+
+## Verified dynamic acquisition and merge
+
+Docker integration run 51929965173 with ALMASI_TEST_DOCKER=1 verified the actual owner registration cancellation witness on 6e5e98f. The direct readiness observer remains independent while the composition owner drains the unpublished candidate. Review finding resolved, Core merged a11c073; automatic review at draft transition reported no findings. Peer CI pins now reference the same candidate production trees, not outdated revisions that still use the old readiness predicate. Their actual joint native acceptance remains pending.
