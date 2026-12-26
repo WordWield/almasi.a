@@ -16,3 +16,9 @@ This is a binding architectural invariant, not an optional policy, a Container-s
 This decision supersedes the repeated-start rejection in the current architecture.lifecycle.md and the earlier proposal to introduce idempotence only in Container. The existing source does not yet implement this new invariant. Audit all relevant lifecycle bases, overrides and consumers. The exact contracts for concurrent calls during transitions, changed startup arguments, failed release, and native generation replacement must be established before implementation; do not silently select them.
 
 No production implementation or merge is authorized by this decision record alone.
+
+## Accepted refinements (2026-12-25)
+
+- Rename the existing `_running` readiness predicate to `_is_running` across its applicable definitions and uses, without introducing another state or a compatibility alias. No public `is_running()` contract has been approved.
+- Repeated `start()` while the component is running MUST ignore newly supplied startup arguments, preserve the active configuration, and return the existing Lifetime Future. Configuration changes are a separate intent. This removes the earlier unchanged-argument restriction for an already running component.
+- Pending granular decision: when `start()` arrives while `stop()` is still releasing resources, should it await successful completion of that stop and then start a new lifetime? Recommended yes, without overlapping generations or hiding release failures.
