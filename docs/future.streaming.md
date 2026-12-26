@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–27 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–28 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -354,7 +354,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–24; public Stream API, exception-class boundary, consumer-scoped abandonment and rejection of locks/Futures accepted; waiting and source execution-context integration open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
-| 8 | File/Log/Process storage API, naming and independent readers | Partially accepted: Decisions 25–26; File range/append and textual Log accepted; source streaming integration remains open |
+| 8 | File/Log/Process storage API, naming and independent readers | Partially accepted: Decisions 25–28; File range read, File.append and textual Log accepted; source streaming integration remains open |
 | 9 | View projection publication, synchronous readiness and lifetime | Partially accepted: Decision 15 preserves public API; internal integration open |
 | 10 | MCP/HTTP URI/URL interests, shared delivery, remote bridges and shutdown | Partially accepted: future one-to-one URI cardinality, implementation deferred; other choices pending |
 | 11 | Socket controller declaration, typed invocation, duplex ownership and protocol integration | Pending |
@@ -652,6 +652,8 @@ Owner requested exploration of variant A without changing the approved API. This
 26. **Textual Log and File range/append API (2026-12-25, Decisions).** Owner explicitly approved textual Log, then approved the remaining presented changes and requested faster completion. Log inherits File, reads UTF-8 text through File.read(), splits textual newline/tab delimiters, and writes timestamped JSON records as text through File.write(record, append=True). File.read(binary=False, position=None, length=None) extends the existing signature for range reads; File.write(data, append=False) retains replacement by default and permits append. Preserve required UTF-8 encoding, filtering, timestamp selection, incomplete-line exclusion, validation, filesystem safety, cache consistency, independent readers and performance. The previously presented four-method Stream uses a deque and native asyncio.Event within one event loop, with the already accepted error/iteration validation; no custom Lock, Future, Thread or Lifecycle. No new storage class. The owner requests separate completed merged PRs for successive stages. This records the shown contracts, not approval of unpresented API changes or evidence of an implementation.
 
 27. **No file-local streaming machinery (2026-12-26, Decisions).** Owner ordered the rollback of lib/file.py only, then confirmed that File has no asynchronous iterator of its own: consumers use the common a.stream(file). Restore only the previously approved simple read(binary=False, position=None, length=None) and write(data, append=False) extensions. No retained descriptors, Lock, Event, timers, queues, platform-specific branches or independent streaming machinery in File. Audit every other changed file for excess. If an unresolved architectural or API decision arises during implementation, suspend that part and return to Decisions mode. PR #100 is not yet coherent or merged.
+
+28. **Append belongs to File (2026-12-26, Decisions).** Owner questioned extending Directory.write for append and explicitly approved `file.append` instead. The accepted new operation is File.append; the proposed signature is `append(data: str | bytes) -> None`, using native UTF-8 text or binary append, with no retained handles, synchronization or platform-specific machinery. Keep Directory.write unchanged. Treat `File.write(data)` as replacement and update Log to use `File.append(record)` rather than the previously proposed append flag; this is the intended interpretation of the owner's latest approval, not evidence of an implemented API. Preserve existing path validation and cache invalidation. No production code changed in this decision.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
