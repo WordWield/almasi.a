@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–36 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–37 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -670,6 +670,8 @@ Owner requested exploration of variant A without changing the approved API. This
 35. **FileManager native Almasi execution (2026-12-26, Decisions).** Owner explicitly approved replacing FileManager's independent native asyncio execution management with existing a.Thread and a.Future only, without extending their public API. Preserve lazy single-thread startup, physical watcher sharing, synchronous initial Resource delivery, source matching and actual retirement. Use Thread.run for watcher executions and schedule Future.acancel as separate work on the same destination, preserving watcher identity with the existing registered path set. Preserve error visibility. No View or Resource contract changes are implied by this decision.
 
 36. **Shared observation execution (2026-12-26, Decisions).** Owner explicitly approved DataManager ownership of one shared Thread and `DataManager.get_thread() -> Thread`, also inherited by source adapters. Create the Thread object once, start on first access via existing idempotent Thread.start(), return the same borrowed serving destination on subsequent calls. Callers submit work but do not own or stop the shared Thread. FileManager no longer owns a Thread or startup mechanism. View remains unchanged in this iteration. No other API change approved.
+
+37. **Resource as a change source (2026-12-26, Decisions).** Owner explicitly approved `a.stream(resource, once=False, values=False)` as a source of change mappings and TypeError for `values=True` (including the unchanged default). Resource describes observed identities and does not acquire a universal reading API. The successful result is Stream, with normal common termination and weak-reference ownership contracts. Empty and replaced dependency-set semantics, exact registration methods and View publication timing remain open. No approval of an additional public API or altered View contract is implied.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
