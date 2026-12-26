@@ -556,6 +556,8 @@ Candidate A (recommended for investigation): replace the active observation list
 
 Candidate B: a weak-key mapping (Stream to Resource), provided Resource and all other retained paths do not strongly reference the Stream. This does not remove the explicit stop/physical cleanup requirement, and current running Lifecycle execution still retains the Stream. Prefer weak references only if a separately required abandonment contract is established. Neither choice authorizes leaking registrations, retaining stopped streams, changing public APIs without approval, or compromising performance.
 
+**Lifetime Future ownership (clarification, not a new decision):** Existing Lifecycle already stores its own `_lifetime_future`; `await start()` returns that same Future and `await stop()` awaits actual cleanup and returns it. The proposed Stream inherits this ownership. DataManager should not duplicate lifetime state or maintain a parallel Future collection unless waiting on those Futures proves necessary. Existing private attributes are not an integration API; an observing owner can retain the Future returned by start when needed. The exact cleanup connection remains open.
+
 ### Accepted decisions during this session
 
 1. **Single logical consumer per Stream (2026-12-25).** The owner approved Alternative A. A source creates independent streams for independent consumers. No generic broadcast, competing-consumer semantics, per-reader retention or stream subscriber registry. Preserve independent readers of the same file and shared physical observation by Resource. MCP can retain one logical native stream per URI and use its existing SDK fan-out. This establishes reader cardinality, not the complete lifecycle, restart, or buffering contract.
