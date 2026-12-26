@@ -580,6 +580,8 @@ Candidate B: a weak-key mapping (Stream to Resource), provided Resource and all 
 
 9. **Passive Stream (2026-12-25, Voice Decisions).** The owner agreed with removing Lifecycle from the proposed universal Stream because it provides no useful work for this passive channel. Stream accepts values through `__call__` and delivers them through `__aiter__`, using the already accepted unbounded deque where buffering is needed. No independent execution, start operation, or Lifetime Future is required by the channel itself. A wakeup Future is not a Lifetime Future. This revises the previous inheritance direction, not the existing file-backed production implementation. Preserve the observation-release and collectability objective of Decision 8; the previous stop-specific contract must be reconsidered before implementation. Reference-based retirement, physical observation cleanup, and the exact end-of-data signal (including the proposed zero-argument call) remain open, not accepted API changes.
 
+10. **Consumer-transparent termination (2026-12-25, Voice Decisions).** HTTP, MCP and other consumers read Stream through ordinary `async for`. They must not know how end-of-stream is represented, inspect an EOF marker, or call `stop()` to complete normal iteration. Stream delivers queued values in order and then ends asynchronous iteration naturally when the producer has completed transmission. The same consumer contract applies to once and ever. The producer-side completion API, early consumer abandonment and observation retirement remain separate open questions.
+
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
 ### Roadmap
