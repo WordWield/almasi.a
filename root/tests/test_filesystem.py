@@ -556,7 +556,7 @@ class TestFilesystem(a.Tester):
 				assert nested.__dict__['notes'] is cached
 				subscribe.assert_called_once_with(resource)
 
-	# Core activates its manager without starting a filesystem observation loop.
+	# Core activates its manager without starting a filesystem observation thread.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_file_manager_activation(cls):
@@ -565,13 +565,13 @@ class TestFilesystem(a.Tester):
 		a.start()
 		assert a.services.FileManager is manager
 
-		with patch.object(manager, '_loop', None), patch.object(manager, '_start_loop') as start:
+		with patch.object(manager, '_thread', None), patch.object(manager, '_start_thread') as start:
 			resource = a.Resource({42})
 			resource.subscribe(Mock())
 
 			try:
 				start.assert_not_called()
-				assert manager._loop is None
+				assert manager._thread is None
 			finally:
 				resource.unsubscribe()
 
@@ -592,7 +592,7 @@ class TestFilesystem(a.Tester):
 			only_o    = Mock()
 			resources = []
 
-			with patch.object(manager, '_loop', Mock()):
+			with patch.object(manager, '_thread', Mock()):
 				try:
 					resources.append(directory.subscribe(first))
 					resources.append(directory.subscribe(second))

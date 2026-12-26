@@ -13,7 +13,6 @@
 
 import logging
 import os
-from threading import Lock
 
 from watchfiles import Change, awatch
 
@@ -23,7 +22,6 @@ from almasi import a
 class FileManager(a.DataManager):
 
 	_thread   = None    # Shared execution destination for filesystem observation.
-	_lock     = Lock()  # Serialize lazy startup across subscribing threads.
 	_watchers = None    # Active roots mapped to their execution and registered paths.
 
 	_read_tracking = a.installers.FileReadTracking  # Native file read interception.
@@ -32,14 +30,14 @@ class FileManager(a.DataManager):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Start one observation context only when a filesystem path is subscribed.
+	# Start the shared destination within DataManager's serialized registration.
 	# ----------------------------------------------------------------------
 	def _start_thread(self):
-		with self._lock:
-			if self._thread is None:
-				self._watchers = {}
-				self._thread   = a.Thread(daemon=True)
-				self._thread.start()
+		if self._thread is None:
+			self._watchers = {}
+			worker_thread  = a.Thread(daemon=True)
+			worker_thread.start()
+			self._thread = worker_thread
 
 	# Report a disappearing root even if native observation has not begun.
 	# ----------------------------------------------------------------------
