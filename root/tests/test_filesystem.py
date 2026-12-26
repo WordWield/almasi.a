@@ -880,6 +880,6 @@ class {class_name}(a.Tester):
 			assert directory.touch('notes.txt').read() == 'first'
 
 			library.touch('data.stream').write(b'abc')
-			assert library.data.read() == b'abc'
+			assert library.data.read(binary=True) == b'abc'
 			directory.touch('output.log').write('ready')
 			assert directory.output.read()[0][1] == 'ready'

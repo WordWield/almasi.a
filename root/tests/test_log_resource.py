@@ -37,7 +37,7 @@ class TestLogResource(a.Tester):
 			log       = directory.touch('data.log')
 			module    = sys.modules[type(log).__module__]
 
-			assert isinstance(log, a.Stream)
+			assert isinstance(log, a.File)
 			assert log.read() == []
 
 			with patch.object(module, 'time', side_effect=[10.0, 11.0, 11.0, 9.0]):
@@ -108,16 +108,16 @@ class TestLogResource(a.Tester):
 			directory = a.Directory(a, root, 'tracking_test')
 			stream    = directory.touch('data.stream')
 			log       = directory.touch('records.log')
-			stream.write(b'abc')
+			stream.write(b'abc', append=True)
 			log.write('abc')
-			original = a.File.read, a.Stream.read, a.Log.read
+			original = a.File.read, a.Log.read
 
 			with a.services.Tracker.track_reads() as resource:
-				assert stream.read(1) == b'bc'
+				assert stream.read(binary=True, position=1) == b'bc'
 				assert log.read()[0][1] == 'abc'
 
 			assert resource.observed_ids == {stream.get_path(), log.get_path()}
-			assert original == (a.File.read, a.Stream.read, a.Log.read)
+			assert original == (a.File.read, a.Log.read)
 
 	# Read complete records during concurrent append operations.
 	# ----------------------------------------------------------------------

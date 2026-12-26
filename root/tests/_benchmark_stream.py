@@ -9,6 +9,8 @@ import tempfile
 import time
 import sys
 
+from functools import partial
+
 from almasi import a
 
 
@@ -17,18 +19,21 @@ from almasi import a
 def measure(size, count, operation, directory):
 	stream = directory.touch('data.stream') if hasattr(a.Directory, 'touch') else a.Stream()
 	data   = b'x' * size
+	is_file = not isinstance(stream, a.Stream)
+	write = partial(stream.write, append=True) if is_file else stream.write
+	read  = partial(stream.read, binary=True, position=0, length=size) if is_file else partial(stream.read, 0, size)
 
 	if operation == 'read':
-		stream.write(data)
+		write(data)
 
 	started = time.perf_counter_ns()
 
 	if operation == 'write':
 		for _ in range(count):
-			stream.write(data)
+			write(data)
 	else:
 		for _ in range(count):
-			assert len(stream.read(0, size)) == size
+			assert len(read()) == size
 
 	return (time.perf_counter_ns() - started) / count / 1000
 
