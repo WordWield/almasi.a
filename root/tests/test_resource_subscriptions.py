@@ -433,8 +433,8 @@ class TestResourceSubscriptions(a.Tester):
 			release  = Event()
 			manager  = a.services.FileManager
 
-			manager._start_loop()
-			manager._loop.call_soon_threadsafe(release.wait, 5)
+			manager._start_thread()
+			manager._thread.run(release.wait, 5)
 
 			try:
 				try:
@@ -449,6 +449,42 @@ class TestResourceSubscriptions(a.Tester):
 				assert resource.callback is None
 			finally:
 				resource.unsubscribe()
+
+	# Replace a queued watcher without allowing it to retire its successor.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_queued_watcher_replacement(cls):
+		with tempfile.TemporaryDirectory() as root:
+			directory = a.Directory(a, root, 'test.watcher_replacement')
+			directory.save('one.txt', 'one')
+			path    = directory.join('one.txt')
+			first   = Queue()
+			second  = Queue()
+			left    = a.Resource({path})
+			right   = a.Resource({path})
+			release = Event()
+			manager = a.services.FileManager
+
+			manager._start_thread()
+			manager._thread.run(release.wait, 5)
+
+			try:
+				try:
+					left.subscribe(first.put)
+					assert first.get(timeout=2) == {path: a.DataManager.ADDED}
+					left.unsubscribe()
+					right.subscribe(second.put)
+					assert second.get(timeout=2) == {path: a.DataManager.ADDED}
+				finally:
+					release.set()
+
+				sleep(0.5)
+				directory.save('one.txt', 'two')
+				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
+				assert first.empty()
+			finally:
+				left.unsubscribe()
+				right.unsubscribe()
 
 	# Isolate failed callbacks without interrupting other observations or membership.
 	# ----------------------------------------------------------------------
