@@ -390,6 +390,11 @@ class TestView(a.Tester):
 						assert isinstance(view, a.ModuleView)
 						assert set(view) == {'counter', 'handler'}
 
+						# Finish the initial catch-up before changing the source twice (write and utime).
+						worker_thread = a.DataManager.get_thread()
+						worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+						callback.assert_not_called()
+
 						directory.write('counter.py', source.replace('version = 1', 'version = 2'))
 						path = directory.join('counter.py')
 						os.utime(path, (previous.__mtime__ + 2, previous.__mtime__ + 2))
