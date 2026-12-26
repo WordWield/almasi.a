@@ -9,6 +9,8 @@
 # Delegates: Runtime execution and stopping to Core.
 # ==============================================================================
 
+from asyncio import CancelledError
+
 from almasi import a
 
 
@@ -137,6 +139,31 @@ class TestPersistentLifecycle(a.Tester):
 
 		assert resource.value == ('partial', 10)
 
+	# Reject restart and destruction when release itself ends by cancellation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancelled_release(cls):
+		class Interrupted(cls.Resource):
+
+			async def __stop__(self):
+				cancelled_future = a.Future()
+				cancelled_future.cancel()
+				await cancelled_future
+
+		resource = Interrupted()
+		await resource.create('interrupted', value=11)
+		lifetime_future = await resource.start()
+
+		for operation in (resource.stop, resource.destroy, resource.start):
+			try:
+				await operation()
+			except CancelledError:
+				assert resource.value == ('interrupted', 11)
+			else:
+				assert False, 'Cancelled release must not permit reuse or destruction'
+
+		assert lifetime_future.status == a.Future.CANCELLED
+
 	# Execute the contract through the native runner and real Core Thread.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -147,5 +174,6 @@ class TestPersistentLifecycle(a.Tester):
 		try:
 			worker_thread.run(cls._exercise).get_result(timeout=10)
 			worker_thread.run(cls._partial_failure).get_result(timeout=10)
+			worker_thread.run(cls._cancelled_release).get_result(timeout=10)
 		finally:
 			worker_thread.stop()

@@ -12,8 +12,9 @@
 import os
 import tempfile
 import time
-from contextlib import closing
-from uuid       import uuid4
+from contextlib    import closing
+from uuid          import uuid4
+from unittest.mock import patch
 
 import docker
 from docker.errors import NotFound
@@ -160,7 +161,9 @@ asyncio.run(main())
 				stopped = await a.Container.get(name, labels={'owner': name})
 				assert stopped.id == identifier
 
-			await stopped.stop()
+			with patch.object(docker, 'from_env', side_effect=AssertionError('Stopped handle contacted Engine')):
+				assert await stopped.stop() is None
+				assert await stopped.stop() is None
 			assert (await a.Container.get(name)).id == identifier
 			await stopped.destroy()
 			await lifetime_future.aget_result(timeout=10)
@@ -194,6 +197,13 @@ asyncio.run(main())
 					assert False, 'Stale handle executed in replacement'
 				await container.stop()
 				assert (await a.Container.get(name)).id == replacement.id
+
+				discovered = await a.Container.get(name)
+				assert await discovered.stop() is None
+				with closing(docker.from_env()) as client:
+					assert not client.api.inspect_container(replacement.id)['State']['Running']
+				with patch.object(docker, 'from_env', side_effect=AssertionError('Repeated stop contacted Engine')):
+					assert await discovered.stop() is None
 			finally:
 				await replacement_future.acancel()
 				assert (await a.Container.get(name)).id == replacement.id

@@ -68,8 +68,8 @@ class Container(a.PersistentLifecycle):
 					native.start()
 					native.reload()
 
-				if native.attrs['State']['Running']:
-					state            = native.attrs['State']
+				state = native.attrs['State']
+				if state['Running']:
 					self._generation = state['StartedAt']
 				else:
 					raise RuntimeError('Container is not running')
@@ -227,8 +227,7 @@ class Container(a.PersistentLifecycle):
 	# ----------------------------------------------------------------------
 	async def stop(self) -> a.Future | None:
 		lifetime_future = await super().stop()
-		if lifetime_future is None:
-			await a.run_in_thread(self._release)
-			self._generation = None
+		if lifetime_future is None and self._generation is not None:
+			await a.run_in_thread(self.__stop__)
 
 		return lifetime_future

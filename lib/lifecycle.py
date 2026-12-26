@@ -274,7 +274,10 @@ class Lifecycle(Module):
 		async with self._admission_lock:
 			lifetime_future = self._lifetime_future
 
-			if lifetime_future is None or (lifetime_future.is_done() and self._stopped_future is None):
+			if lifetime_future is None or lifetime_future.is_done():
+				if self._stopped_future is not None:
+					self._stopped_future.result()
+
 				ready_future    = Future()
 				operation       = partial(self._run, ready_future, args, kwargs)
 				lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
@@ -287,8 +290,6 @@ class Lifecycle(Module):
 				cancel_on_error=self.__cancel_start_on_error__)
 			if not ready_future.is_done():
 				await lifetime_future
-		elif lifetime_future.is_done():
-			await lifetime_future
 
 		return lifetime_future
 
@@ -297,18 +298,13 @@ class Lifecycle(Module):
 	async def stop(self) -> Future | None:
 		async with self._admission_lock:
 			lifetime_future = self._lifetime_future
-			is_active       = lifetime_future is not None and (
-				not lifetime_future.is_done() or self._stopped_future is not None)
 
-		if is_active:
+		if lifetime_future is not None:
 			await lifetime_future.acancel()
 
-			if lifetime_future.status == Future.FAILED:
-				await lifetime_future
-			else:
-				async with self._admission_lock:
-					if lifetime_future is self._lifetime_future and self._stopped_future is not None:
-						self._stopped_future.result()
+			async with self._admission_lock:
+				if lifetime_future is self._lifetime_future and self._stopped_future is not None:
+					self._stopped_future.result()
 
 		return lifetime_future
 
