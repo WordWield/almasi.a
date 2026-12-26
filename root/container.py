@@ -226,8 +226,12 @@ class Container(a.PersistentLifecycle):
 	# Also stop a discovered native instance without a local lifetime.
 	# ----------------------------------------------------------------------
 	async def stop(self) -> a.Future | None:
-		lifetime_future = await super().stop()
-		if lifetime_future is None and self._generation is not None:
-			await a.run_in_thread(self.__stop__)
+		async with self._admission_lock:
+			lifetime_future = self._lifetime_future
+			if lifetime_future is None and self._generation is not None:
+				await a.run_in_thread(self.__stop__)
+
+		if lifetime_future is not None:
+			lifetime_future = await super().stop()
 
 		return lifetime_future

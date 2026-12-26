@@ -201,7 +201,13 @@ asyncio.run(main())
 				assert (await a.Container.get(name)).id == replacement.id
 
 				discovered = await a.Container.get(name)
-				assert await discovered.stop() is None
+				with patch.object(discovered, '__stop__', wraps=discovered.__stop__) as release:
+					caller_thread = a.Thread.get_current()
+					first_future  = caller_thread.run(discovered.stop)
+					second_future = caller_thread.run(discovered.stop)
+					assert await first_future is None
+					assert await second_future is None
+					assert release.call_count == 1
 				with closing(docker.from_env()) as client:
 					assert not client.api.inspect_container(replacement.id)['State']['Running']
 				await replacement_future.aget_result(timeout=10)
