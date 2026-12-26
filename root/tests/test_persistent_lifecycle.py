@@ -9,6 +9,8 @@
 # Delegates: Runtime execution and stopping to Core.
 # ==============================================================================
 
+from asyncio import CancelledError
+
 from almasi import a
 
 
@@ -93,6 +95,75 @@ class TestPersistentLifecycle(a.Tester):
 		else:
 			assert False, 'A stop failure must prevent destruction'
 
+		try:
+			await resource.destroy()
+		except RuntimeError as error:
+			assert str(error) == 'release failed'
+			assert resource.value == ('failure', 9)
+		else:
+			assert False, 'Repeated stop must not hide release failure'
+
+	# Keep failed partial release separate from failed readiness.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _partial_failure(cls):
+		class Partial(cls.Resource):
+
+			async def __start__(self):
+				await super().__start__()
+				raise ValueError('startup failed')
+
+			async def __stop__(self):
+				assert not self._is_starting
+				await super().__stop__()
+
+		resource = Partial()
+		await resource.create('partial', value=10)
+		resource.fail_stop = True
+
+		try:
+			await resource.start()
+		except RuntimeError as error:
+			assert str(error) == 'release failed'
+		else:
+			assert False, 'Partial release failure must propagate'
+
+		assert not resource._is_starting and not resource._is_running
+
+		try:
+			await resource.destroy()
+		except RuntimeError as error:
+			assert str(error) == 'release failed'
+		else:
+			assert False, 'Failed partial release must prevent destruction'
+
+		assert resource.value == ('partial', 10)
+
+	# Reject restart and destruction when release itself ends by cancellation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancelled_release(cls):
+		class Interrupted(cls.Resource):
+
+			async def __stop__(self):
+				cancelled_future = a.Future()
+				cancelled_future.cancel()
+				await cancelled_future
+
+		resource = Interrupted()
+		await resource.create('interrupted', value=11)
+		lifetime_future = await resource.start()
+
+		for operation in (resource.stop, resource.destroy, resource.start):
+			try:
+				await operation()
+			except CancelledError:
+				assert resource.value == ('interrupted', 11)
+			else:
+				assert False, 'Cancelled release must not permit reuse or destruction'
+
+		assert lifetime_future.status == a.Future.CANCELLED
+
 	# Execute the contract through the native runner and real Core Thread.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -102,5 +173,7 @@ class TestPersistentLifecycle(a.Tester):
 
 		try:
 			worker_thread.run(cls._exercise).get_result(timeout=10)
+			worker_thread.run(cls._partial_failure).get_result(timeout=10)
+			worker_thread.run(cls._cancelled_release).get_result(timeout=10)
 		finally:
 			worker_thread.stop()

@@ -20,6 +20,7 @@ from operator  import attrgetter
 from threading import Lock
 from typing    import BinaryIO, Callable
 
+from .future    import Future
 from .lifecycle import Lifecycle
 from .thread    import Thread
 
@@ -139,7 +140,9 @@ class Process(Lifecycle):
 						if pending_futures:
 							self.send_signal(signal.SIGKILL)
 			finally:
-				await self._completion_future
+				if (not self._completion_future.is_done() or self._process.poll() is None
+						or self._lifetime_future.status == Future.CANCELLING):
+					await self._completion_future
 		elif self._process is not None:
 			with self._process:
 				self._process.kill()

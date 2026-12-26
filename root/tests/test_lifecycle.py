@@ -35,16 +35,14 @@ class TestLifecycle(a.Tester):
 		starting  = thread.run(component.start)
 		await entered
 		assert not starting.is_done()
+		lifetime_future = await component.start('ignored')
+		assert not starting.is_done() and not lifetime_future.is_done()
 		release.set_result(None)
-		lifetime_future = await starting
+		assert await starting is lifetime_future
 		assert not lifetime_future.is_done()
 
-		try:
-			await component.start()
-		except RuntimeError:
-			assert not lifetime_future.is_done()
-		else:
-			assert False, 'Concurrent start must fail'
+		assert await component.start('ignored') is lifetime_future
+		assert not lifetime_future.is_done()
 
 		await lifetime_future.acancel()
 		assert closed.is_done()
@@ -54,6 +52,72 @@ class TestLifecycle(a.Tester):
 		lifetime_future = await component.start()
 		assert await component.stop() is lifetime_future
 		assert lifetime_future.is_done()
+
+	# Verify cancellation during acquisition and ignored start during release.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_start(cls):
+		entered_future = a.Future()
+		closing_future = a.Future()
+		release_future = a.Future()
+		events         = []
+
+		class Component(a.Lifecycle):
+
+			async def __start__(self):
+				events.append('start')
+				entered_future.set_result(None)
+				await a.Future()
+
+			async def __stop__(self):
+				events.append('stop')
+				closing_future.set_result(None)
+				await release_future
+
+		component       = Component()
+		worker_thread   = a.Thread.get_current()
+		starting_future = worker_thread.run(component.start)
+		await entered_future
+		lifetime_future = await component.start()
+		stopping_future = worker_thread.run(component.stop)
+		await closing_future
+		second_future = worker_thread.run(component.stop)
+		assert await component.start() is lifetime_future
+		assert not stopping_future.is_done()
+		release_future.set_result(None)
+		assert await stopping_future is lifetime_future
+		assert await second_future is lifetime_future
+		assert await component.stop() is lifetime_future
+		await a.await_all(starting_future)
+		assert starting_future.status == a.Future.CANCELLED
+		assert events == ['start', 'stop']
+
+	# Withdraw an admitted lifetime before its startup hook can run.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_queued_start(cls):
+		events = []
+
+		class Component(a.Lifecycle):
+
+			async def __start__(self):
+				assert self._is_starting
+				events.append('start')
+
+		component       = Component()
+		worker_thread   = a.Thread.get_current()
+		starting_future = worker_thread.run(component.start)
+		stopping_future = worker_thread.run(component.stop)
+
+		lifetime_future = await stopping_future
+		await a.await_all(starting_future)
+		assert lifetime_future.status == a.Future.CANCELLED
+		assert starting_future.status == a.Future.CANCELLED
+		assert not component._is_starting and not events
+
+		lifetime_future = await component.start()
+		assert events == ['start']
+		assert await component.stop() is lifetime_future
 
 	@classmethod
 	async def _failure(cls):
@@ -82,6 +146,8 @@ class TestLifecycle(a.Tester):
 
 		try:
 			worker.run(cls._exercise).get_result(timeout=10)
+			worker.run(cls._cancel_start).get_result(timeout=10)
+			worker.run(cls._cancel_queued_start).get_result(timeout=10)
 			worker.run(cls._failure).get_result(timeout=10)
 		finally:
 			worker.stop()
@@ -175,6 +241,53 @@ class TestLifecycle(a.Tester):
 		else:
 			assert False, 'Startup failure must roll back earlier children'
 
+	# Preserve a failed child rollback as failed release of the owner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _rollback_failure(cls):
+		events = []
+
+		class Good(a.Lifecycle):
+
+			async def __stop__(self):
+				events.append('release')
+				raise RuntimeError('child release failed')
+
+		class Bad(a.Lifecycle):
+
+			async def __start__(self):
+				raise ValueError('startup')
+
+		class Owner(a.PersistentLifecycle):
+
+			__children__ = 'applications'
+
+			def __init__(self):
+				self.applications = {'good': Good(), 'bad': Bad()}
+
+			async def __destroy__(self):
+				events.append('destroy')
+
+		owner = Owner()
+
+		try:
+			await owner.start()
+		except RuntimeError as error:
+			assert str(error) == 'child release failed'
+		else:
+			assert False, 'Failed rollback must fail startup'
+
+		assert not owner._is_starting and not owner._is_running
+
+		try:
+			await owner.destroy()
+		except RuntimeError as error:
+			assert str(error) == 'child release failed'
+		else:
+			assert False, 'Failed rollback must prevent destruction'
+
+		assert events == ['release']
+
 	@classmethod
 	def test_composition(cls):
 		worker = a.Thread()
@@ -183,6 +296,7 @@ class TestLifecycle(a.Tester):
 		try:
 			worker.run(cls._composition).get_result(timeout=10)
 			worker.run(cls._rollback).get_result(timeout=10)
+			worker.run(cls._rollback_failure).get_result(timeout=10)
 		finally:
 			worker.stop()
 
