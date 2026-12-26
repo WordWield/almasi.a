@@ -27,7 +27,10 @@ class TestView(a.Tester):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _publish(change, path):
+		worker_thread = a.DataManager.get_thread()
+		worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
 		a.services.FileManager.receive_updates({(change, path)})
+		worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=10)
 
 	# Verify recursive discovery, mapping operations and format precedence.
 	# ----------------------------------------------------------------------
@@ -67,7 +70,7 @@ class TestView(a.Tester):
 			directory.save('entry.json', 1)
 			nested.save('entry.json', 2)
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				callback  = Mock()
 				shallow   = directory.view('*', callback)
 				recursive = directory.view('*', recursive=True)
@@ -107,7 +110,7 @@ class TestView(a.Tester):
 			directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
 			callback  = Mock()
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				view = directory.view(cls._filter, callback, recursive=True)
 				assert dict(view) == {}
 				callback.assert_not_called()
@@ -166,7 +169,7 @@ class TestView(a.Tester):
 			directory.mkdir('empty')
 			directory.save('entry.json', 1)
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				view = directory.view('*')
 				assert set(view) == {'empty', 'entry'}
 				assert isinstance(view['empty'], a.Directory)
@@ -184,7 +187,7 @@ class TestView(a.Tester):
 
 			callback = Mock()
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				view = directory.view('*.json', callback, recursive=True)
 				directory.write('settings.json', '{')
 				cls._publish(Change.modified, path)
@@ -219,7 +222,7 @@ class TestView(a.Tester):
 			directory = a.Directory(a, root, 'test.catalog_versions')
 			directory.save('first.json', 1)
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				view   = directory.view('*.json')
 				keys   = view.keys()
 				values = view.values()
@@ -249,7 +252,7 @@ class TestView(a.Tester):
 
 			base.save('entry.json', 1)
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				callback = Mock()
 				view     = local.view('*.json', callback, recursive=True)
 				assert dict(view) == {'entry': 1}
@@ -305,7 +308,7 @@ class TestView(a.Tester):
 			path     = directory.join('probe.txt')
 			callback = partial(cls._deliver_after_stop, worker, entered, release, outcomes, called)
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				view = directory.view('*.txt', callback)
 				assert view['probe'] == 'initial'
 				directory.save('probe.txt', 'changed')
@@ -333,18 +336,21 @@ class TestView(a.Tester):
 		with tempfile.TemporaryDirectory(dir=a.__path__) as root:
 			directory = a.Directory(a, root, f'almasi.{os.path.basename(root)}')
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				first     = directory.view('*.json')
 				second    = directory.view('*.json')
 				reference = weakref.ref(first)
-				resource  = first._resource
+				worker_thread = a.DataManager.get_thread()
+				worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+				registrations = set(a.DataManager._resources)
 
 				del first
 				gc.collect()
+				worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
 
 				assert reference() is None
-				assert resource not in a.DataManager._resources
-				assert second._resource in a.DataManager._resources
+				assert len(registrations - set(a.DataManager._resources)) == 1
+				assert second is not None
 
 	# Preserve singleton state and replace ordinary classes in either delivery order.
 	# ----------------------------------------------------------------------
@@ -361,7 +367,7 @@ class TestView(a.Tester):
 				directory.mkdir('not_a_module.py')
 				directory.mkdir('nested')
 
-				with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+				with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 					if not view_first:
 						service = directory.load('counter.py')
 
@@ -401,7 +407,7 @@ class TestView(a.Tester):
 						callback.assert_called_once_with(view, {'handler': a.DataManager.CHANGED})
 					finally:
 						callback.reset_mock()
-						type(service)._self_reload_resource.unsubscribe()
+						type(service)._self_reload_future.cancel()
 
 	# Separate raw access from plugin interpretation at the three native levels.
 	# ----------------------------------------------------------------------

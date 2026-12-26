@@ -79,42 +79,26 @@ class Tracker(a.Singleton):
 	def _record_writes(self, ids):
 		self._record('write', ids)
 
-	# Collect identities while suppressing updates; resume and publish on exit.
+	# Collect candidate dependencies and publish them after successful execution.
 	# ----------------------------------------------------------------------
 	@contextmanager
 	def _track(self, resource, operation, start, end, record):
-		resource     = a.Resource() if resource is None else resource
-		collections  = self._get_active_id_collections(operation, create=True)
-		ids          = set()
-		previous_ids = resource.observed_ids
-		was_paused   = resource.is_paused
-
-		resource.is_paused    = True
-		resource.observed_ids = ids
+		resource    = a.Resource() if resource is None else resource
+		collections = self._get_active_id_collections(operation, create=True)
+		ids         = set()
 
 		try:
-			start(record)
-			collections.append(ids)
-
-			try:
-				yield resource
-			finally:
-				collections.pop()
-				end()
+			with resource.collect_ids(ids):
+				start(record)
+				collections.append(ids)
+				try:
+					yield resource
+				finally:
+					collections.pop()
+					end()
 		finally:
-			resource.observed_ids = previous_ids
-			resource.is_paused    = was_paused
-
 			if not collections:
 				del self._thread.scopes[(self._get_current_task(), operation)]
-
-		if resource.observed_ids != ids:
-			callback = resource.callback
-			resource.unsubscribe()
-			resource.observed_ids = ids
-
-			if callback is not None and ids:
-				resource.subscribe(callback)
 
 	# ======================================================================
 	# PUBLIC METHODS

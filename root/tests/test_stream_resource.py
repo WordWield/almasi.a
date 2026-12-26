@@ -52,9 +52,12 @@ class TestStreamResource(a.Tester):
 			assert await asyncio.wait_for(anext(second), 5) == b'def'
 
 			await first.aclose()
-			reference = ref(left)
+			reference = next(key for key in a.DataManager._resources if key() is left)
 			del left
+
 			assert reference() is None
+			assert reference not in a.DataManager._resources
+			assert not hasattr(a.DataManager, 'unsubscribe')
 
 			file.append(b'ghi', binary=True)
 			assert await asyncio.wait_for(anext(second), 5) == b'ghi'
@@ -91,9 +94,55 @@ class TestStreamResource(a.Tester):
 			file.append(b'def', binary=True)
 			assert await asyncio.wait_for(anext(iterator), 5) == {file.get_path(): a.DataManager.CHANGED}
 
+			async with aclosing(aiter(a.stream(file))) as values:
+				assert await asyncio.wait_for(anext(values), 5) == b'abcdef'
+				os.remove(file.get_path())
+				assert await asyncio.wait_for(anext(iterator), 5) == {file.get_path(): a.DataManager.REMOVED}
+
+				for consumer in (iterator, values):
+					with TestCase().assertRaises(StopAsyncIteration):
+						await asyncio.wait_for(anext(consumer), 5)
+
+	# Keep one Resource's independent consumers alive through empty membership.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _read_resource(file):
+		path     = file.get_path()
+		resource = a.Resource()
+		initial  = {path: a.DataManager.ADDED}
+
+		with TestCase().assertRaises(TypeError):
+			a.stream(resource)
+
+		assert [changes async for changes in a.stream(resource, once=True, values=False)] == []
+
+		left  = a.stream(resource, values=False)
+		right = a.stream(resource, values=False)
+
+		async with aclosing(aiter(left)) as first, aclosing(aiter(right)) as second:
+			resource.update_ids({path})
+			assert await asyncio.wait_for(anext(first), 5) == initial
+			assert await asyncio.wait_for(anext(second), 5) == initial
+
+			resource.update_ids(set())
+			assert not resource.observed_ids
+			resource.update_ids({path})
+			assert await asyncio.wait_for(anext(first), 5) == initial
+			assert await asyncio.wait_for(anext(second), 5) == initial
+
+		assert [changes async for changes in a.stream(resource, once=True, values=False)] == [initial]
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Verify finite and continuing observation of an explicitly owned Resource.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_resource_streams(cls):
+		with tempfile.TemporaryDirectory() as root:
+			file = a.Directory(a, root, 'resource_stream_test').touch('data.stream')
+			asyncio.run(cls._read_resource(file))
 
 	# Read independent ranges from one persistent physical file.
 	# ----------------------------------------------------------------------
@@ -192,8 +241,8 @@ class TestStreamResource(a.Tester):
 			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
 			left   = Queue()
 			right  = Queue()
-			first  = stream.subscribe(left.put)
-			second = stream.subscribe(right.put)
+			first  = a.tests.TestResourceSubscriptions._observe(stream, left.put)
+			second = a.tests.TestResourceSubscriptions._observe(stream, right.put)
 			path   = stream.get_path()
 
 			try:
@@ -206,13 +255,13 @@ class TestStreamResource(a.Tester):
 					while events.get(timeout=max(0, deadline - monotonic())) != {path: a.DataManager.CHANGED}:
 						assert monotonic() <= deadline
 
-				first.unsubscribe()
+				a.tests.TestResourceSubscriptions._release(first)
 				stream.append(b'def', binary=True)
 				assert right.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert stream.read(binary=True) == b'abcdef'
 			finally:
-				first.unsubscribe()
-				second.unsubscribe()
+				a.tests.TestResourceSubscriptions._release(first)
+				a.tests.TestResourceSubscriptions._release(second)
 
 	# Read concurrently without sharing a mutable file cursor.
 	# ----------------------------------------------------------------------

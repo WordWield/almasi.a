@@ -107,7 +107,7 @@ class TestLogResource(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			log          = a.Directory(a, root, 'log_test').touch('data.log')
 			events       = Queue()
-			subscription = log.subscribe(events.put)
+			subscription = a.tests.TestResourceSubscriptions._observe(log, events.put)
 
 			try:
 				assert events.get(timeout=2) == {log.get_path(): a.DataManager.ADDED}
@@ -116,7 +116,7 @@ class TestLogResource(a.Tester):
 				assert events.get(timeout=5) == {log.get_path(): a.DataManager.CHANGED}
 				assert log.read()[0][1] == 'abc'
 			finally:
-				subscription.unsubscribe()
+				a.tests.TestResourceSubscriptions._release(subscription)
 
 	# Track direct reads even when a file object was obtained outside the scope.
 	# ----------------------------------------------------------------------

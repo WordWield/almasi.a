@@ -13,7 +13,6 @@ import logging
 import os
 import weakref
 from fnmatch   import fnmatchcase
-from functools import partial
 from threading import RLock
 
 from .module       import Module
@@ -30,7 +29,6 @@ class View(Module):
 	_values    = None  # Current published mapping of relative names to values.
 	_revisions = None  # Last successful source revision for each selected name.
 	_lock      = None  # Serializes publication of catalog versions.
-	_resource  = None  # Physical observation for this projection's lifetime.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -54,10 +52,14 @@ class View(Module):
 			self._lock      = RLock()
 
 			roots = directory._view_roots()
-			self._resource = Resource(roots | {item.get_path() for _, item in directory._view_items(recursive=recursive)})
-			weakref.finalize(self, self._resource.unsubscribe)
-			self._resource.subscribe(partial(View._deliver, weakref.ref(self)))
-			self._on_change = on_change
+			resource = Resource(roots | {item.get_path() for _, item in directory._view_items(recursive=recursive)})
+			with self._lock:
+				self._update()
+				self._on_change = on_change
+
+			worker_thread   = DataManager.get_thread()
+			consumer_future = worker_thread.run(View._deliver, weakref.ref(self), resource)
+			weakref.finalize(self, worker_thread.run, consumer_future.acancel)
 		else:
 			raise TypeError('View mask must be a string or callable')
 
@@ -88,11 +90,18 @@ class View(Module):
 	# Avoid retaining the projection through DataManager's active resources.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	def _deliver(reference, _changes):
-		view = reference()
-
-		if view is not None:
-			view._update()
+	async def _deliver(reference, resource):
+		async for _ in DataManager.stream(resource, values=False):
+			view = reference()
+			if view is not None:
+				try:
+					view._update()
+				except Exception:
+					logging.exception('View update failed')
+				finally:
+					del view
+			else:
+				break
 
 	# Select the source before realizing its content.
 	# ----------------------------------------------------------------------
