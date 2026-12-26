@@ -13,7 +13,7 @@ import weakref
 from functools     import partial
 from queue         import Queue
 from threading     import Event
-from time          import sleep
+from time          import monotonic, sleep
 from unittest.mock import Mock, patch
 
 from watchfiles import Change
@@ -342,11 +342,17 @@ class TestView(a.Tester):
 				reference = weakref.ref(first)
 				worker_thread = a.DataManager.get_thread()
 				worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
-				registrations = set(a.DataManager._resources)
+				registrations = {
+					key for key, (resource, _) in a.DataManager._resources.copy().items()
+					if directory.get_path() in resource.observed_ids
+				}
+				assert len(registrations) == 2
 
 				del first
-				gc.collect()
-				worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+				deadline = monotonic() + 5
+				while all(key() is not None for key in registrations) and monotonic() < deadline:
+					worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+					gc.collect()
 
 				assert reference() is None
 				assert len(registrations - set(a.DataManager._resources)) == 1

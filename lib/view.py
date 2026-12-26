@@ -12,6 +12,7 @@
 import logging
 import os
 import weakref
+from asyncio   import CancelledError
 from fnmatch   import fnmatchcase
 from threading import RLock
 
@@ -59,7 +60,7 @@ class View(Module):
 
 			worker_thread   = DataManager.get_thread()
 			consumer_future = worker_thread.run(View._deliver, weakref.ref(self), resource)
-			weakref.finalize(self, worker_thread.run, consumer_future.acancel)
+			weakref.finalize(self, worker_thread.run, consumer_future.acancel, CancelledError())
 		else:
 			raise TypeError('View mask must be a string or callable')
 
