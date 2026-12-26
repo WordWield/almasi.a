@@ -155,24 +155,36 @@ class Reloadable:
 
 		return result
 
-	# Own the observation before its synchronous initial notification.
+	# Start the source consumer and retain the synchronous initial revision check.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _observe_reload(cls, file):
 		with Imports._source_lock:
 			if cls._self_reload_future is None:
-				cls._self_reload_future = DataManager.get_thread().run(cls._reload_if_changed, file)
-				cls._reload_source()
+				key = cls.__dict__.get('__original_module__', cls.__module__)
+				cls._self_reload_future = DataManager.get_thread().run(
+					Reloadable._reload_if_changed, file, key, cls.__name__
+				)
+				try:
+					cls._reload_source()
+				except Exception:
+					logging.exception('Reloadable source update failed: %s', cls.__route__)
 
 	# Reload the current class or release observation of its removed source.
 	# ----------------------------------------------------------------------
-	@classmethod
-	async def _reload_if_changed(cls, file):
+	@staticmethod
+	async def _reload_if_changed(file, module_key, class_name):
 		async for changes in DataManager.stream(file, values=False):
+			removed = DataManager.REMOVED in changes.values() or not os.path.exists(file.get_path())
 			try:
-				cls._reload_source(removed=DataManager.REMOVED in changes.values())
+				current = sys.modules[module_key].__dict__[class_name]
+				current._reload_source(removed=removed)
+				if removed:
+					break
 			except Exception:
-				logging.exception('Reloadable source update failed: %s', cls.__route__)
+				logging.exception('Reloadable source update failed: %s', class_name)
+			finally:
+				current = None
 
 	# Apply a source revision once, regardless of which observer requests it.
 	# ----------------------------------------------------------------------

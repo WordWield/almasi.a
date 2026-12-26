@@ -175,11 +175,12 @@ class DataManager(Singleton):
 				loop      = None if once else asyncio.get_running_loop()
 				result    = Stream(bytes if values else dict)
 				reference = ref(result) if once else ref(result, cls._retire_stream)
-				read      = partial(File.read, source) if values else None
+				read      = partial(source.get_lib().File.read, source) if values else None
 				delivery  = partial(cls._deliver_stream, reference, read, [0], once, terminal, loop)
 
 				with DataManager._lock:
 					if not once:
+						hash(reference)
 						DataManager._resources[reference] = resource, delivery
 						resource.callback = cls._update_observation
 

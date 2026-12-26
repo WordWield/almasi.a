@@ -69,11 +69,10 @@ class Resource(Module):
 		self._collecting_ids = ids
 		try:
 			yield
+			if previous is None:
+				self.update_ids(ids)
 		finally:
 			self._collecting_ids = previous
-
-		if previous is None:
-			self.update_ids(ids)
 
 	# Replace committed membership and signal its transition.
 	# ----------------------------------------------------------------------
