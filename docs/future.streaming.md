@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–31 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–32 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -352,7 +352,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
 | 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–24; public Stream API, exception-class boundary, consumer-scoped abandonment and rejection of locks/Futures accepted; waiting and source execution-context integration open |
-| 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
+| 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14, 31–32; Stream return type and values=True default accepted; remaining source representation, initial delivery and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Partially accepted: Decisions 25–30; File read/write/append and textual Log accepted; source integration open |
 | 9 | View projection publication, synchronous readiness and lifetime | Partially accepted: Decision 15 preserves public API; internal integration open |
@@ -660,6 +660,8 @@ Owner requested exploration of variant A without changing the approved API. This
 30. **EOF position and explicit binary mode (2026-12-26, Decisions).** Owner explicitly approved `File.write(data, binary=False, position=0, truncate=True)`, where position=None means EOF, and `File.append(data, binary=False)` delegates to `File.write(self, data, binary=binary, position=None, truncate=False)`. Use native append mode for EOF, not a separate file-size query. Text mode accepts str and binary mode accepts bytes. Truncate after writing at the selected position, preserving the prefix and preserving the suffix when truncate=False. File owns physical writes and retains no handles or synchronization. Directory.write signature remains unchanged; its existing bytes callers remain supported. Log.write retains its record API and calls inherited append. Preserve native invalidation, path safety, and prior capabilities; no File iterator. Source streaming integration remains open.
 
 31. **Uniform return type (2026-12-26, Decisions).** Owner explicitly confirmed that every successful `a.stream(...)` invocation returns an `a.Stream`, regardless of source or options. The unresolved question concerns the elements yielded by that Stream, not its return type. No alternative return types or source-specific iterator API. This confirms Decision 14 without settling its outstanding defaults or element representation.
+
+32. **Values by default (2026-12-26, Decisions).** Owner selected values=True as the natural default of a.stream. The common signature is `a.stream(source, once=False, values=True) -> Stream` (once=False remains the previously proposed default). Every successful call returns Stream. With File as source, the default values stream delivers existing bytes followed by appended bytes, preserving independent consumer offsets; values=False delivers change notifications instead. No source-specific iterator or duplicate streaming mechanism. This settles the values default and file value representation; remaining source integration details must preserve accepted contracts.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
