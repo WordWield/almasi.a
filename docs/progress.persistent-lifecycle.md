@@ -6,10 +6,14 @@ Owner approved the three-step Roadmap on 2026-12-25.
 
 ## Roadmap
 
-- [ ] Implement PersistentLifecycle in lib/persistent_lifecycle.py; verify its source matches the approved contract.
+- [x] Implement PersistentLifecycle in lib/persistent_lifecycle.py; verify its source matches the approved contract.
 - [ ] Publish a.PersistentLifecycle in main.py; verify the canonical binding.
 - [ ] Verify native tests for independent creation, stop-before-destroy, and propagation of stopping failure; preserve existing Lifecycle behavior.
 
 Baseline: master 123c9f2f0ce3dd80c3f9b51969bd2b521e22e757; working PR already contains the three-line Lifecycle responsibility comment (f21ccbf2ee611ab4bb7008bd7a1105924cb1eb2d). No algorithm change. Existing records were absent on this branch; established from the owner's explicit Roadmap approval and the Helm decision record.
 
 No merge or consumer migration approved. 
+
+## Iteration 1
+
+Start: a5f98f1611bc3ed4f794eea63f62603a712da1a6. Production/source and architecture documentation end: 31a091d620aeb4de0a3b96849d958dbb85a152c1 (class commit c5e2755b1d5f7933282c498503d033864f0cd112). Production delta: lib/persistent_lifecycle.py +34/-0; cumulative lib/lifecycle.py +3/-0 and lib/persistent_lifecycle.py +34/-0. Exact class source reread and matched approved contract; architecture guidance reread after update. No native execution yet; public export and runtime acceptance remain steps 2 and 3. Existing terminal release-failure limitation is documented in findings. No consumer change.
