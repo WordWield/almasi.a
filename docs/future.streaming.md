@@ -544,6 +544,10 @@ Owner proposed `DataManager.observe(source).stream()` as the internal compositio
 
 **Owner decision (Voice Decisions):** Rejected `DataManager.observe(source).stream()` and the corresponding Resource.stream() method as the proposed composition. With exactly one Stream per Resource, this exposes an unnecessary intermediate operation. Direct `DataManager.stream(source)` remains a candidate, not yet explicitly approved; creation and lifecycle ownership remain open.
 
+### Question 6 continuation — Observation independence from transfer (open)
+
+The owner questioned why observation should know about streaming and recalled the already accepted design that the new Stream inherits Lifecycle. Observation semantics and channel mechanics are distinct. Investigate keeping Resource concerned with observed identities and matching, while DataManager associates the observation with its one Stream and releases registration on the Stream's actual termination. Reuse the existing registration collection rather than adding a second registry; generic Stream must not depend on Resource, DataManager, files or O. Whether Resource retains a generic delivery callable or DataManager performs delivery directly, and how existing Lifecycle cleanup suffices without new hooks or workers, remain open. This is a candidate ownership direction, not a new accepted decision or API. Current production Stream still inherits File.
+
 ### Accepted decisions during this session
 
 1. **Single logical consumer per Stream (2026-12-25).** The owner approved Alternative A. A source creates independent streams for independent consumers. No generic broadcast, competing-consumer semantics, per-reader retention or stream subscriber registry. Preserve independent readers of the same file and shared physical observation by Resource. MCP can retain one logical native stream per URI and use its existing SDK fan-out. This establishes reader cardinality, not the complete lifecycle, restart, or buffering contract.
