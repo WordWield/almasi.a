@@ -16,36 +16,37 @@ from types import SimpleNamespace
 
 from almasi import _libraries
 
-from .lib.imports             import Imports
-from .lib.reflection          import Reflection
-from .lib.reflection_meta     import ReflectionMeta
-from .lib.module              import Module
-from .lib.change_queue        import ChangeQueue
-from .lib.module_meta         import ModuleMeta
-from .lib.singleton           import Singleton
-from .lib.reloadable          import Reloadable, ReloadableModule, ReloadableSingleton
-from .lib.logger              import Logger
-from .lib.string              import String
-from .lib.data_manager        import DataManager
-from .lib.resource            import Resource
-from .lib.stream              import Stream
-from .lib.log                 import Log
-from .lib.process             import Process
-from .lib.future              import Future
-from .lib.lock                import Lock
-from .lib.thread              import Thread
-from .lib.lifecycle           import Lifecycle
-from .lib.filesystem_item     import FilesystemItem
-from .lib.file                import File
-from .lib.directory           import Directory
-from .lib.view                import View
-from .lib.module_view         import ModuleView
-from .lib.plugin              import Plugin
-from .lib.undefined           import Undefined
-from .lib.dual                import DualMethod, DualProperty
-from .lib.timer               import Timer
-from .lib.progress            import Progress
-from .lib.tester              import Tester
+from .lib.imports              import Imports
+from .lib.reflection           import Reflection
+from .lib.reflection_meta      import ReflectionMeta
+from .lib.module               import Module
+from .lib.change_queue         import ChangeQueue
+from .lib.module_meta          import ModuleMeta
+from .lib.singleton            import Singleton
+from .lib.reloadable           import Reloadable, ReloadableModule, ReloadableSingleton
+from .lib.logger               import Logger
+from .lib.string               import String
+from .lib.data_manager         import DataManager
+from .lib.resource             import Resource
+from .lib.stream               import Stream
+from .lib.log                  import Log
+from .lib.process              import Process
+from .lib.future               import Future
+from .lib.lock                 import Lock
+from .lib.thread               import Thread
+from .lib.lifecycle            import Lifecycle
+from .lib.persistent_lifecycle import PersistentLifecycle
+from .lib.filesystem_item      import FilesystemItem
+from .lib.file                 import File
+from .lib.directory            import Directory
+from .lib.view                 import View
+from .lib.module_view          import ModuleView
+from .lib.plugin               import Plugin
+from .lib.undefined            import Undefined
+from .lib.dual                 import DualMethod, DualProperty
+from .lib.timer                import Timer
+from .lib.progress             import Progress
+from .lib.tester               import Tester
 
 
 _Libraries = getattr(_libraries, '_Libraries', None) or _libraries.Libraries
@@ -136,6 +137,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	Lock                = Lock                 # Exclusive synchronous and asynchronous ownership.
 	Thread              = Thread               # Execution destination owning an OS thread and event loop.
 	Lifecycle           = Lifecycle            # Shared asynchronous acquisition, serving and release.
+	PersistentLifecycle = PersistentLifecycle  # Creation and destruction independent of activation.
 	DataManager         = DataManager          # Shared data operations for resource implementations.
 	Resource            = Resource             # Observable resource interface for tracking changes.
 	Stream              = Stream               # Persistent byte stream for incremental reads and writes.
