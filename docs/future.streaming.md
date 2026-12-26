@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–30 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–31 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -658,6 +658,8 @@ Owner requested exploration of variant A without changing the approved API. This
 29. **Symmetric positional File writes (2026-12-26, Decisions).** Owner explicitly required write position with default 0, truncate=True, binary=False, and append to call write at the end of the file. These supersede the narrower write/append implementation in Decision 28. There must be one implementation of physical writing. Proposed remaining contract details (not yet accepted): represent end-relative append by position=None, using native append mode rather than a separate size query; append(data, binary=False) delegates to the physical File.write implementation to avoid dispatch to Log.write. Explicit binary mode accepts bytes; text mode accepts str. Preserve namespace invalidation and native write safety. Need confirm end-position representation and the related mode contract before changing production. The intermediate implementation ed15022 still has separate append and old write signatures; it is not the accepted final contract and has not been verified or merged.
 
 30. **EOF position and explicit binary mode (2026-12-26, Decisions).** Owner explicitly approved `File.write(data, binary=False, position=0, truncate=True)`, where position=None means EOF, and `File.append(data, binary=False)` delegates to `File.write(self, data, binary=binary, position=None, truncate=False)`. Use native append mode for EOF, not a separate file-size query. Text mode accepts str and binary mode accepts bytes. Truncate after writing at the selected position, preserving the prefix and preserving the suffix when truncate=False. File owns physical writes and retains no handles or synchronization. Directory.write signature remains unchanged; its existing bytes callers remain supported. Log.write retains its record API and calls inherited append. Preserve native invalidation, path safety, and prior capabilities; no File iterator. Source streaming integration remains open.
+
+31. **Uniform return type (2026-12-26, Decisions).** Owner explicitly confirmed that every successful `a.stream(...)` invocation returns an `a.Stream`, regardless of source or options. The unresolved question concerns the elements yielded by that Stream, not its return type. No alternative return types or source-specific iterator API. This confirms Decision 14 without settling its outstanding defaults or element representation.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
