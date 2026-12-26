@@ -99,7 +99,6 @@ class DataManager(Singleton):
 
 				if once or is_removed:
 					stream.end()
-					cls._retire_stream(reference)
 			except Exception as error:
 				stream.end(error)
 				cls._retire_stream(reference)

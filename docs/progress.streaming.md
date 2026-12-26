@@ -2,7 +2,7 @@
 
 Owner approved the Roadmap on 2026-12-25. Each completed stage is merged before the next PR.
 
-1. [ ] Replace Stream with the four-method passive channel, migrate File, Log and affected Core consumers, verify native tests and merge.
+1. [x] Replace Stream with the four-method passive channel, migrate File, Log and affected Core consumers, verify native tests and merge.
 2. [ ] DataManager and Resource observation ownership, weak references and delivery. Merge separately.
 3. [ ] Tracker, O and View. Merge separately.
 4. [ ] HTTP, MCP and Socket. Merge separately.
@@ -24,3 +24,5 @@ Automatic Codex review on a38e1cc reported two P2 findings (partial trailing UTF
 2026-12-26: Decisions 31–32 confirm a.stream always returns Stream and values=True by default. Implemented the File source, including weak-reference registration in the existing DataManager map, independent byte offsets, finite delivery and change mode. Preserve legacy callback registration for subsequent consumer migrations. Iteration base 47aaba8db2b6b976f2bd51d5a21911ea19c21904. Native tests and merge still pending.
 
 Native run 51924860905 failed the final cancellation/collection assertion in both Python versions. First consumer retirement and shared live delivery reached successfully. Adjusted test to release the canceled Task and permit collection; fixed pre-registration weak-reference admission edge. No additional Codex review.
+
+Stage 1 completed: PR #100 merged at 91da0f92d77a2f7fa1e316f82bcc91b5ca9b0a8b; native CI 51925032233 passed 320 methods on each of Python 3.11 and 3.13. Stage 2 starts from that merge in streaming-resources. First compatible simplification removes redundant retirement after normal finite completion or terminal file removal, which already has no registration or has been unregistered by Resource respectively. Native regression extends existing stream modes to check deletion and exhaustion of both values and changes consumers. Iteration base 08407e7fbfe1980c455c4103e468c69b7d8d49a5. Stage 2 remains open. The permanent elimination of legacy callback registrations requires agreement on the migration boundary and exact method contracts; Tracker and View still depend on synchronous Resource callbacks. No new public API or production class authorized in this iteration.

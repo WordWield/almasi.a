@@ -91,6 +91,15 @@ class TestStreamResource(a.Tester):
 			file.append(b'def', binary=True)
 			assert await asyncio.wait_for(anext(iterator), 5) == {file.get_path(): a.DataManager.CHANGED}
 
+			async with aclosing(aiter(a.stream(file))) as values:
+				assert await asyncio.wait_for(anext(values), 5) == b'abcdef'
+				os.remove(file.get_path())
+				assert await asyncio.wait_for(anext(iterator), 5) == {file.get_path(): a.DataManager.REMOVED}
+
+				for consumer in (iterator, values):
+					with TestCase().assertRaises(StopAsyncIteration):
+						await asyncio.wait_for(anext(consumer), 5)
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
