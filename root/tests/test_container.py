@@ -106,7 +106,7 @@ asyncio.run(main())
 			assert found.id == identifier and found.name == name
 
 			acquired = a.Container(name, cls._IMAGE)
-			await acquired.start()
+			acquired_future = await acquired.start()
 			assert acquired.id == identifier
 
 			result = await found.execute(
@@ -161,6 +161,8 @@ asyncio.run(main())
 				stopped = await a.Container.get(name, labels={'owner': name})
 				assert stopped.id == identifier
 
+			await lifetime_future.aget_result(timeout=10)
+			await acquired_future.aget_result(timeout=10)
 			with patch.object(docker, 'from_env', side_effect=AssertionError('Stopped handle contacted Engine')):
 				assert await stopped.stop() is None
 				assert await stopped.stop() is None
@@ -202,6 +204,7 @@ asyncio.run(main())
 				assert await discovered.stop() is None
 				with closing(docker.from_env()) as client:
 					assert not client.api.inspect_container(replacement.id)['State']['Running']
+				await replacement_future.aget_result(timeout=10)
 				with patch.object(docker, 'from_env', side_effect=AssertionError('Repeated stop contacted Engine')):
 					assert await discovered.stop() is None
 			finally:
