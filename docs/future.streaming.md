@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–21 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–23 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -351,7 +351,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 2 | Element type declaration, default, runtime validation and value ownership | Accepted: A |
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
-| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–20; public Stream API accepted; exception-class boundary and private synchronization contracts open |
+| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–23; public Stream API and exception-class boundary accepted; private synchronization and consumer-abandonment contracts open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Pending |
