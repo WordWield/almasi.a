@@ -21,7 +21,7 @@ from almasi import a
 class Container(a.PersistentLifecycle):
 
 	_AUTO_REMOVE_ERROR = 'Automatic removal cannot guarantee volume preservation'  # Explain unsafe removal.
-	_POLL_INTERVAL     = 1  # Observe native termination in seconds.
+	_POLL_INTERVAL     = 1  # Observe native health and termination in seconds.
 
 	__thread__                = '_thread'  # Independent execution destination.
 	__thread_daemon__         = True       # Preserve independent native execution.
@@ -56,9 +56,9 @@ class Container(a.PersistentLifecycle):
 	async def __create__(self):
 		await a.run_in_thread(self._create)
 
-	# Activate or acquire an existing native instance.
+	# Activate or acquire an existing native instance and await native health.
 	# ----------------------------------------------------------------------
-	def __start__(self):
+	async def __start__(self):
 		with closing(docker.from_env()) as client:
 			native = self._get_native(client.containers, self._id or self._name, self._options.get('labels'))
 			if native is not None:
@@ -68,23 +68,24 @@ class Container(a.PersistentLifecycle):
 					native.reload()
 
 				if native.attrs['State']['Running']:
-					self._generation = native.attrs['State']['StartedAt']
+					state            = native.attrs['State']
+					self._generation = state['StartedAt']
 				else:
 					raise RuntimeError('Container is not running')
 			else:
 				raise RuntimeError('Container does not exist')
 
+		while state is not None and state.get('Health', {}).get('Status') == 'starting':
+			await a.sleep(self._POLL_INTERVAL)
+			state = self._get_state()
+
+		if state is None or state.get('Health', {}).get('Status', 'healthy') != 'healthy':
+			raise RuntimeError('Container changed or failed before readiness')
+
 	# Observe the acquired execution without following a replacement.
 	# ----------------------------------------------------------------------
 	async def __serve__(self):
-		while True:
-			with closing(docker.from_env()) as client:
-				native = self._get_native(client.containers, self._id)
-				state  = native.attrs['State'] if native is not None else None
-
-			if state is None or not state['Running'] or state['StartedAt'] != self._generation:
-				break
-
+		while self._get_state() is not None:
 			await a.sleep(self._POLL_INTERVAL)
 
 		self._generation = None
@@ -149,6 +150,16 @@ class Container(a.PersistentLifecycle):
 				self._id = client.containers.create(self._image, name=self._name, **self._options).id
 		else:
 			raise ValueError('Invalid container creation')
+
+	# Observe only the originally acquired native execution.
+	# ----------------------------------------------------------------------
+	def _get_state(self):
+		with closing(docker.from_env()) as client:
+			native = self._get_native(client.containers, self._id)
+			state  = native.attrs['State'] if native is not None else None
+			result = state if state is not None and state['Running'] and state['StartedAt'] == self._generation else None
+
+		return result
 
 	# Release execution or existence by immutable native identity.
 	# ----------------------------------------------------------------------

@@ -97,7 +97,7 @@ asyncio.run(main())
 
 			with closing(docker.from_env()) as client:
 				state = client.api.inspect_container(identifier)['State']
-				assert state['Running']
+				assert state['Running'] and state['Health']['Status'] == 'healthy'
 			assert await container.start() is lifetime_future
 
 			found = await a.Container.get(name, labels={'owner': name})
