@@ -677,6 +677,8 @@ Owner requested exploration of variant A without changing the approved API. This
 
 39. **Resource owns its identity membership (2026-12-26, Decisions).** Owner explicitly rejected DataManager.set_observed_ids(resource, ids): managing Resource IDs belongs to Resource itself, not DataManager. If a new membership method is necessary, it belongs to Resource (update_ids suggested by the owner; exact signature and semantics not yet accepted). Tracker discovers dependencies; DataManager manages physical observation and delivery, not Resource membership decisions. Reuse existing operations where possible; no duplicate ownership or extra registry. Preserve Decision 38 and shared physical observation retirement. No production implementation authorized by this clarification.
 
+40. **Eliminate the public subscription entry points (2026-12-26, Decisions).** Owner explicitly approved removal of public subscribe/unsubscribe from Resource and DataManager, with a.stream() as the sole public entry point for observation. No public manual retirement API, compatibility alias or second registration registry. Resource retains ownership of ID membership; source adapters retain physical observation, and Tracker retains dependency discovery. This approves the removal, not an otherwise unapproved method signature or altered View/Reloadable delivery contract. Preserve consumer-owned weak Stream lifetime and Decisions 33–39.
+
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
 ### Roadmap
