@@ -10,6 +10,7 @@
 # ==============================================================================
 
 import asyncio
+import gc
 import os
 import shutil
 import tempfile
@@ -78,8 +79,10 @@ class TestResourceSubscriptions(a.Tester):
 		entry = cls._observations.pop(resource, None)
 		if entry is not None:
 			consumer_thread, consumer_future = entry
-			consumer_future.cancel()
+			consumer_future.cancel(asyncio.CancelledError())
 			consumer_thread.stop()
+			del entry, consumer_future
+			gc.collect()
 
 	# Let already queued delivery and consumer resumption complete.
 	# ----------------------------------------------------------------------
