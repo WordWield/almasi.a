@@ -6,7 +6,7 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Record filtering, timestamp selection and reversible line encoding.
-# Delegates: Byte storage, identity and subscription to Stream.
+# Delegates: Text storage, identity and subscription to File.
 # ==============================================================================
 
 import json
@@ -14,10 +14,10 @@ from math   import isfinite
 from time   import time
 from typing import Callable
 
-from .stream import Stream
+from .file import File
 
 
-class Log(Stream):
+class Log(File):
 
 	filter: Callable[[str], str] | None = None  # Transform records before storage.
 
@@ -34,8 +34,18 @@ class Log(Stream):
 		if position is None or (type(position) in (int, float) and isfinite(position)):
 			result = []
 
-			for line in super().read().split(b'\n')[:-1]:
-				timestamp, text = line.split(b'\t', 1)
+			try:
+				data = super().read()
+			except UnicodeDecodeError as error:
+				end = error.object.rfind(b'\n') + 1
+
+				if error.start >= end:
+					data = error.object[:end].decode(error.encoding)
+				else:
+					raise
+
+			for line in data.split('\n')[:-1]:
+				timestamp, text = line.split('\t', 1)
 				timestamp       = float(timestamp)
 
 				if position is None or timestamp >= position:
@@ -57,7 +67,7 @@ class Log(Stream):
 
 			if isinstance(data, str):
 				record = f'{time()}\t{json.dumps(data, ensure_ascii=False)}\n'
-				super().write(record.encode('utf-8'))
+				super().append(record)
 			else:
 				raise TypeError('Log filter must return a string')
 		else:

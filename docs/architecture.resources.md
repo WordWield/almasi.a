@@ -9,12 +9,12 @@ Observation is independent of data access. A Resource is a set of observed data 
 | Component | Responsibility |
 | --- | --- |
 | a.Resource | Observed identity set, one callback, membership and observation lifetime |
-| a.DataManager | One active Resource list, dispatch and tracking lifecycle fan-out |
+| a.DataManager | One active Resource mapping, stream delivery, dispatch and tracking lifecycle fan-out |
 | a.services.FileManager | Physical filesystem observation and matching |
 | a.services.Tracker | Scoped read/write identity collection |
 | a.installers.FileReadTracking | Temporary file-read instrumentation |
 | a.File / a.Directory | Data access and namespace identity |
-| a.Stream / a.Log | Named byte storage / timestamped text records |
+| a.Stream / a.Log | Passive typed channel / timestamped text records |
 | a.ChangeQueue | Independent batching; see [contract](architecture.change_queue.md) |
 
 O supplies its own ObjectManager and ObjectChangeQueue; Core does not import O. Loaded direct DataManager subclasses participate through the same base contract. No additional source registry is required.
@@ -30,7 +30,7 @@ Import with `from almasi import a`. Core automatically calls `a.start()` on impo
 - `unsubscribe() -> None`: release the callback and registration, idempotently. It does not erase the identity set or wait for a callback already in progress.
 - `receive_updates(changes) -> None`: framework delivery method, receiving a nonempty mapping of identities to `a.DataManager.ADDED` ('added'), `REMOVED` ('removed') or `CHANGED` ('changed'). ADDED includes an ID, REMOVED excludes it, CHANGED preserves membership. If the resulting set is empty, unsubscribe before the final callback. The callback receives the mapping after membership is updated.
 
-Independent Resources may observe the same identity. They have independent callback lifetimes. Physical observation is released when no remaining Resource needs an ID. Active registration holds a strong reference; callers must unsubscribe when finished. There are no subscription IDs, generic Writable, generic Resource[T], or a.resources namespace in the new contract.
+Independent Resources may observe the same identity. They have independent callback lifetimes. Physical observation is released when no remaining Resource needs an ID. Legacy callback registration holds a strong Resource reference; callers must unsubscribe when finished. Stream registrations use weak Stream keys and strong Resource values in the same mapping. There are no subscription IDs, generic Writable, generic Resource[T], or a.resources namespace in the new contract.
 
 Initial delivery is synchronous in the subscribing caller. Native filesystem callbacks run on FileManager's event loop. Source notification batches may coalesce or repeat; callbacks reread the owning data source. There is no per-write delivery guarantee or atomic read-to-subscription boundary. Do not block the observer. Resource logs and suppresses Exception raised by its callback, including initial delivery, without undoing membership changes or retrying the callback. Other Resource errors propagate. Concurrent subscription changes are not serialized: a last-unsubscribe racing with a new subscription for the same ID can stop physical observation despite a remaining registration. This limitation is explicitly deferred by the owner.
 
@@ -49,7 +49,7 @@ File and Directory inherit FilesystemItem, not Resource. A carrier's get_path() 
 Physical access and format interpretation are separate operations. See the
 [File access and View contract](future.view.md) for signatures, examples and
 lifecycle constraints. Namespace attributes still expose interpreted ordinary
-objects and live Stream/Log carriers. Native mutations invalidate affected
+objects and live File/Log carriers for .stream/.log formats. Native mutations invalidate affected
 namespace bindings; external edits do not guarantee refresh of ordinary cached
 attributes. Use a View to observe the current effective namespace.
 
@@ -96,81 +96,98 @@ If successful collection changes dependencies, Tracker unsubscribes, replaces th
 
 FileReadTracking installs temporary properties for cached data-file namespace attributes and intercepts cold namespace access and explicit File.read() and File.load() calls. Semantic loading of executable Python components (.py) is excluded, for both cached and cold namespace access; explicit raw reads of Python source are tracked. Explicit File.subscribe(callback) and path-based Resource observation remain available for Python files. Last scope exit restores the native methods and removes installed properties. Inactive reads avoid persistent tracking descriptors. FileManager implements read tracking; filesystem write tracking is not implemented. O write tracking must collect successful local commits in the originating execution context, not remote invalidations or aborted writes; its full verification belongs to O. Handling writes committed before a subsequently failed scope remains unresolved. Computed value caching and MCP read integration are not responsibilities of Tracker.
 
-## Stream and Log
+## Stream, File and Log
 
-Stream inherits File; Log inherits Stream. Neither is a Resource. Their physical
-paths are their only observed IDs. Use `directory.touch('output.stream')` or
-`lib.touch('output.log')` to create or reopen a file in its owning namespace.
-Touch does not truncate existing content. Namespace access returns the live file
-object for these two formats; ordinary files still return their values.
+`a.Stream(element_type=bytes)` is a passive, unbounded typed channel, independent of
+filesystem identity. All operations for one Stream must run in the same event loop
+(thread-safe delivery from external producers belongs to the source boundary).
+Construction accepts a runtime type. `stream(value)` admits a matching value by
+reference and returns None; it does not block or start execution. Wrong element
+types raise TypeError, and writes after completion raise RuntimeError. Do not
+mutate admitted mutable values while delivery is outstanding.
 
-`Stream.write(data: bytes)` appends bytes. `Stream.read(position=None, length=None)`
-reads from an absolute byte offset (None means zero) to EOF or a maximum length.
-There is no retention limit, EOF state, cursor or temporary file. Empty writes
-do not change the file.
-
-`aiter(stream)` creates a fresh asynchronous iterator of bytes starting at offset
-zero, delivering existing bytes and then waiting for appended bytes. Each iterator
-owns its read handle and observation; close it with `await iterator.aclose()` or
-`contextlib.aclosing` when finished. Cancellation while waiting releases both.
-Current EOF is not termination. A bounded one-second recheck preserves progress
-if physical observation misses a write. Multiple readers are independent; `Log`
-inherits the same raw-byte iteration contract. No additional Stream abstraction
-or explicit ABC inheritance is required: `Stream` implements `AsyncIterable`
-through Python's native `__aiter__` protocol.
-
-`Log.write(data: str)` appends one UTF-8 physical line containing a Unix timestamp,
-a tab and a JSON-escaped string terminated by LF. Embedded newlines and backslashes
-round-trip. `Log.read(position=None)` returns a list of (float timestamp, str text)
-tuples in file order; the lower bound is inclusive. Equal timestamps may repeat.
-Timestamps use the wall clock; a backward clock adjustment can produce an older
-timestamp. A trailing incomplete line is not returned. There is no secondary index.
-
-`Log.filter: Callable[[str], str] | None = None` is an optional per-carrier
-callback. Assign it once before writing; each write passes its complete data
-string to the callback before timestamping and serialization. It must return
-str (including an empty string if intended); exceptions and invalid results
-prevent the record from being written. The callback is not persisted and is
-not inherited by independently resolved carriers of the same physical file.
-It does not change read, subscribe or the Stream byte contract. Do not change
-it concurrently with writes. A Log does not assemble lines across writes.
+`async for value in stream` consumes values in FIFO order, exactly once.
+The first advancement claims the sole iteration; any additional iteration raises
+RuntimeError on advancement. An idle consumer waits asynchronously without polling.
+`stream.end(error=None)` completes the channel and returns None. The first accepted
+completion wins; repeated calls are ignored. The error must be None or a BaseException
+instance other than StopIteration or StopAsyncIteration (including subclasses).
+Invalid first completion raises TypeError without closing the channel. Pending values
+are drained before normal exhaustion or the original exception. Stream owns no
+execution or consumer lifetime; the consuming function owns its reference. No
+custom lock, Future, thread or Lifecycle is part of Stream.
 
 ```python
-log = directory.touch('filtered.log')
-log.filter = str.upper
-log.write('example')
-assert log.read()[-1][1] == 'EXAMPLE'
+from almasi import a
+
+async def consume():
+	stream = a.Stream(str)
+	stream('first')
+	stream.end()
+	async for value in stream:
+		assert value == 'first'
 ```
 
+File remains the physical storage carrier; Log inherits File. Neither is a Resource.
+Use `directory.touch('output.stream')` or `lib.touch('output.log')` to reopen or create
+persistent files. Namespace access returns live carriers for these formats.
+
+File.read(binary=False, position=None, length=None) reads text or bytes; position
+and length are nonnegative integers or None. Binary ranges use absolute byte offsets;
+text offsets must start at a valid UTF-8 character boundary and length counts
+characters. The default reads UTF-8 text. File.write(data, binary=False, position=0, truncate=True) writes at an absolute
+byte offset (None means EOF) and truncates the remaining suffix by default.
+Text mode accepts str; binary=True accepts bytes. File.append(data, binary=False)
+delegates to File.write at EOF with truncate=False. Both return None. Invalid
+content raises TypeError; invalid ranges raise ValueError. Text offsets must
+be valid UTF-8 boundaries. Empty appends are no-ops. Each operation opens and
+closes its own handle. Directory.write retains its signature and delegates
+physical writing to File; namespace invalidation remains in Directory.
+
+File has no asynchronous iterator, retained descriptor, polling, lock, queue,
+or platform-specific branch. Use `a.stream(file, once=False, values=True)` for
+streaming; every successful call returns a.Stream. In this stage File (including
+Log as raw physical bytes) is the supported source; other source types raise
+TypeError until their source contracts are migrated. By default, the Stream
+delivers existing bytes and subsequent appended bytes, with an independent
+offset per consumer. With values=False it delivers native change dictionaries,
+including the initial ADDED mapping. With once=True it delivers the initial
+data or mapping and ends without starting an observation. Live calls require
+a running asyncio event loop, and source callbacks schedule delivery in that
+loop. Normal file deletion ends the stream; read failures end it with the
+original exception. Native watcher startup and coalescing limitations above
+also apply to live streams; streams do not promise a record per write.
+The consumer owns the Stream reference; dropping its last strong reference
+retires the corresponding Resource through DataManager's weak-reference key.
+The existing callback API remains for consumers migrated in later stages.
+
 ```python
-stream = directory.touch('output.stream')
-stream.write(b'hello')
-assert stream.read(1, 2) == b'el'
+async for chunk in a.stream(file, once=True):
+	print(chunk)
+```
+
+`Log.write(data: str)` appends a timestamp, tab and JSON-escaped UTF-8 text terminated
+by LF. `Log.read(position=None)` returns (float timestamp, str text) records in file
+order, excluding the trailing incomplete line, including an interrupted UTF-8
+character. Invalid UTF-8 in a complete record still raises. The time bound is inclusive.
+The optional per-carrier `filter` is None or a callable returning str.
+Callback exceptions or invalid return values prevent writing. Assign it before
+writing; it is not persisted or shared with independently resolved carriers.
+Log inherits physical append and uses a textual record API.
+
+```python
+file = directory.touch('output.stream')
+file.append(b'hello', binary=True)
+assert file.read(binary=True, position=1, length=2) == b'el'
 
 log = directory.touch('output.log')
 log.write('first\nsecond')
 assert log.read()[0][1] == 'first\nsecond'
-
-subscription = log.subscribe(print)
-try:
-	log.write('next')
-finally:
-	subscription.unsubscribe()
 ```
 
-FileReadTracking instruments existing File read implementations including Stream
-and Log while tracking is active. Namespace access to a live object alone does
-not record a content read. Explicit reads record its physical path. File observation
-uses the normal FileManager. Stream lazily retains separate read and append
-handles, both owned by the carrier and released with it or on native invalidation.
-Reads are unbuffered, writes are flushed before returning; independent carriers
-see changes to the same file. External replacement or removal of a live file
-requires explicit native invalidation of affected namespace faces before reuse.
-On macOS the existing shared ChangeQueue batches metadata updates by path to
-make writes to open handles visible to native observers; the public subscription
-contract is unchanged. Performance on the runner must be verified separately.
-
-Process exposes stdout/stderr as Logs and state as an ordinary JSON File. See [Process](architecture.process.md).
+Process retains stdout/stderr Logs and an ordinary JSON state File.
+The File source uses the common observation and weak-reference retirement path.
+Other source types, Tracker, View and protocol consumers are subsequent stages.
 
 ## Verification and remaining work
 

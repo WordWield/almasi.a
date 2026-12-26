@@ -140,7 +140,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	PersistentLifecycle = PersistentLifecycle  # Creation and destruction independent of activation.
 	DataManager         = DataManager          # Shared data operations for resource implementations.
 	Resource            = Resource             # Observable resource interface for tracking changes.
-	Stream              = Stream               # Persistent byte stream for incremental reads and writes.
+	Stream              = Stream               # Passive typed channel for one asynchronous consumer.
 	Log                 = Log                  # Persistent log for recording ordered events.
 	FilesystemItem      = FilesystemItem       # Shared filesystem identity and operations for carriers.
 	File                = File                 # File carrier for loading and accessing stored content.
@@ -158,6 +158,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	Timer               = Timer                # Accumulated timing measurements for performance analysis.
 	Progress            = Progress             # Progress reporting for visible operation status.
 
+	stream        = staticmethod(DataManager.stream)     # Stream data through the common observation owner.
 	await_all     = staticmethod(Thread.__await_all__)    # Direct alias for collective execution completion.
 	await_first   = staticmethod(Thread.__await_first__)  # Direct alias for first execution completion.
 	cancel_all    = staticmethod(Thread.__cancel_all__)   # Cancel a group and wait for actual completion.

@@ -1,0 +1,26 @@
+# Streaming implementation progress
+
+Owner approved the Roadmap on 2026-12-25. Each completed stage is merged before the next PR.
+
+1. [ ] Replace Stream with the four-method passive channel, migrate File, Log and affected Core consumers, verify native tests and merge.
+2. [ ] DataManager and Resource observation ownership, weak references and delivery. Merge separately.
+3. [ ] Tracker, O and View. Merge separately.
+4. [ ] HTTP, MCP and Socket. Merge separately.
+
+Stage 1 base: 817b5d693af0914b3deb7296cbef8f5b51d5c426; prior working branch: 6880691ea31256ba611176baf29a9b01d9333c91. No implementation or verification yet.
+
+Stage 1 production implementation: 59d4a2f9b5b782e1c62e0b91473148051bd3a181. Migrated and new native tests: 28044f31cd7bd991cce649f2979e3faf272c9b99. Native verification and merge remain pending. No later stage started.
+
+PR #100 created. Native Core CI for revision a38e1cc62efcdd82de57a5bcbca653f92ad0fccb passed on Python 3.11 and 3.13: 33 classes, 317 methods each (run 51915728479). A follow-up style/symlink/format-contract adjustment requires fresh verification. Automatic Codex review started when PR opened; no discretionary review was requested.
+
+Automatic Codex review on a38e1cc reported two P2 findings (partial trailing UTF-8; unbounded obsolete readiness notifications). Both addressed in this revision; native regression tests added. Merge pending fresh checks and review resolution.
+
+2026-12-26: owner rejected file-local streaming and platform-specific machinery, and approved File.append(data) instead of an append flag. File was restored to its pre-refactor version before this iteration. Implement the simple range read and native append, adapt Log and existing append callers. Iteration start: 694237e293a95e0edc34cbc69e0fa272eeb92038. Stage 1 remains unfinished: the obsolete File iterator tests need the common a.stream(file) integration, and the .stream format ownership still requires a decision. No merge or native verification claimed.
+
+2026-12-26: Decisions 29–30 replace the intermediate write/append implementation with a single positional File.write, explicit binary mode, and append delegation. Iteration start: 50fa930217d15c93573e0dfc5cc49cf6810a169d. Directory.write retains its signature; binary callers adapted and positional-write tests added. Stage 1 remains open pending source streaming integration and native verification.
+
+2026-12-26: Master advanced to 613afddc9ca527cfcacc5a5ad0d3ecc0a614039b with documentation-only changes. Preserve its no-imports document and the working branch counter. Latest observed failed native run 51921042336 fails the retired File iteration contract. The common source stream is still missing; do not remove coverage or merge a broken contract. Owner explicitly declined additional Codex review. PRs #74 and #87 closed without merge at owner direction; their branches remain.
+
+2026-12-26: Decisions 31–32 confirm a.stream always returns Stream and values=True by default. Implemented the File source, including weak-reference registration in the existing DataManager map, independent byte offsets, finite delivery and change mode. Preserve legacy callback registration for subsequent consumer migrations. Iteration base 47aaba8db2b6b976f2bd51d5a21911ea19c21904. Native tests and merge still pending.
+
+Native run 51924860905 failed the final cancellation/collection assertion in both Python versions. First consumer retirement and shared live delivery reached successfully. Adjusted test to release the canceled Task and permit collection; fixed pre-registration weak-reference admission edge. No additional Codex review.

@@ -10,15 +10,16 @@
 # ==============================================================================
 
 import asyncio
+import gc
 import os
 import tempfile
 
-from collections.abc    import AsyncIterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib        import aclosing
 from queue import Queue
 from time import monotonic, sleep
 from unittest import TestCase
+from weakref import ref
 
 from almasi import a
 
@@ -29,41 +30,66 @@ class TestStreamResource(a.Tester):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Verify independent iteration, appended bytes and cancellation while idle.
+	# Verify independent streams, appended bytes and retirement of each consumer.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def _read_async(stream):
-		assert isinstance(stream, AsyncIterable)
-		stream.write(b'abc')
+	async def _read_async(file):
+		file.append(b'abc', binary=True)
+		left  = a.stream(file)
+		right = a.stream(file)
 
-		async with aclosing(aiter(stream)) as first, aclosing(aiter(stream)) as second:
+		assert isinstance(left, a.Stream)
+		assert not hasattr(file, '__aiter__')
+
+		async with aclosing(aiter(left)) as first, aclosing(aiter(right)) as second:
 			assert await asyncio.wait_for(anext(first), 5) == b'abc'
 			assert await asyncio.wait_for(anext(second), 5) == b'abc'
 
-			pending = asyncio.create_task(anext(first))
+			# Native watcher registration is asynchronous.
+			await asyncio.sleep(0.5)
+			file.append(b'def', binary=True)
+			assert await asyncio.wait_for(anext(first), 5) == b'def'
+			assert await asyncio.wait_for(anext(second), 5) == b'def'
 
-			try:
-				await asyncio.sleep(0)
-				assert not pending.done()
-				stream.write(b'def')
-				assert await asyncio.wait_for(pending, 5) == b'def'
-				assert await asyncio.wait_for(anext(second), 5) == b'def'
-			finally:
-				if not pending.done():
-					pending.cancel()
-					await asyncio.gather(pending, return_exceptions=True)
+			await first.aclose()
+			reference = ref(left)
+			del left
+			assert reference() is None
 
-			pending = asyncio.create_task(anext(first))
+			file.append(b'ghi', binary=True)
+			assert await asyncio.wait_for(anext(second), 5) == b'ghi'
 
-			try:
-				await asyncio.sleep(0)
-				assert not pending.done()
-			finally:
-				pending.cancel()
-				await asyncio.gather(pending, return_exceptions=True)
-
+			pending = asyncio.create_task(anext(second))
+			await asyncio.sleep(0)
+			assert not pending.done()
+			pending.cancel()
+			await asyncio.gather(pending, return_exceptions=True)
 			assert pending.cancelled()
-			assert first.ag_frame is None
+			del pending
+
+		reference = ref(right)
+		del right
+		await asyncio.sleep(0)
+		gc.collect()
+		assert reference() is None
+
+	# Verify both one-shot representations and the ordinary change stream.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _read_modes(file):
+		file.append(b'abc', binary=True)
+		assert [value async for value in a.stream(file, once=True)] == [b'abc']
+
+		initial = {file.get_path(): a.DataManager.ADDED}
+		assert [value async for value in a.stream(file, once=True, values=False)] == [initial]
+
+		stream = a.stream(file, values=False)
+
+		async with aclosing(aiter(stream)) as iterator:
+			assert await asyncio.wait_for(anext(iterator), 5) == initial
+			await asyncio.sleep(0.5)
+			file.append(b'def', binary=True)
+			assert await asyncio.wait_for(anext(iterator), 5) == {file.get_path(): a.DataManager.CHANGED}
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -79,17 +105,17 @@ class TestStreamResource(a.Tester):
 
 			assert isinstance(stream, a.File)
 			assert not isinstance(stream, a.Resource)
-			assert stream.read() == b''
-			stream.write(b'abc')
-			directory.data.write(b'def')
+			assert stream.read(binary=True) == b''
+			stream.append(b'abc', binary=True)
+			directory.data.append(b'def', binary=True)
 
-			assert stream.read() == b'abcdef'
-			assert stream.read(2, 3) == b'cde'
-			assert stream.read(100) == b''
+			assert stream.read(binary=True) == b'abcdef'
+			assert stream.read(binary=True, position=2, length=3) == b'cde'
+			assert stream.read(binary=True, position=100) == b''
 			assert directory.read('data.stream', binary=True) == b'abcdef'
 			assert directory.load('data.stream') == b'abcdef'
-			assert directory.touch('data.stream').read() == b'abcdef'
-			assert isinstance(directory.data, a.Stream)
+			assert directory.touch('data.stream').read(binary=True) == b'abcdef'
+			assert isinstance(directory.data, a.File)
 
 	# Follow a real native stream through the standard asynchronous protocol.
 	# ----------------------------------------------------------------------
@@ -100,7 +126,35 @@ class TestStreamResource(a.Tester):
 			asyncio.run(cls._read_async(stream))
 			stream.invalidate()
 
-	# Reject malformed coordinates and nonbinary writes.
+	# Verify initial bytes, finite exhaustion and live change delivery.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_stream_modes(cls):
+		with tempfile.TemporaryDirectory() as root:
+			file = a.Directory(a, root, 'stream_test').touch('data.stream')
+			asyncio.run(cls._read_modes(file))
+
+	# Verify positional replacement, suffix preservation and native EOF writes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_writes(cls):
+		with tempfile.TemporaryDirectory() as root:
+			file = a.Directory(a, root, 'stream_test').touch('data.stream')
+			file.write(b'abcdef', binary=True)
+			file.write(b'XY', binary=True, position=2, truncate=False)
+			assert file.read(binary=True) == b'abXYef'
+			file.write(b'Z', binary=True, position=3)
+			assert file.read(binary=True) == b'abXZ'
+			file.append(b'!', binary=True)
+			file.write(b'?', binary=True, position=None)
+			assert file.read(binary=True) == b'abXZ!?'
+			file.write('éa')
+			file.write('x', position=2, truncate=False)
+			assert file.read() == 'éx'
+			file.write('')
+			assert file.read() == ''
+
+	# Reject malformed coordinates and invalid content.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_invalid_ranges(cls):
@@ -109,12 +163,12 @@ class TestStreamResource(a.Tester):
 
 			for position, length in ((-1, None), (0, -1), ('1', None), (True, None), (0, 1.5)):
 				with TestCase().assertRaises(ValueError):
-					stream.read(position, length)
+					stream.read(binary=True, position=position, length=length)
 
 			with TestCase().assertRaises(TypeError):
-				stream.write('not bytes')
+				stream.append(123)
 
-			assert stream.read() == b''
+			assert stream.read(binary=True) == b''
 
 	# Retain the actual file independently of its Python carrier.
 	# ----------------------------------------------------------------------
@@ -124,10 +178,10 @@ class TestStreamResource(a.Tester):
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
 			path      = stream.get_path()
-			stream.write(b'abc')
+			stream.append(b'abc', binary=True)
 			del stream
 			assert os.path.isfile(path)
-			assert a.Directory(a, root, 'reopened').data.read() == b'abc'
+			assert a.Directory(a, root, 'reopened').data.read(binary=True) == b'abc'
 
 	# Verify two independent subscriptions on the same physical file.
 	# ----------------------------------------------------------------------
@@ -145,7 +199,7 @@ class TestStreamResource(a.Tester):
 			try:
 				assert left.get(timeout=2) == right.get(timeout=2) == {path: a.DataManager.ADDED}
 				sleep(0.5)
-				stream.write(b'abc')
+				stream.append(b'abc', binary=True)
 
 				for events in (left, right):
 					deadline = monotonic() + 5
@@ -153,9 +207,9 @@ class TestStreamResource(a.Tester):
 						assert monotonic() <= deadline
 
 				first.unsubscribe()
-				stream.write(b'def')
+				stream.append(b'def', binary=True)
 				assert right.get(timeout=5) == {path: a.DataManager.CHANGED}
-				assert stream.read() == b'abcdef'
+				assert stream.read(binary=True) == b'abcdef'
 			finally:
 				first.unsubscribe()
 				second.unsubscribe()
@@ -167,16 +221,16 @@ class TestStreamResource(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
 			data   = bytes(range(256)) * 4096
-			stream.write(data)
+			stream.append(data, binary=True)
 
 			with ThreadPoolExecutor(max_workers=3) as pool:
-				futures = [pool.submit(stream.read, 1, 1024) for _ in range(30)]
-				stream.write(data)
+				futures = [pool.submit(stream.read, True, 1, 1024) for _ in range(30)]
+				stream.append(data, binary=True)
 
 				for future in futures:
 					assert future.result() == data[1:1025]
 
-			assert stream.read(len(data)) == data
+			assert stream.read(binary=True, position=len(data)) == data
 
 	# Observe writes from separate carriers without stale buffered reads.
 	# ----------------------------------------------------------------------
@@ -186,17 +240,17 @@ class TestStreamResource(a.Tester):
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
 			other     = a.Directory(a, root, 'reopened').data
-			stream.write(b'abc')
-			assert other.read(0, 3) == b'abc'
-			other.write(b'def')
-			assert stream.read() == b'abcdef'
-			assert other.read(0, 6) == b'abcdef'
+			stream.append(b'abc', binary=True)
+			assert other.read(binary=True, position=0, length=3) == b'abc'
+			other.append(b'def', binary=True)
+			assert stream.read(binary=True) == b'abcdef'
+			assert other.read(binary=True, position=0, length=6) == b'abcdef'
 
 			with open(stream.get_path(), 'r+b') as file:
 				file.write(b'xyz')
 
-			assert other.read(0, 3) == b'xyz'
-			assert stream.read() == b'xyzdef'
+			assert other.read(binary=True, position=0, length=3) == b'xyz'
+			assert stream.read(binary=True) == b'xyzdef'
 
 	# Reopen a retained carrier after native invalidation of its file identity.
 	# ----------------------------------------------------------------------
@@ -205,14 +259,14 @@ class TestStreamResource(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
-			stream.write(b'old')
-			assert stream.read() == b'old'
+			stream.append(b'old', binary=True)
+			assert stream.read(binary=True) == b'old'
 
 			with open(directory.join('replacement'), 'wb') as file:
 				file.write(b'new')
 
 			os.replace(directory.join('replacement'), stream.get_path())
 			directory.invalidate('data.stream')
-			assert stream.read() == b'new'
-			stream.write(b'!')
-			assert directory.data.read() == b'new!'
+			assert stream.read(binary=True) == b'new'
+			stream.append(b'!', binary=True)
+			assert directory.data.read(binary=True) == b'new!'

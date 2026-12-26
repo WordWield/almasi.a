@@ -2,7 +2,7 @@
 # STREAMS PLUGIN
 # ==============================================================================
 # PURPOSE:
-# Resolve named stream and log files to their native file classes.
+# Resolve append-oriented file formats to their native file carriers.
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Format selection for .stream and .log files.
@@ -42,7 +42,7 @@ class Streams(a.Plugin):
 				ext  = os.path.splitext(candidate)[1].lstrip('.')
 
 				if ext in self.EXTENSIONS and os.path.isfile(path):
-					carrier = self.lib.Log if ext == 'log' else self.lib.Stream
+					carrier = self.lib.Log if ext == 'log' else self.lib.File
 					result  = carrier(source_lib, path, f'{parent_route}.{name}')
 					break
 

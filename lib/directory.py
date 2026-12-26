@@ -13,13 +13,15 @@ from fnmatch import fnmatchcase
 
 from .filesystem_item import FilesystemItem
 from .file            import File
-from .stream          import Stream
+from .log             import Log
 from .imports         import Imports
 from .view            import View
 from .module_view     import ModuleView
 
 
 class Directory(FilesystemItem):
+
+	_LIVE_EXTENSIONS = ('.stream', '.log')  # Formats exposed as live file carriers.
 
 	# Weak references keep namespace tracking from extending object lifetimes.
 	__namespace_faces__ = weakref.WeakSet()
@@ -102,7 +104,8 @@ class Directory(FilesystemItem):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _namespace_value(file):
-		return file if isinstance(file, (Stream, Directory)) else file.load()
+		is_live = isinstance(file, Directory) or file.get_extension() in Directory._LIVE_EXTENSIONS
+		return file if is_live else file.load()
 
 	# Discover exact members of each layer, allowing upper layers to shadow names.
 	# ----------------------------------------------------------------------
@@ -410,7 +413,12 @@ class Directory(FilesystemItem):
 		path   = self._destination(name)
 		plugin = self._plugin(name)
 
-		if os.path.splitext(name)[1] in ('.stream', '.log'):
+		if os.path.splitext(name)[1] == '.stream':
+			if isinstance(value, bytes):
+				self.touch(name).append(value, binary=True)
+			else:
+				raise TypeError('Stream file content must be bytes')
+		elif os.path.splitext(name)[1] == '.log':
 			self.touch(name).write(value)
 		else:
 			try:
@@ -488,7 +496,12 @@ class Directory(FilesystemItem):
 
 			if file is not None:
 				if isinstance(file, File):
-					result = file.read() if isinstance(file, Stream) else file.load()
+					if file.get_extension() == '.stream':
+						result = file.read(binary=True)
+					elif isinstance(file, Log):
+						result = file.read()
+					else:
+						result = file.load()
 				else:
 					raise IsADirectoryError(file.get_path())
 			else:
@@ -507,7 +520,7 @@ class Directory(FilesystemItem):
 		file = self.__resolve__(name)
 
 		if isinstance(file, File):
-			result = File.read(file, binary) if isinstance(file, Stream) else file.read(binary)
+			result = File.read(file, binary) if isinstance(file, Log) else file.read(binary)
 		elif file is None and os.path.isfile(path):
 			result = File(self.get_lib(), path, f'{self.get_route()}.{name}').read(binary)
 		else:
@@ -526,17 +539,8 @@ class Directory(FilesystemItem):
 		data : str | bytes  # Physical text or bytes to store.
 	) -> None:
 		path = self._destination(name)
-
-		if isinstance(data, (str, bytes)):
-			binary = isinstance(data, bytes)
-
-			try:
-				with open(path, 'wb' if binary else 'w', encoding=None if binary else 'utf-8', newline=None if binary else '') as target:
-					target.write(data)
-			finally:
-				self._invalidate_children(path)
-		else:
-			raise TypeError('File content must be str or bytes')
+		file = File(self.get_lib(), path, f'{self.get_route()}.{name}')
+		file.write(data, binary=isinstance(data, bytes))
 
 	# Observe the interpreted objects selected by their source.
 	# ----------------------------------------------------------------------
