@@ -3,9 +3,8 @@
 Owner approved the Roadmap on 2026-12-25. Each completed stage is merged before the next PR.
 
 1. [x] Replace Stream with the four-method passive channel, migrate File, Log and affected Core consumers, verify native tests and merge.
-2. [ ] DataManager and Resource observation ownership, weak references and delivery. Merge separately.
-3. [ ] Tracker, O and View. Merge separately.
-4. [ ] HTTP, MCP and Socket. Merge separately.
+2. [ ] DataManager, Resource, Tracker, O and View: one observation/stream registration contract; eliminate legacy callback subscriptions, preserve agreed capabilities, verify native tests and merge coordinated changes.
+3. [ ] HTTP, MCP and Socket. Merge separately.
 
 Stage 1 base: 817b5d693af0914b3deb7296cbef8f5b51d5c426; prior working branch: 6880691ea31256ba611176baf29a9b01d9333c91. No implementation or verification yet.
 
@@ -26,3 +25,5 @@ Automatic Codex review on a38e1cc reported two P2 findings (partial trailing UTF
 Native run 51924860905 failed the final cancellation/collection assertion in both Python versions. First consumer retirement and shared live delivery reached successfully. Adjusted test to release the canceled Task and permit collection; fixed pre-registration weak-reference admission edge. No additional Codex review.
 
 Stage 1 completed: PR #100 merged at 91da0f92d77a2f7fa1e316f82bcc91b5ca9b0a8b; native CI 51925032233 passed 320 methods on each of Python 3.11 and 3.13. Stage 2 starts from that merge in streaming-resources. First compatible simplification removes redundant retirement after normal finite completion or terminal file removal, which already has no registration or has been unregistered by Resource respectively. Native regression extends existing stream modes to check deletion and exhaustion of both values and changes consumers. Iteration base 08407e7fbfe1980c455c4103e468c69b7d8d49a5. Stage 2 remains open. The permanent elimination of legacy callback registrations requires agreement on the migration boundary and exact method contracts; Tracker and View still depend on synchronous Resource callbacks. No new public API or production class authorized in this iteration.
+
+2026-12-26: Owner approved combining former stages 2 and 3 (Decision 33); PR #101 is the working Core PR. No compatibility registry or additional production entity approved. Architecture decisions remain open; no new production changes in this iteration.
