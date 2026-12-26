@@ -71,3 +71,7 @@ Docker integration run 51929965173 with ALMASI_TEST_DOCKER=1 verified the actual
 ## Consumer regression attribution
 
 HTTP job 160558726507 fails a.Stream(http,path,route) against new passive Stream constructor; MCP job 160558739917 fails File.write(b'first') against explicit binary mode, while Onion smoke passed. These are concrete Streaming migration witnesses rather than Lifecycle regressions. Project job 160558748332 fails mock App.__stop__ when validation rejects the URL before App.__start__; actual App.__stop__ guards transports is not None. The test fixture also attempted patching the now-derived read-only startup predicate. Correct fixture without changing real ownership or weakening assertions. Fresh acceptance pending. Bus/App joint checks green.
+
+## Peer merge and fixture verification
+
+Project's corrected test fixture passed both native Python versions in 51931029809 with merged Core and coordinated peer source pins, confirming the specific fixture discrepancy without modifying production. Bus and App requested reviews found no defects; both merged. The review receipts do not explicitly attest every Culture requirement; no further review findings were supplied. No completion of the separate HTTP/MCP streaming migration is inferred.
