@@ -75,3 +75,7 @@ HTTP job 160558726507 fails a.Stream(http,path,route) against new passive Stream
 ## Peer merge and fixture verification
 
 Project's corrected test fixture passed both native Python versions in 51931029809 with merged Core and coordinated peer source pins, confirming the specific fixture discrepancy without modifying production. Bus and App requested reviews found no defects; both merged. The review receipts do not explicitly attest every Culture requirement; no further review findings were supplied. No completion of the separate HTTP/MCP streaming migration is inferred.
+
+## Project merge checkpoint
+
+Project #35 merged at 63192c0 after successful exact-revision native checks and owner review choice. The remaining failed HTTP/MCP checks concern the separately owned Streaming migration. Platform #19 service success with its earlier pin set is not evidence of final full-stack compatibility. The existing runtime run must finish before considering another; the earlier Docker Desktop HTTP 500 remains a historical verified failure, not a diagnosis of the current run.
