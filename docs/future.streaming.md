@@ -6,6 +6,8 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
+**Current design revision (2026-12-25, Voice Decisions):** See Decision 9 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded as the design direction; the terminal and observation-retirement contracts remain open.
+
 ## 1. The dream, not another layer
 
 Almasi seeks an executable alphabet small enough that whole applications emerge from its composition, rather than from manually connecting independent subsystems. O already gives us a single language for state. We want an equally natural language for data in motion.
@@ -575,6 +577,8 @@ Candidate B: a weak-key mapping (Stream to Resource), provided Resource and all 
 7. **Resource–Stream cardinality (2026-12-25, Voice Decisions).** Owner confirmed: every observation `a.Resource` has exactly one associated Stream; not every Stream has a Resource. A generic Stream may transport data without observation (for example, Face audio). Keep observation and transfer as distinct responsibilities. This narrows earlier suggestions of several Streams per Resource; independent observation consumers may require distinct Resources, with physical observation shared by DataManager. It does not change the approved single logical consumer per Stream or require protocol-level broadcast in Core. The deferred URI cardinality decision above remains deferred. Creation, natural ownership, registration, dependency refresh and release ordering are still open; no implementation or API change is approved by this cardinality decision alone.
 
 8. **Observation release invariant (2026-12-25).** Owner requires that successful `stream.stop()`, including when called outside DataManager, releases the associated observation registration and DataManager's strong references so that the Stream and Resource can be collected when no other owners retain them. Release physical watchers only when no other active observation requires them. Do not depend on garbage collection to initiate cleanup. Exact implementation and lifecycle ownership remain open.
+
+9. **Passive Stream (2026-12-25, Voice Decisions).** The owner agreed with removing Lifecycle from the proposed universal Stream because it provides no useful work for this passive channel. Stream accepts values through `__call__` and delivers them through `__aiter__`, using the already accepted unbounded deque where buffering is needed. No independent execution, start operation, or Lifetime Future is required by the channel itself. A wakeup Future is not a Lifetime Future. This revises the previous inheritance direction, not the existing file-backed production implementation. Preserve the observation-release and collectability objective of Decision 8; the previous stop-specific contract must be reconsidered before implementation. Reference-based retirement, physical observation cleanup, and the exact end-of-data signal (including the proposed zero-argument call) remain open, not accepted API changes.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
