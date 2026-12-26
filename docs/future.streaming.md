@@ -513,6 +513,21 @@ MCP compatibility is conditional but feasible. Current [Protocol](https://github
 
 Candidate: one Stream per active exact URI, owned by MCP Protocol, forwarding native invalidations to SDK.publish_resource_change(uri). The SDK continues wire fan-out. Disconnect one of two listeners: keep Stream alive; last listener leaves: Protocol awaits Stream.stop(), retires its consumer/publication execution and releases URI entry, DataManager unregisters observation and unused physical watchers. External Stream stop while interests remain must retire the matching observation generation and publication execution; define failure/recovery policy rather than leaving stale live entries. Do not wait for a cleanup path requiring the lock held by the stopping caller. Preserve strict checked invocation, URI spelling/argument identity, shared SDK interests, generation checks and shutdown order. Existing remote MCP subscriptions remain unsupported. The listener count cannot be eliminated solely by introducing Stream; use authoritative SDK membership if available or retain count. No implementation, tests, benchmark or exact final API approved.
 
+### Owner-confirmed invariants and boolean source semantics (2026-12-25)
+
+Preserve existing public APIs except explicitly agreed changes, and preserve performance. These are migration invariants, not optional tradeoffs. If any necessary decision or knowledge gap remains, enter Decisions rather than assume a contract or proceed with implementation. Performance must be verified against equivalent native workloads; no numeric regression tolerance has been approved.
+
+| Coordinate | Selection |
+| --- | --- |
+| Tracking | r / w / rw |
+| Lifetime | once / ever, determined by what is passed to .stream() |
+| Scope | self / contents, determined by what is passed to .stream() |
+| Representation | values / changes, determined by what is passed to .stream() |
+
+Owner clarification: every such determination must be expressed in code as explicit boolean predicates and if branches. The last three coordinates are derived from the supplied source, not automatically additional public mode parameters. Prefer one shared implementation with independent boolean conditions (conceptual names: is_continuous, includes_contents, emits_changes; tracking can use tracks_reads and tracks_writes). Do not create separate classes, a Cartesian matrix of implementations, dispatch machinery, or redundant stored state to represent combinations. Evaluate source properties at the appropriate boundary, not repeatedly in the per-element hot path without necessity. Exact predicates, source forms, public signature and ownership of each branch still require decisions; no implementation approved.
+
+**Question 5 continuation (open):** The same callable may be needed for bounded dependency discovery during one invocation and continuing observation of the dependencies for an MCP resource. Candidate A (recommended): a supplied callable describes ongoing observation of its discovered dependencies, with discovery/refresh on actual invocations; a finite execution needs a distinguishable source form. Candidate B: a supplied callable describes only one bounded tracked execution; ongoing observation needs a distinguishable source form. Neither implies automatically rerunning methods with side effects, or executing an MCP operation twice. Choose the semantic mapping before defining the concrete source forms and boolean predicates. The existing agenda covers this under Questions 5–7; no additional question count or API is approved here.
+
 ### Accepted decisions during this session
 
 1. **Single logical consumer per Stream (2026-12-25).** The owner approved Alternative A. A source creates independent streams for independent consumers. No generic broadcast, competing-consumer semantics, per-reader retention or stream subscriber registry. Preserve independent readers of the same file and shared physical observation by Resource. MCP can retain one logical native stream per URI and use its existing SDK fan-out. This establishes reader cardinality, not the complete lifecycle, restart, or buffering contract.
