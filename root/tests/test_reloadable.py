@@ -24,7 +24,10 @@ class TestReloadable(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _change(cls, path):
+		worker_thread = a.DataManager.get_thread()
+		worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
 		a.services.FileManager.receive_updates({(Change.modified, path)})
+		worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
 
 	# ==========================================================================
 	# PUBLIC METHODS
@@ -44,12 +47,12 @@ class TestReloadable(a.Tester):
 				)
 
 			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				service = directory.Counter
 				service.initialize()
 				assert service.read() == 6
 				seen         = []
-				subscription = type(service)._self_reload_resource
+				subscription = type(service)._self_reload_future
 				type(service).__on_reload__(seen.append)
 
 				with open(file_path, 'w', encoding='utf-8') as stream:
@@ -60,10 +63,10 @@ class TestReloadable(a.Tester):
 					)
 				previous = type(service)
 				cls._change(file_path)
-				assert previous._self_reload_resource is None
+				assert previous._self_reload_future is None
 				assert service.read() == 7
 				assert directory.Counter is service
-				assert type(service)._self_reload_resource is subscription
+				assert type(service)._self_reload_future is subscription
 				assert seen == [service]
 
 				with open(file_path, 'w', encoding='utf-8') as stream:
@@ -75,12 +78,12 @@ class TestReloadable(a.Tester):
 				cls._change(file_path)
 				assert service.read() == 8
 				assert directory.Counter is service
-				assert type(service)._self_reload_resource is subscription
+				assert type(service)._self_reload_future is subscription
 				assert seen == [service, service]
 
-				assert subscription.observed_ids == {file_path}
-				subscription.unsubscribe()
-				assert subscription.callback is None
+				assert not subscription.is_done()
+				subscription.cancel()
+				assert subscription.is_done()
 				del type(service).__reload_callback__
 
 	# Load and observe a singleton without invoking its constructor a second time.
@@ -99,7 +102,7 @@ class TestReloadable(a.Tester):
 
 			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				service = directory.Counter
 				try:
 					assert service.calls == 1
@@ -115,7 +118,7 @@ class TestReloadable(a.Tester):
 					assert service.version == 2
 					assert service.calls == 1
 				finally:
-					type(service)._self_reload_resource.unsubscribe()
+					type(service)._self_reload_future.cancel()
 
 	# Report initialized instances and retain class-specific listeners after reload.
 	# ----------------------------------------------------------------------
@@ -127,10 +130,10 @@ class TestReloadable(a.Tester):
 				stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tpass\n')
 
 			directory = a.Directory(a, path, 'almasi.' + os.path.basename(path))
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				handler = directory.Handler
 				seen         = []
-				subscription = handler._self_reload_resource
+				subscription = handler._self_reload_future
 				handler.__on_reload__(seen.append)
 				first   = handler()
 				second  = handler()
@@ -148,12 +151,12 @@ class TestReloadable(a.Tester):
 				assert seen == [first, second, first, second]
 				assert type(first).version == 2
 				assert directory.Handler is type(first)
-				assert type(first)._self_reload_resource is subscription
+				assert type(first)._self_reload_future is subscription
 				del type(first).__reload_callback__
 
-				assert subscription.observed_ids == {file_path}
-				subscription.unsubscribe()
-				assert subscription.callback is None
+				assert not subscription.is_done()
+				subscription.cancel()
+				assert subscription.is_done()
 
 	# Preserve singleton identity and restore observation after source removal.
 	# ----------------------------------------------------------------------
@@ -166,16 +169,18 @@ class TestReloadable(a.Tester):
 			with open(file_path, 'w', encoding='utf-8') as stream:
 				stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 1\n')
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				service = directory.load('counter.py')
 				service.state = 7
 				previous = type(service)
-				resource = previous._self_reload_resource
+				resource = previous._self_reload_future
 
 				os.unlink(file_path)
+				a.DataManager.get_thread().run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
 				a.services.FileManager.receive_updates({(Change.deleted, file_path)})
-				assert previous._self_reload_resource is None
-				assert resource.callback is None
+				a.DataManager.get_thread().run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+				assert previous._self_reload_future is None
+				assert resource.is_done()
 
 				with open(file_path, 'w', encoding='utf-8') as stream:
 					stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 2\n')
@@ -184,11 +189,11 @@ class TestReloadable(a.Tester):
 				assert directory.load('counter.py') is service
 				assert service.version == 2
 				assert service.state == 7
-				assert previous._self_reload_resource is None
+				assert previous._self_reload_future is None
 
 				current = type(service)
-				assert current._self_reload_resource is not resource
-				assert current._self_reload_resource.observed_ids == {file_path}
+				assert current._self_reload_future is not resource
+				assert not current._self_reload_future.is_done()
 
 				with open(file_path, 'w', encoding='utf-8') as stream:
 					stream.write('from almasi import a\nclass Counter(a.ReloadableSingleton):\n\tversion = 3\n')
@@ -196,8 +201,8 @@ class TestReloadable(a.Tester):
 				os.utime(file_path, (current.__mtime__ + 2, current.__mtime__ + 2))
 				cls._change(file_path)
 				assert service.version == 3
-				assert current._self_reload_resource is None
-				type(service)._self_reload_resource.unsubscribe()
+				assert current._self_reload_future is None
+				type(service)._self_reload_future.cancel()
 
 	# Return the current class when reading a recreated ordinary module.
 	# ----------------------------------------------------------------------
@@ -210,17 +215,19 @@ class TestReloadable(a.Tester):
 			with open(file_path, 'w', encoding='utf-8') as stream:
 				stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tversion = 1\n')
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				previous = directory.load('handler.py')
 				instance = previous()
 
 				class Child(previous):
 					pass
 
-				assert Child._self_reload_resource is None
+				assert Child._self_reload_future is None
 				os.unlink(file_path)
+				a.DataManager.get_thread().run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
 				a.services.FileManager.receive_updates({(Change.deleted, file_path)})
-				assert previous._self_reload_resource is None
+				a.DataManager.get_thread().run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+				assert previous._self_reload_future is None
 
 				with open(file_path, 'w', encoding='utf-8') as stream:
 					stream.write('from almasi import a\nclass Handler(a.ReloadableModule):\n\tversion = 2\n')
@@ -230,8 +237,8 @@ class TestReloadable(a.Tester):
 				assert current is type(instance)
 				assert current.version == 2
 				assert Child.__bases__ == (current,)
-				assert Child._self_reload_resource is None
-				current._self_reload_resource.unsubscribe()
+				assert Child._self_reload_future is None
+				current._self_reload_future.cancel()
 
 	# A subclass inherits one callback, or replaces it with its own.
 	# ----------------------------------------------------------------------

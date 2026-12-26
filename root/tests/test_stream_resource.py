@@ -19,7 +19,6 @@ from contextlib        import aclosing
 from queue import Queue
 from time import monotonic, sleep
 from unittest import TestCase
-from unittest.mock import patch
 from weakref import ref
 
 from almasi import a
@@ -53,13 +52,12 @@ class TestStreamResource(a.Tester):
 			assert await asyncio.wait_for(anext(second), 5) == b'def'
 
 			await first.aclose()
-			reference = ref(left)
-			hash(reference)
-			with patch.object(a.DataManager, 'unsubscribe', side_effect=AssertionError('Legacy retirement')):
-				del left
+			reference = next(key for key in a.DataManager._resources if key() is left)
+			del left
 
 			assert reference() is None
 			assert reference not in a.DataManager._resources
+			assert not hasattr(a.DataManager, 'unsubscribe')
 
 			file.append(b'ghi', binary=True)
 			assert await asyncio.wait_for(anext(second), 5) == b'ghi'
@@ -206,8 +204,8 @@ class TestStreamResource(a.Tester):
 			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
 			left   = Queue()
 			right  = Queue()
-			first  = stream.subscribe(left.put)
-			second = stream.subscribe(right.put)
+			first  = a.tests.TestResourceSubscriptions._observe(stream, left.put)
+			second = a.tests.TestResourceSubscriptions._observe(stream, right.put)
 			path   = stream.get_path()
 
 			try:
@@ -220,13 +218,13 @@ class TestStreamResource(a.Tester):
 					while events.get(timeout=max(0, deadline - monotonic())) != {path: a.DataManager.CHANGED}:
 						assert monotonic() <= deadline
 
-				first.unsubscribe()
+				a.tests.TestResourceSubscriptions._release(first)
 				stream.append(b'def', binary=True)
 				assert right.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert stream.read(binary=True) == b'abcdef'
 			finally:
-				first.unsubscribe()
-				second.unsubscribe()
+				a.tests.TestResourceSubscriptions._release(first)
+				a.tests.TestResourceSubscriptions._release(second)
 
 	# Read concurrently without sharing a mutable file cursor.
 	# ----------------------------------------------------------------------

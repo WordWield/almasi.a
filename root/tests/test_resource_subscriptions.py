@@ -9,14 +9,15 @@
 # Delegates: Observation to FileManager and membership to Resource.
 # ==============================================================================
 
+import asyncio
 import os
 import shutil
 import tempfile
 
+from contextlib    import aclosing
 from queue         import Queue
 from threading     import Event
 from time          import sleep
-from unittest      import TestCase
 from unittest.mock import Mock, patch
 
 from watchfiles import Change
@@ -25,6 +26,8 @@ from almasi import a
 
 
 class TestResourceSubscriptions(a.Tester):
+
+	_observations = {}  # Test-owned consumer executions, separate from native watchers.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -35,6 +38,61 @@ class TestResourceSubscriptions(a.Tester):
 	@classmethod
 	def _publish(cls, *changes):
 		a.services.FileManager.receive_updates(set(changes))
+		cls._flush()
+
+	# Consume a real Stream and signal readiness after its initial delivery.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _consume(resource, callback, ready):
+		try:
+			stream = a.stream(resource, values=False)
+			async with aclosing(aiter(stream)) as iterator:
+				if any(isinstance(identifier, str) for identifier in resource.committed_ids):
+					callback(await anext(iterator))
+				ready.set()
+				async for changes in iterator:
+					callback(changes)
+		finally:
+			ready.set()
+
+	# Own a test consumer separately from the source's possibly blocked thread.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _observe(cls, source, callback):
+		resource = source if isinstance(source, a.Resource) else source.get_resource()
+		ready    = Event()
+
+		consumer_thread = a.Thread()
+		consumer_thread.start()
+		consumer_future = consumer_thread.run(cls._consume, resource, callback, ready)
+		cls._observations[resource] = consumer_thread, consumer_future
+		assert ready.wait(5)
+
+		return resource
+
+	# Retire test-owned consumption and wait for actual execution cleanup.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _release(cls, resource):
+		entry = cls._observations.pop(resource, None)
+		if entry is not None:
+			consumer_thread, consumer_future = entry
+			consumer_future.cancel()
+			consumer_thread.stop()
+
+	# Let already queued delivery and consumer resumption complete.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _settle():
+		await asyncio.sleep(0)
+		await asyncio.sleep(0)
+
+	# Drain scheduled deliveries before asserting native batch effects.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _flush(cls):
+		for consumer_thread, _ in tuple(cls._observations.values()):
+			consumer_thread.run(cls._settle).get_result(timeout=5)
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -49,10 +107,12 @@ class TestResourceSubscriptions(a.Tester):
 		assert issubclass(a.Resource, a.Module)
 		assert not issubclass(a.FilesystemItem, a.Resource)
 		assert not issubclass(a.Directory, a.File)
-		assert a.File.subscribe is a.Directory.subscribe
+		assert a.File.get_resource is a.Directory.get_resource
+		assert not hasattr(a.Resource, 'subscribe')
+		assert not hasattr(a.DataManager, 'unsubscribe')
 		assert not issubclass(a.Stream, a.File)
 		assert not issubclass(a.Stream, a.Resource)
-		assert a.Log.subscribe is a.File.subscribe
+		assert a.Log.get_resource is a.File.get_resource
 		assert issubclass(a.Log, a.File)
 		assert not hasattr(a, 'FilesystemResource')
 		assert not hasattr(a, 'resources')
@@ -74,20 +134,17 @@ class TestResourceSubscriptions(a.Tester):
 			cls._publish((Change.modified, path))
 			callback.assert_not_called()
 
-			resource.subscribe(callback)
+			cls._observe(resource, callback)
 
 			try:
 				callback.assert_called_once_with({path: a.DataManager.ADDED})
-
-				with TestCase().assertRaises(RuntimeError):
-					resource.subscribe(callback)
 
 				cls._publish((Change.modified, path))
 				assert callback.call_args.args == ({path: a.DataManager.CHANGED},)
 				assert resource.observed_ids == {path}
 			finally:
-				resource.unsubscribe()
-				resource.unsubscribe()
+				cls._release(resource)
+				cls._release(resource)
 
 			assert resource.callback is None
 			callback.reset_mock()
@@ -101,13 +158,13 @@ class TestResourceSubscriptions(a.Tester):
 		resource = a.Resource()
 		callback = Mock()
 
-		resource.subscribe(callback)
+		cls._observe(resource, callback)
 
 		try:
-			assert resource.callback is callback
+			assert resource.callback is not None
 			callback.assert_not_called()
 		finally:
-			resource.unsubscribe()
+			cls._release(resource)
 
 		assert resource.callback is None
 
@@ -124,19 +181,19 @@ class TestResourceSubscriptions(a.Tester):
 			left   = a.Resource({path})
 			right  = a.Resource({path})
 
-			left.subscribe(first)
-			right.subscribe(second)
+			cls._observe(left, first)
+			cls._observe(right, second)
 
 			try:
 				first.assert_called_once_with({path: a.DataManager.ADDED})
 				second.assert_called_once_with({path: a.DataManager.ADDED})
-				left.unsubscribe()
+				cls._release(left)
 				cls._publish((Change.modified, path))
 				first.assert_called_once_with({path: a.DataManager.ADDED})
 				assert second.call_args.args == ({path: a.DataManager.CHANGED},)
 			finally:
-				left.unsubscribe()
-				right.unsubscribe()
+				cls._release(left)
+				cls._release(right)
 
 	# Preserve current explicit reads without changing cached namespace values.
 	# ----------------------------------------------------------------------
@@ -149,7 +206,7 @@ class TestResourceSubscriptions(a.Tester):
 			cached  = directory.notes
 			events  = []
 
-			resource = carrier.subscribe(events.append)
+			resource = cls._observe(carrier, events.append)
 
 			try:
 				assert resource.observed_ids == {carrier.get_path()}
@@ -163,7 +220,7 @@ class TestResourceSubscriptions(a.Tester):
 				assert carrier.load() == {'value': 2}
 				assert directory.load('notes.json') == {'value': 2}
 			finally:
-				resource.unsubscribe()
+				cls._release(resource)
 
 	# A directory admits new members but a file-only observation does not.
 	# ----------------------------------------------------------------------
@@ -177,9 +234,9 @@ class TestResourceSubscriptions(a.Tester):
 			two       = nested.join('two.txt')
 			members   = []
 			single    = []
-			collection = directory.subscribe(members.append)
+			collection = cls._observe(directory, members.append)
 			file       = a.Resource({one})
-			file.subscribe(single.append)
+			cls._observe(file, single.append)
 
 			try:
 				assert collection.observed_ids == {directory.get_path(), nested.get_path(), one}
@@ -196,8 +253,8 @@ class TestResourceSubscriptions(a.Tester):
 				assert two not in collection.observed_ids
 				assert members[-1] == {two: a.DataManager.REMOVED}
 			finally:
-				collection.unsubscribe()
-				file.unsubscribe()
+				cls._release(collection)
+				cls._release(file)
 
 	# A directory remains observed after its last file disappears.
 	# ----------------------------------------------------------------------
@@ -206,7 +263,7 @@ class TestResourceSubscriptions(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'test.empty')
 			events    = []
-			resource  = directory.subscribe(events.append)
+			resource  = cls._observe(directory, events.append)
 
 			try:
 				assert resource.observed_ids == {directory.get_path()}
@@ -222,9 +279,9 @@ class TestResourceSubscriptions(a.Tester):
 				cls._publish((Change.added, path))
 				assert path in resource.observed_ids
 			finally:
-				resource.unsubscribe()
+				cls._release(resource)
 
-	# A removed individual identity terminates observation, without automatic revival.
+	# Empty membership retires physical observation, not a Resource Stream.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_terminal_removal(cls):
@@ -234,21 +291,27 @@ class TestResourceSubscriptions(a.Tester):
 			path     = directory.join('one.txt')
 			events   = []
 			resource = a.Resource({path})
-			resource.subscribe(events.append)
+			cls._observe(resource, events.append)
 
 			try:
 				os.remove(path)
 				cls._publish((Change.deleted, path))
 
 				assert events[-1] == {path: a.DataManager.REMOVED}
-				assert resource.observed_ids == set()
-				assert resource.callback is None
+				assert not resource.observed_ids
+				assert resource.callback is not None
 
 				directory.save('one.txt', 'again')
 				cls._publish((Change.added, path))
 				assert len(events) == 2
+
+				resource.update_ids({path})
+				cls._flush()
+				assert events[-1] == {path: a.DataManager.ADDED}
+				cls._publish((Change.modified, path))
+				assert events[-1] == {path: a.DataManager.CHANGED}
 			finally:
-				resource.unsubscribe()
+				cls._release(resource)
 
 	# An ancestor deletion removes only that subtree, not unrelated dependencies.
 	# ----------------------------------------------------------------------
@@ -264,7 +327,7 @@ class TestResourceSubscriptions(a.Tester):
 			kept    = {right.get_path(), right.join('two.txt')}
 			events  = []
 			resource = a.Resource(removed | kept)
-			resource.subscribe(events.append)
+			cls._observe(resource, events.append)
 
 			try:
 				shutil.rmtree(left.get_path())
@@ -273,7 +336,7 @@ class TestResourceSubscriptions(a.Tester):
 				assert events[-1] == dict.fromkeys(removed, a.DataManager.REMOVED)
 				assert resource.callback is not None
 			finally:
-				resource.unsubscribe()
+				cls._release(resource)
 
 	# Resolve delayed deletion against the current filesystem, including descendants.
 	# ----------------------------------------------------------------------
@@ -289,9 +352,9 @@ class TestResourceSubscriptions(a.Tester):
 			removed = nested.join('removed.txt')
 			events  = []
 
-			with patch.object(a.services.FileManager, '_add_paths', return_value=None):
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
 				resource = a.Resource({path, kept, removed})
-				resource.subscribe(events.append)
+				cls._observe(resource, events.append)
 
 				try:
 					shutil.rmtree(path)
@@ -318,9 +381,9 @@ class TestResourceSubscriptions(a.Tester):
 					cls._publish((Change.deleted, path))
 					assert events[-1] == dict.fromkeys((path, kept, new), a.DataManager.REMOVED)
 					assert not resource.observed_ids
-					assert resource.callback is None
+					assert resource.callback is not None
 				finally:
-					resource.unsubscribe()
+					cls._release(resource)
 
 	# Match paths canonically without mistaking a sibling prefix for a descendant.
 	# ----------------------------------------------------------------------
@@ -335,7 +398,7 @@ class TestResourceSubscriptions(a.Tester):
 			alias = directory.join('alias')
 			os.symlink(left.get_path(), alias)
 			events   = []
-			resource = left.subscribe(events.append)
+			resource = cls._observe(left, events.append)
 
 			try:
 				cls._publish((Change.modified, os.path.join(alias, 'one.txt')))
@@ -343,7 +406,7 @@ class TestResourceSubscriptions(a.Tester):
 				cls._publish((Change.added, right.join('two.txt')))
 				assert len(events) == 2
 			finally:
-				resource.unsubscribe()
+				cls._release(resource)
 
 	# Replace observed dependencies without replacing the subscribed Resource.
 	# ----------------------------------------------------------------------
@@ -360,13 +423,14 @@ class TestResourceSubscriptions(a.Tester):
 				assert directory.load('one.txt') == 'one'
 
 			events = []
-			resource.subscribe(events.append)
+			cls._observe(resource, events.append)
 
 			try:
 				with a.services.Tracker.track_reads(resource) as same:
 					assert same is resource
 					assert directory.load('two.txt') == 'two'
 
+				cls._flush()
 				assert resource.observed_ids == {two}
 				assert events == [{one: a.DataManager.ADDED}, {two: a.DataManager.ADDED}]
 				cls._publish((Change.modified, one))
@@ -377,15 +441,16 @@ class TestResourceSubscriptions(a.Tester):
 				with a.services.Tracker.track_reads(resource):
 					assert directory.load('two.txt') == 'two'
 
+				cls._flush()
 				assert len(events) == 3
 
 				with a.services.Tracker.track_reads(resource):
 					assert True
 
 				assert resource.observed_ids == set()
-				assert resource.callback is None
+				assert resource.callback is not None
 			finally:
-				resource.unsubscribe()
+				cls._release(resource)
 
 	# Exercise real watchfiles changes and shared watcher cancellation.
 	# ----------------------------------------------------------------------
@@ -399,8 +464,8 @@ class TestResourceSubscriptions(a.Tester):
 			second = Queue()
 			left   = a.Resource({path})
 			right  = a.Resource({path})
-			left.subscribe(first.put)
-			right.subscribe(second.put)
+			cls._observe(left, first.put)
+			cls._observe(right, second.put)
 
 			try:
 				assert first.get(timeout=2) == {path: a.DataManager.ADDED}
@@ -410,13 +475,13 @@ class TestResourceSubscriptions(a.Tester):
 				assert first.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 
-				left.unsubscribe()
+				cls._release(left)
 				directory.save('one.txt', 'three')
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert first.empty()
 			finally:
-				left.unsubscribe()
-				right.unsubscribe()
+				cls._release(left)
+				cls._release(right)
 
 	# Deliver a removal when the root disappears before its watcher starts.
 	# ----------------------------------------------------------------------
@@ -437,7 +502,7 @@ class TestResourceSubscriptions(a.Tester):
 
 			try:
 				try:
-					resource.subscribe(events.put)
+					cls._observe(resource, events.put)
 					assert events.get(timeout=2) == {path: a.DataManager.ADDED}
 					shutil.rmtree(root)
 				finally:
@@ -447,7 +512,7 @@ class TestResourceSubscriptions(a.Tester):
 				assert resource.observed_ids == set()
 				assert resource.callback is None
 			finally:
-				resource.unsubscribe()
+				cls._release(resource)
 
 	# Replace a queued watcher without allowing it to retire its successor.
 	# ----------------------------------------------------------------------
@@ -468,10 +533,10 @@ class TestResourceSubscriptions(a.Tester):
 
 			try:
 				try:
-					left.subscribe(first.put)
+					cls._observe(left, first.put)
 					assert first.get(timeout=2) == {path: a.DataManager.ADDED}
-					left.unsubscribe()
-					right.subscribe(second.put)
+					cls._release(left)
+					cls._observe(right, second.put)
 					assert second.get(timeout=2) == {path: a.DataManager.ADDED}
 				finally:
 					release.set()
@@ -481,8 +546,8 @@ class TestResourceSubscriptions(a.Tester):
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert first.empty()
 			finally:
-				left.unsubscribe()
-				right.unsubscribe()
+				cls._release(left)
+				cls._release(right)
 
 	# Isolate failed callbacks without interrupting other observations or membership.
 	# ----------------------------------------------------------------------
@@ -498,22 +563,22 @@ class TestResourceSubscriptions(a.Tester):
 			right  = a.Resource({path})
 
 			try:
-				left.subscribe(first)
-				right.subscribe(second)
+				cls._observe(left, first)
+				cls._observe(right, second)
 
 				first.assert_called_once_with({path: a.DataManager.ADDED})
 				second.assert_called_once_with({path: a.DataManager.ADDED})
 
 				cls._publish((Change.modified, path))
-				assert first.call_count == 2
+				assert first.call_count == 1
 				assert second.call_args.args == ({path: a.DataManager.CHANGED},)
 
 				os.remove(path)
 				cls._publish((Change.deleted, path))
 
 				assert second.call_args.args == ({path: a.DataManager.REMOVED},)
-				assert left.observed_ids == right.observed_ids == set()
-				assert left.callback is right.callback is None
+				assert right.observed_ids == set()
+				assert right.callback is not None
 			finally:
-				left.unsubscribe()
-				right.unsubscribe()
+				cls._release(left)
+				cls._release(right)
