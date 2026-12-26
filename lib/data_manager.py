@@ -5,7 +5,8 @@
 # Unify source observation and deliver values through passive streams.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Resource registration, stream delivery and tracking lifecycle fan-out.
+# Owns: Resource registration, stream delivery, shared observation execution
+# and tracking lifecycle fan-out.
 # Delegates: Source observation and instrumentation to subclasses; observed
 # membership and delivery to Resource; scoped ID collection to Tracker.
 # ==============================================================================
@@ -18,6 +19,7 @@ from weakref   import ref
 
 from .singleton import Singleton
 from .stream    import Stream
+from .thread    import Thread
 
 
 class DataManager(Singleton):
@@ -26,8 +28,9 @@ class DataManager(Singleton):
 	REMOVED = 'removed'
 	CHANGED = 'changed'
 
-	_resources = {}       # Active Resources keyed by legacy identity or weak Stream reference.
-	_lock      = RLock()  # Serialize registration and retirement across source contexts.
+	_thread    = Thread(daemon=True)  # Shared observation destination, started on demand.
+	_resources = {}                   # Active Resources keyed by legacy identity or weak Stream reference.
+	_lock      = RLock()              # Serialize registration and retirement across source contexts.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -106,6 +109,14 @@ class DataManager(Singleton):
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Obtain the shared observation destination without starting another worker.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def get_thread(cls) -> Thread:
+		DataManager._thread.start()
+
+		return DataManager._thread
 
 	# Transfer a file's values or change notifications through one passive stream.
 	# ----------------------------------------------------------------------

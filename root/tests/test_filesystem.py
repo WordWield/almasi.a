@@ -565,15 +565,24 @@ class TestFilesystem(a.Tester):
 		a.start()
 		assert a.services.FileManager is manager
 
-		with patch.object(manager, '_thread', None), patch.object(manager, '_start_thread') as start:
+		with patch.object(a.DataManager, 'get_thread') as get_thread:
 			resource = a.Resource({42})
 			resource.subscribe(Mock())
 
 			try:
-				start.assert_not_called()
-				assert manager._thread is None
+				get_thread.assert_not_called()
 			finally:
 				resource.unsubscribe()
+
+	# Use the same serving destination from the base and its source adapter.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_shared_observation_thread(cls):
+		worker_thread = a.DataManager.get_thread()
+
+		assert a.services.FileManager.get_thread() is worker_thread
+		assert a.DataManager.get_thread() is worker_thread
+		assert worker_thread.run(a.Thread.get_current).get_result(timeout=5) is worker_thread
 
 	# Deliver initial filesystem membership only to each new subscriber.
 	# ----------------------------------------------------------------------
@@ -592,7 +601,7 @@ class TestFilesystem(a.Tester):
 			only_o    = Mock()
 			resources = []
 
-			with patch.object(manager, '_thread', Mock()):
+			with patch.object(manager, 'get_thread', return_value=Mock()):
 				try:
 					resources.append(directory.subscribe(first))
 					resources.append(directory.subscribe(second))

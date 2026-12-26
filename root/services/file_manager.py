@@ -8,7 +8,7 @@
 # Owns: Native filesystem observation and the paths requiring each watcher.
 # Delegates: Resource registration and delivery to DataManager; effective
 # namespace membership and file listing to Directory; read interception to
-# FileReadTracking; execution and cancellation to Thread and Future.
+# FileReadTracking; execution to DataManager's shared Thread.
 # ==============================================================================
 
 import logging
@@ -21,23 +21,13 @@ from almasi import a
 
 class FileManager(a.DataManager):
 
-	_thread   = None    # Shared execution destination for filesystem observation.
-	_watchers = None    # Active roots mapped to their execution and registered paths.
+	_watchers = {}  # Active roots mapped to their execution and registered paths.
 
 	_read_tracking = a.installers.FileReadTracking  # Native file read interception.
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
-
-	# Start the shared destination within DataManager's serialized registration.
-	# ----------------------------------------------------------------------
-	def _start_thread(self):
-		if self._thread is None:
-			self._watchers = {}
-			worker_thread  = a.Thread(daemon=True)
-			worker_thread.start()
-			self._thread = worker_thread
 
 	# Report a disappearing root even if native observation has not begun.
 	# ----------------------------------------------------------------------
@@ -95,9 +85,9 @@ class FileManager(a.DataManager):
 						if os.path.commonpath((root, other)) == root:
 							watch_future, nested_paths = self._watchers.pop(other)
 							registered.update(nested_paths)
-							self._thread.run(watch_future.acancel)
+							self.get_thread().run(watch_future.acancel)
 
-					watch_future = self._thread.run(self._watch, root, registered)
+					watch_future = self.get_thread().run(self._watch, root, registered)
 					self._watchers[root] = (watch_future, registered)
 
 				self._watchers[root][1].add(path)
@@ -113,7 +103,7 @@ class FileManager(a.DataManager):
 				registered.difference_update(paths)
 				if not registered:
 					self._watchers.pop(root)
-					self._thread.run(watch_future.acancel)
+					self.get_thread().run(watch_future.acancel)
 		except Exception:
 			logging.exception('Filesystem observation retirement failed')
 			raise
@@ -124,8 +114,7 @@ class FileManager(a.DataManager):
 		paths = {identifier for identifier in ids if isinstance(identifier, str)}
 
 		if paths:
-			self._start_thread()
-			self._thread.run(self._add_paths, paths)
+			self.get_thread().run(self._add_paths, paths)
 
 		return dict.fromkeys(paths, self.ADDED)
 
@@ -134,8 +123,8 @@ class FileManager(a.DataManager):
 	def _unsubscribe(self, ids):
 		paths = {identifier for identifier in ids if isinstance(identifier, str)}
 
-		if paths and self._thread is not None:
-			self._thread.run(self._remove_paths, paths)
+		if paths:
+			self.get_thread().run(self._remove_paths, paths)
 
 	# Match native filesystem events to observed IDs and express Almasi changes.
 	# ----------------------------------------------------------------------

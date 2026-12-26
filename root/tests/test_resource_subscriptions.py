@@ -433,8 +433,7 @@ class TestResourceSubscriptions(a.Tester):
 			release  = Event()
 			manager  = a.services.FileManager
 
-			manager._start_thread()
-			manager._thread.run(release.wait, 5)
+			manager.get_thread().run(release.wait, 5)
 
 			try:
 				try:
@@ -465,8 +464,7 @@ class TestResourceSubscriptions(a.Tester):
 			release = Event()
 			manager = a.services.FileManager
 
-			manager._start_thread()
-			manager._thread.run(release.wait, 5)
+			manager.get_thread().run(release.wait, 5)
 
 			try:
 				try:

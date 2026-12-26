@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–35 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–36 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -668,6 +668,8 @@ Owner requested exploration of variant A without changing the approved API. This
 34. **Resource describes observed data (2026-12-26, Decisions).** Owner explicitly agreed that Resource ceases to be the subscription mechanism and becomes a description of observed data. Registration and retirement belong to DataManager under the accepted weak Stream key model. Elimination of the legacy callback subscription contract remains the approved objective. Exact Resource fields, changed method signatures, and delivery integration are not yet approved. View behavior remains governed by Decision 15; the owner's question about whether passive View is a simplification is not acceptance of a changed View contract.
 
 35. **FileManager native Almasi execution (2026-12-26, Decisions).** Owner explicitly approved replacing FileManager's independent native asyncio execution management with existing a.Thread and a.Future only, without extending their public API. Preserve lazy single-thread startup, physical watcher sharing, synchronous initial Resource delivery, source matching and actual retirement. Use Thread.run for watcher executions and schedule Future.acancel as separate work on the same destination, preserving watcher identity with the existing registered path set. Preserve error visibility. No View or Resource contract changes are implied by this decision.
+
+36. **Shared observation execution (2026-12-26, Decisions).** Owner explicitly approved DataManager ownership of one shared Thread and `DataManager.get_thread() -> Thread`, also inherited by source adapters. Create the Thread object once, start on first access via existing idempotent Thread.start(), return the same borrowed serving destination on subsequent calls. Callers submit work but do not own or stop the shared Thread. FileManager no longer owns a Thread or startup mechanism. View remains unchanged in this iteration. No other API change approved.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
