@@ -25,3 +25,5 @@ No production implementation or merge is authorized by this decision record alon
 - Accepted: if `_is_running` or `_is_starting` is true, a repeated `start()` is ignored. Do not execute startup again or apply new arguments. Return the existing Lifetime Future; the original start caller retains its readiness wait. Do not add a readiness wait merely for the ignored repeated call.
 
 - Accepted: add `_is_starting` to base Lifecycle, not to its individual subclasses. It identifies startup in progress. The predicate is set before starting and cleared when startup completes or fails; preserve error propagation. No production implementation authorized yet.
+
+- Accepted: `stop()` during initial startup cancels that same lifetime and awaits actual release of resources, including partially acquired resources. It must not start another lifetime or permit destruction before successful release. Preserve the original startup caller's cancellation/failure outcome.
