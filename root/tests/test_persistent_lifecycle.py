@@ -101,6 +101,42 @@ class TestPersistentLifecycle(a.Tester):
 		else:
 			assert False, 'Repeated stop must not hide release failure'
 
+	# Keep failed partial release separate from failed readiness.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _partial_failure(cls):
+		class Partial(cls.Resource):
+
+			async def __start__(self):
+				await super().__start__()
+				raise ValueError('startup failed')
+
+			async def __stop__(self):
+				assert not self._is_starting
+				await super().__stop__()
+
+		resource = Partial()
+		await resource.create('partial', value=10)
+		resource.fail_stop = True
+
+		try:
+			await resource.start()
+		except RuntimeError as error:
+			assert str(error) == 'release failed'
+		else:
+			assert False, 'Partial release failure must propagate'
+
+		assert not resource._is_starting and not resource._is_running
+
+		try:
+			await resource.destroy()
+		except RuntimeError as error:
+			assert str(error) == 'release failed'
+		else:
+			assert False, 'Failed partial release must prevent destruction'
+
+		assert resource.value == ('partial', 10)
+
 	# Execute the contract through the native runner and real Core Thread.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -110,5 +146,6 @@ class TestPersistentLifecycle(a.Tester):
 
 		try:
 			worker_thread.run(cls._exercise).get_result(timeout=10)
+			worker_thread.run(cls._partial_failure).get_result(timeout=10)
 		finally:
 			worker_thread.stop()

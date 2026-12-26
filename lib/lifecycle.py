@@ -31,7 +31,8 @@ class Lifecycle(Module):
 	__cancel_start_on_error__ = True   # Cancel acquisition when readiness observation fails.
 
 	_lifetime_future  = None   # Complete owned execution.
-	_is_starting      = False  # Acquisition before readiness.
+	_ready_future     = None   # Readiness observation for the admitted startup.
+	_stopped_future   = None   # Actual release operation, retained if release fails.
 	_is_running       = False  # Ready until successful release.
 	_admission_lock   = None   # Atomic lifetime selection across callers.
 	_changed          = None   # Active composition's next membership change.
@@ -71,8 +72,11 @@ class Lifecycle(Module):
 		if self.__children__ is not None:
 			async with self._composition_lock, AsyncExitStack() as rollback:
 				for child in self._get_children().values():
-					await child.start()
-					rollback.push_async_callback(child.stop)
+					try:
+						await child.start()
+					finally:
+						if child._lifetime_future is not None:
+							rollback.push_async_callback(child.stop)
 
 				self._check_children()
 				self._changed = Future()
@@ -81,12 +85,13 @@ class Lifecycle(Module):
 	# Release every acquired child in reverse order.
 	# ----------------------------------------------------------------------
 	async def __stop_children__(self):
-		if self._changed is not None:
+		if self.__children__ is not None:
 			async with self._composition_lock, AsyncExitStack() as stack:
-				self._changed = None
-
 				for child in self._get_children().values():
-					stack.push_async_callback(child.stop)
+					if self._changed is not None or child._stopped_future is not None:
+						stack.push_async_callback(child.stop)
+
+				self._changed = None
 
 	# Observe the composition or remain passive until cancellation.
 	# ----------------------------------------------------------------------
@@ -204,20 +209,26 @@ class Lifecycle(Module):
 		if isawaitable(result):
 			await result
 
+	# Derive acquisition from the admitted lifetime and its pending readiness.
+	# ----------------------------------------------------------------------
+	@property
+	def _is_starting(self):
+		return self._ready_future is not None and not self._lifetime_future.is_done()
+
 	# Publish readiness, serve the composition and release all acquired resources.
 	# ----------------------------------------------------------------------
 	async def _run(self, ready_future, args, kwargs):
-		self._is_starting = True
-		if self.__thread__ is not None:
-			setattr(self, self.__thread__, Thread.get_current())
+		async with self._admission_lock:
+			if self.__thread__ is not None:
+				setattr(self, self.__thread__, Thread.get_current())
 
 		try:
 			await Lifecycle._invoke(self.__start__, *args, **kwargs)
 			if self.__children__ is not None:
 				self._check_children()
 
-			self._is_running  = True
-			self._is_starting = False
+			self._is_running   = True
+			self._ready_future = None
 			ready_future.set_result(None)
 
 			if self.__children__ is None or type(self).__serve__ is Lifecycle.__serve__:
@@ -232,7 +243,8 @@ class Lifecycle(Module):
 					if future.status == Future.FAILED:
 						await future
 		finally:
-			stopped_future = asyncio.create_task(Lifecycle._invoke(self.__stop__))
+			self._ready_future   = None
+			self._stopped_future = stopped_future = asyncio.create_task(Lifecycle._invoke(self.__stop__))
 
 			try:
 				await asyncio.shield(stopped_future)
@@ -243,7 +255,8 @@ class Lifecycle(Module):
 					if self.__thread__ is not None:
 						setattr(self, self.__thread__, None)
 
-				self._is_starting = self._is_running = False
+				self._is_running     = False
+				self._stopped_future = None
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -260,14 +273,14 @@ class Lifecycle(Module):
 
 		async with self._admission_lock:
 			lifetime_future = self._lifetime_future
-			is_active       = self._is_running or self._is_starting
 
-			if not is_active and (lifetime_future is None or lifetime_future.is_done()):
+			if lifetime_future is None or (lifetime_future.is_done() and self._stopped_future is None):
 				ready_future    = Future()
 				operation       = partial(self._run, ready_future, args, kwargs)
 				lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
 					else Thread(daemon=self.__thread_daemon__).start(operation))
 				self._lifetime_future = lifetime_future
+				self._ready_future    = ready_future
 
 		if ready_future is not None:
 			await Thread.__await_first__(ready_future, lifetime_future,
@@ -285,13 +298,17 @@ class Lifecycle(Module):
 		async with self._admission_lock:
 			lifetime_future = self._lifetime_future
 			is_active       = lifetime_future is not None and (
-				not lifetime_future.is_done() or self._is_starting or self._is_running)
+				not lifetime_future.is_done() or self._stopped_future is not None)
 
 		if is_active:
 			await lifetime_future.acancel()
 
 			if lifetime_future.status == Future.FAILED:
 				await lifetime_future
+			else:
+				async with self._admission_lock:
+					if lifetime_future is self._lifetime_future and self._stopped_future is not None:
+						self._stopped_future.result()
 
 		return lifetime_future
 

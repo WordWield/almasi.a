@@ -89,14 +89,11 @@ class Container(a.PersistentLifecycle):
 		while self._get_state() is not None:
 			await a.sleep(self._POLL_INTERVAL)
 
-		self._generation = None
-
 	# Release the selected execution, including partial acquisition.
 	# ----------------------------------------------------------------------
 	def __stop__(self):
-		if self._generation is not None or self._is_starting:
-			self._release()
-			self._generation = None
+		self._release()
+		self._generation = None
 
 	# Remove the released native resource.
 	# ----------------------------------------------------------------------

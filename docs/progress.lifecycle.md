@@ -29,3 +29,7 @@ Premerge source inspection reveals a concrete contract discrepancy: Lifecycle._r
 ## Conversation 70 resumed (2026-12-26)
 
 All nine assigned PRs remain open. Core bda7517 native checks 51923542615 and 51923542612 passed; Bus, App, HTTP, MCP and Project heads have green checks. Platform #19 064d459 service check 51923249329 passed; real runtime 51923249322 failed before tests at docker info on Alexanders-MacBook-Pro-2. Source-equivalent documentation tick b67208d triggered the next checks 51923754521/51923754617. Current combined production delta vs respective default branches: Core +80, App +1, Bus/HTTP/MCP 0, Project -24, Platform -8; total +49. No production change or merge in this resumption; step 1 remains unfinished.
+
+## Lifecycle failure-path correction
+
+Candidate submitted for native verification: derive startup from the already-admitted lifetime and its readiness observation, retain the existing native release task only until successful release, preserve child rollback failures on the owner's release path, and retain Container generation identity until release. No public API, new Future type, extra execution, or new failure flag. Regression scenarios cover queued cancellation, partial acquisition plus failed release, and failed child rollback preventing owner destruction. The production candidate is +14 net lines against 0c22560; no merge or completed verification claimed.
