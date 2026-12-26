@@ -59,3 +59,7 @@ A discovered live native Docker generation is not a local Lifetime Future; get()
 ## Native verification of discovered-stop admission
 
 CI 51927644123 and 51927644105 passed on source 6c6f30f merged into Streaming #100 master 91da0f9. Logs of jobs 160549213634, 160549214016 and 160549213276 identify the combined checkout 00fa156; both Python jobs report 320 methods, and Docker logs confirm the actual Process registry/isolation witness. This verifies current native acceptance, not later streaming stages or the consumer stack with updated pins. No specific new architectural reduction was established. The owner directed moving to merge verification rather than further speculative minimization.
+
+## Dynamic acquisition rollback boundary
+
+Codex review at https://github.com/WordWield/almasi.a/pull/98#discussion_r5059891753 confirmed a gap introduced by independent Container readiness observation. Lifecycle.__set_child__ started the candidate before entering its existing retirement finally. The composition owner, not the readiness observer, owns rollback of an unpublished candidate. Moving child.start inside that same try retains the old mapping on cancellation and delegates release to the candidate's existing stop, including the independent lifetime. No separate rollback path is necessary. Native acceptance pending. Codex did not explicitly report full Culture coverage; independent source/contract inspection remains required before merge.

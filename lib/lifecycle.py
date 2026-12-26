@@ -125,10 +125,10 @@ class Lifecycle(Module):
 			if is_active:
 				self._check_children()
 
+			try:
 				if is_replacement and child is not None:
 					await child.start()
 
-			try:
 				await Lifecycle._invoke(self.__publish_child__, name, child)
 			finally:
 				if is_replacement:

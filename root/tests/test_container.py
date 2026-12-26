@@ -13,6 +13,7 @@ import os
 import tempfile
 import time
 from contextlib    import closing
+from functools     import partial
 from uuid          import uuid4
 from unittest.mock import patch
 
@@ -228,6 +229,62 @@ asyncio.run(main())
 				except NotFound:
 					assert await a.Container.get(name) is None
 
+	# Distinguish independent readiness observation from acquisition by an owner.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_registration_cancellation(cls, name):
+		class Owner(a.Lifecycle):
+
+			__children__ = 'children'  # Exclusive native child ownership.
+			__thread__   = 'thread'    # Exercise remote mutation cancellation.
+
+			children = None  # Published composition.
+			thread   = None  # Dedicated owner destination.
+
+			def __init__(self):
+				self.children = {}
+
+		container = a.Container(name, cls._IMAGE, command=cls._COMMAND,
+			healthcheck={'test': ['CMD', 'false'], 'interval': 10**9,
+				'timeout': 10**9, 'start_period': 60 * 10**9, 'retries': 1})
+		owner         = Owner()
+		caller_thread = a.Thread.get_current()
+
+		try:
+			await container.create()
+			await owner.start()
+
+			for operation in (container.start, partial(owner.register, 'child', container)):
+				observation_future = caller_thread.run(operation)
+				with closing(docker.from_env()) as client:
+					native   = client.containers.get(container.id)
+					deadline = time.monotonic() + 15
+					while not native.attrs['State']['Running']:
+						assert time.monotonic() < deadline
+						await a.sleep(0.1)
+						native.reload()
+
+					assert native.attrs['State']['Health']['Status'] == 'starting'
+					assert not observation_future.is_done()
+					await observation_future.acancel()
+					assert observation_future.status == a.Future.CANCELLED
+					native.reload()
+
+					if operation == container.start:
+						assert native.attrs['State']['Running']
+						await container.stop()
+					else:
+						assert not native.attrs['State']['Running']
+						assert not owner.children
+						await owner.stop()
+						native.reload()
+						assert not native.attrs['State']['Running']
+		finally:
+			try:
+				await owner.stop()
+			finally:
+				await container.destroy()
+
 	# Reject auto-removing instances on both acquisition paths without stopping them.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -331,6 +388,7 @@ asyncio.run(main())
 					name = 'almasi-container-' + uuid4().hex
 					worker.run(cls._verify_lifecycle, name, directory).get_result(timeout=120)
 					worker.run(cls._verify_auto_remove, name + '-auto').get_result(timeout=120)
+					worker.run(cls._verify_registration_cancellation, name + '-cancel').get_result(timeout=120)
 
 				with tempfile.TemporaryDirectory() as directory:
 					worker.run(cls._verify_application, name + '-app', directory).get_result(timeout=200)
