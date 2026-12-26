@@ -1,0 +1,5 @@
+# PersistentLifecycle findings
+
+- The owner approved async create(*args, **kwargs) -> None delegating to required async __create__, and async destroy() -> None awaiting stop() before required async __destroy__. No added state, Future, registry or scheduler. See https://github.com/WordWield/almasi.platform/blob/access-forwardauth/docs/decisions.helm.md.
+- Lifecycle implementation remains unchanged except for the responsibility comment already committed in PR #99. Its existing stop returns the same Lifetime Future after termination; a previously failed cleanup can be reflected in that Future without another exception from stop. The owner narrowed the scope to the compositional contract: subclasses must release their own resources and propagate failures; do not introduce a base release-tracking mechanism in this work. This limitation is not independently fixed or verified away by the new class.
+- Core main.py publishes foundational classes through explicit imports and class attributes. PersistentLifecycle uses the same pattern in the next approved step.
