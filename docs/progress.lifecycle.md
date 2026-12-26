@@ -103,3 +103,7 @@ Owner explicitly approved combining Platform #17–18 after necessary Control co
 ## Combined merge checkpoint
 
 Platform #18 remains retargeted to master at 7b980ef, mergeable, both exact-revision native checks passed. Control #8 bf4fe6e remains mergeable; native run 51935677225, job 160574537937 queued, not started. No new review findings; earlier #17 comment remains preserved and its Control compatibility concern is pending actual verification. #19 remains open and separate on access-project-origins. No production edits or merge this iteration; the external CI result and explicit exact-revision review choices remain necessary. No duplicate Control run requested.
+
+## Cloud CI runner correction
+
+Owner explicitly directed GitHub-hosted runners for cloud repositories. Control #8 workflow-only revision 331a99acd51b99191baed538d329d6e9ad8544ec selects ubuntu-latest, setup-python 3.11 and Playwright Chromium with system dependencies, removing Mac-specific Python discovery. Production tree and acceptance assertions unchanged. Old queued run 51935677225 cancelled automatically; replacement 51937049831 pending. Platform #18 unchanged 7b980ef with green native checks; #19 remains separate. No other cloud workflow modified in this iteration. Exact Control revision changed; premerge review choice must cover the new revision. No merge performed.
