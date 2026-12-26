@@ -603,6 +603,8 @@ Candidate B: a weak-key mapping (Stream to Resource), provided Resource and all 
 
 20. **Complete public Stream API (2026-12-25, Decisions).** Owner explicitly approved the presented API and success return values: `__init__(element_type=bytes)`, `__call__(value)`, `__aiter__()`, `end(error=None)`. The producer operations __call__ and end return None on success; invalid types raise TypeError; repeated iteration, repeated end and admission after end raise RuntimeError. The constructor creates a passive single-use channel with the declared runtime element type; __aiter__ exposes ordinary asynchronous iteration. No public status query, chaining, capacity, start/stop or fail method. Preserve all previous decisions on FIFO, error delivery, ownership and type checking. The precise valid exception class boundary, private implementation method contracts and atomic synchronization remain to be reviewed. No production implementation authorized.
 
+**Question 5 continuation (open):** The owner rejected the need for a separate terminal flag in the proposed private enqueue operation (“any error is terminal, no need”) and questioned putting errors into the data queue. Reconsider the private implementation before approval. A candidate is a data-only deque plus one terminal outcome (open, normal completion, or exception); drain accepted data before observing that outcome under the same synchronization contract. This would revise the internal EOF-token placement in Decision 13 without changing the accepted public API or delivery order. The candidate is not yet accepted; no private enqueue API is approved.
+
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
 ### Roadmap
