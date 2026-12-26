@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–32 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–33 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -662,6 +662,8 @@ Owner requested exploration of variant A without changing the approved API. This
 31. **Uniform return type (2026-12-26, Decisions).** Owner explicitly confirmed that every successful `a.stream(...)` invocation returns an `a.Stream`, regardless of source or options. The unresolved question concerns the elements yielded by that Stream, not its return type. No alternative return types or source-specific iterator API. This confirms Decision 14 without settling its outstanding defaults or element representation.
 
 32. **Values by default (2026-12-26, Decisions).** Owner selected values=True as the natural default of a.stream. The common signature is `a.stream(source, once=False, values=True) -> Stream` (once=False remains the previously proposed default). Every successful call returns Stream. With File as source, the default values stream delivers existing bytes followed by appended bytes, preserving independent consumer offsets; values=False delivers change notifications instead. No source-specific iterator or duplicate streaming mechanism. This settles the values default and file value representation; remaining source integration details must preserve accepted contracts.
+
+33. **Combined observation migration (2026-12-26, Decisions).** Owner explicitly approved combining Roadmap stages 2 and 3 (DataManager, Resource, Tracker, O, View) to eliminate the legacy callback subscription contract rather than build intermediate compatibility mechanisms. HTTP/MCP/Socket remain the final stage; any dependency that prevents elimination of the old contract must be identified before merge. This is scope and objective approval, not approval of additional method signatures or a change to the View synchronous initial population and live publication requirements in Decision 15. Present minimal architecture and resolve conflicts before production changes.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
