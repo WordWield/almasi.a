@@ -104,7 +104,8 @@ class Directory(FilesystemItem):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _namespace_value(file):
-		return file if isinstance(file, Directory) or file.get_extension() in Directory._LIVE_EXTENSIONS else file.load()
+		is_live = isinstance(file, Directory) or file.get_extension() in Directory._LIVE_EXTENSIONS
+		return file if is_live else file.load()
 
 	# Discover exact members of each layer, allowing upper layers to shadow names.
 	# ----------------------------------------------------------------------
@@ -413,7 +414,10 @@ class Directory(FilesystemItem):
 		plugin = self._plugin(name)
 
 		if os.path.splitext(name)[1] == '.stream':
-			self.touch(name).write(value, append=True)
+			if isinstance(value, bytes):
+				self.touch(name).write(value, append=True)
+			else:
+				raise TypeError('Stream file content must be bytes')
 		elif os.path.splitext(name)[1] == '.log':
 			self.touch(name).write(value)
 		else:

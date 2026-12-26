@@ -6,3 +6,5 @@
 - No implementation or tests verified yet.
 
 - Stage 1 moves the existing macOS metadata batch and cached append/range handles to File. File iteration uses the new Stream for per-reader notifications, retaining the previous missed-event recheck. Native event-loop scheduling at the old watcher boundary remains until stage 2. The passive Stream contains only a deque, Event and the agreed state/validation. Current production and tests were written by the agent; no native results yet.
+
+- Native suite run 51915728479 passed on both supported Python versions for a38e1cc. The follow-up preserves the bytes-only semantic save of .stream files while File.write remains generic, checks symbolic links before opening a retained append handle, and tests ordinary UTF-8 append/cache invalidation. Follow-up checks and storage performance comparison are pending.

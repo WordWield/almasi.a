@@ -40,19 +40,19 @@ class File(FilesystemItem):
 	_load_method = None  # Bound semantic loader.
 	_hash_method = None  # Bound hash calculation.
 
-	# ==========================================================================
+	# ======================================================================
 	# FRAMEWORK METHODS
-	# ==========================================================================
+	# ======================================================================
 
 	# Bind the format loader and hash operation to this file.
 	# --------------------------------------------------------------------------
 	def __init__(
 		self,
-		lib,
-		path,
-		route,
-		load_method = None,
-		hash_method = None
+		lib,                 # Library supplying the physical file.
+		path,                # Canonical physical path.
+		route,               # Logical namespace route.
+		load_method = None,  # Bound format loader.
+		hash_method = None   # Bound physical hash calculation.
 	):
 		super().__init__(lib, path, route)
 
@@ -100,11 +100,17 @@ class File(FilesystemItem):
 			with suppress(FileNotFoundError):
 				os.utime(path, None)
 
+	# Route mutations through the directory that owns the physical file.
+	# ----------------------------------------------------------------------
+	def _parent_directory(self):
+		lib = self.get_lib()
+		return lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Clear retained hash state after a successful filesystem mutation.
+	# Release retained handles and hash state after native invalidation.
 	# ----------------------------------------------------------------------
 	def invalidate(self):
 		with self._lock:
@@ -193,7 +199,10 @@ class File(FilesystemItem):
 				if data:
 					with self._lock:
 						if self._writer is None:
-							self._writer = open(self.get_path(), 'ab')
+							if not os.path.islink(self.get_path()):
+								self._writer = open(self.get_path(), 'ab')
+							else:
+								raise ValueError('Symbolic link is not allowed')
 
 							if sys.platform == 'darwin':
 								with File._metadata_lock:
@@ -213,9 +222,3 @@ class File(FilesystemItem):
 				self._parent_directory().write(self.get_name(), data)
 		else:
 			raise TypeError('File content must be str or bytes')
-
-	# Route mutations through the directory that owns the physical file.
-	# ----------------------------------------------------------------------
-	def _parent_directory(self):
-		lib = self.get_lib()
-		return lib.Directory(lib, os.path.dirname(self.get_path()), self.get_route().rsplit('.', 1)[0])
