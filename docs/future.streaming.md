@@ -538,6 +538,10 @@ A callable passed to stream() selects continuing observation of dependencies, as
 
 **Reason for A:** The caller already knows which observation it is refreshing. Avoid rediscovering identity through a parallel matching mechanism. Both alternatives must preserve ordinary method results, exactly-once invocation and existing public contracts except approved changes.
 
+### Question 6 continuation — Observation and Stream construction (open)
+
+Owner proposed `DataManager.observe(source).stream()` as the internal composition behind the single public entry point `a.stream(...)` (and inherited `o.stream(...)`). In this candidate, observe returns a Resource and stream is a Resource method. Current DataManager has subscribe/unsubscribe, not observe; current Resource has subscribe(callback), not stream(). The separation is coherent if observation creation and delivery are genuinely distinct responsibilities. Under accepted one-to-one cardinality, Resource.stream() must not create a new channel on every invocation or require separately managed public subscription; consider one owned Stream reference, and whether a property suffices if it merely retrieves it. Preserve deterministic cleanup on Stream.stop(), independent Resources for independent logical consumers, shared physical observation, existing API except agreed changes, and performance. Compare this composition with DataManager.stream(source) returning the channel directly. Do not assume a new public API, a particular creation/start boundary, or a final ownership direction before owner approval.
+
 ### Accepted decisions during this session
 
 1. **Single logical consumer per Stream (2026-12-25).** The owner approved Alternative A. A source creates independent streams for independent consumers. No generic broadcast, competing-consumer semantics, per-reader retention or stream subscriber registry. Preserve independent readers of the same file and shared physical observation by Resource. MCP can retain one logical native stream per URI and use its existing SDK fan-out. This establishes reader cardinality, not the complete lifecycle, restart, or buffering contract.
