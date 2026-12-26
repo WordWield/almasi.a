@@ -19,6 +19,7 @@ from contextlib        import aclosing
 from queue import Queue
 from time import monotonic, sleep
 from unittest import TestCase
+from unittest.mock import patch
 from weakref import ref
 
 from almasi import a
@@ -53,8 +54,11 @@ class TestStreamResource(a.Tester):
 
 			await first.aclose()
 			reference = ref(left)
-			del left
+			with patch.object(a.DataManager, 'unsubscribe', side_effect=AssertionError('Legacy retirement')):
+				del left
+
 			assert reference() is None
+			assert reference not in a.DataManager._resources
 
 			file.append(b'ghi', binary=True)
 			assert await asyncio.wait_for(anext(second), 5) == b'ghi'

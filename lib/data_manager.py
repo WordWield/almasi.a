@@ -71,15 +71,23 @@ class DataManager(Singleton):
 	def _end_write_tracking(self):
 		return None
 
-	# Release the source registration when its stream is no longer owned.
+	# Release a registration directly by its existing key.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _retire_stream(cls, reference):
 		with DataManager._lock:
-			resource = DataManager._resources.get(reference)
+			resource = DataManager._resources.pop(reference, None)
 
 			if resource is not None:
-				resource.unsubscribe()
+				resource.callback = None
+				unused_ids = resource.observed_ids.copy()
+
+				for other in DataManager._resources.values():
+					unused_ids.difference_update(other.observed_ids)
+
+				if unused_ids:
+					for manager in DataManager.__subclasses__():
+						manager()._unsubscribe(unused_ids)
 
 	# Deliver a source batch on the stream's consuming event loop.
 	# ----------------------------------------------------------------------
@@ -174,15 +182,7 @@ class DataManager(Singleton):
 			key = next((key for key, other in DataManager._resources.items() if other is resource), None)
 
 			if key is not None:
-				DataManager._resources.pop(key)
-				unused_ids = resource.observed_ids.copy()
-
-				for other in DataManager._resources.values():
-					unused_ids.difference_update(other.observed_ids)
-
-				if unused_ids:
-					for manager in DataManager.__subclasses__():
-						manager()._unsubscribe(unused_ids)
+				cls._retire_stream(key)
 
 	# Deliver native source changes to every interested Resource.
 	# ----------------------------------------------------------------------
