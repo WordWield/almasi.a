@@ -67,6 +67,24 @@ class TestLogResource(a.Tester):
 			assert os.listdir(root) == ['data.log']
 			assert a.Directory(a, root, 'reopened').data.read() == log.read()
 
+	# Ignore an interrupted final record without hiding invalid complete records.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_partial_utf8(cls):
+		with tempfile.TemporaryDirectory() as root:
+			log = a.Directory(a, root, 'log_test').touch('data.log')
+
+			with open(log.get_path(), 'wb') as file:
+				file.write(b'1.0\t"complete"\n2.0\t"\xe2\x82')
+
+			assert log.read() == [(1.0, 'complete')]
+
+			with open(log.get_path(), 'ab') as file:
+				file.write(b'"\n')
+
+			with TestCase().assertRaises(UnicodeDecodeError):
+				log.read()
+
 	# Reject invalid time bounds and nontext input.
 	# ----------------------------------------------------------------------
 	@classmethod

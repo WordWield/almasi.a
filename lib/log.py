@@ -34,7 +34,17 @@ class Log(File):
 		if position is None or (type(position) in (int, float) and isfinite(position)):
 			result = []
 
-			for line in super().read().split('\n')[:-1]:
+			try:
+				data = super().read()
+			except UnicodeDecodeError as error:
+				end = error.object.rfind(b'\n') + 1
+
+				if error.start >= end:
+					data = error.object[:end].decode(error.encoding)
+				else:
+					raise
+
+			for line in data.split('\n')[:-1]:
 				timestamp, text = line.split('\t', 1)
 				timestamp       = float(timestamp)
 

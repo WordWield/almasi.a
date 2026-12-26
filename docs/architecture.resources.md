@@ -142,17 +142,19 @@ full reads open the current path. The existing macOS metadata batching remains
 owned by File. `Directory.save` appends to .stream and .log formats as before.
 
 `aiter(file)` follows existing and appended raw bytes independently from offset zero.
-It owns a read handle and a temporary observation, consumes notifications through
-Stream, and closes both on cancellation or explicit aclose(). Current EOF is not
+It owns a read handle and a temporary observation, coalesces readiness notifications
+in an event, and closes both on cancellation or explicit aclose(). Current EOF is not
 termination. Until the DataManager/Resource migration, physical notifications cross
 from FileManager into the consumer event loop using native thread-safe scheduling.
 The previous one-second fallback remains for missed physical events. It belongs
 to file following, not Stream itself. Independent readers each have their own
-channel and byte position.
+readiness event and byte position. The generic Stream carries data, not redundant
+file-readiness signals.
 
 `Log.write(data: str)` appends a timestamp, tab and JSON-escaped UTF-8 text terminated
 by LF. `Log.read(position=None)` returns (float timestamp, str text) records in file
-order, excluding the trailing incomplete line. The time bound is inclusive.
+order, excluding the trailing incomplete line, including an interrupted UTF-8
+character. Invalid UTF-8 in a complete record still raises. The time bound is inclusive.
 The optional per-carrier `filter` is None or a callable returning str.
 Callback exceptions or invalid return values prevent writing. Assign it before
 writing; it is not persisted or shared with independently resolved carriers.

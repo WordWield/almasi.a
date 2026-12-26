@@ -6,8 +6,8 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Physical reads, appends and independent readers of one file.
-# Delegates: Replacement and namespace invalidation to Directory, value
-# transfer to Stream and physical observation to Resource.
+# Delegates: Replacement and namespace invalidation to Directory, physical
+# observation to Resource.
 # ==============================================================================
 
 import asyncio
@@ -21,7 +21,6 @@ from threading       import Lock
 
 from .change_queue    import ChangeQueue
 from .filesystem_item import FilesystemItem
-from .stream          import Stream
 
 
 class File(FilesystemItem):
@@ -64,33 +63,38 @@ class File(FilesystemItem):
 	# Follow one physical file from its beginning independently of other readers.
 	# ----------------------------------------------------------------------
 	async def __aiter__(self) -> AsyncIterator[bytes]:
-		loop    = asyncio.get_running_loop()
-		changes = Stream(dict)
+		loop  = asyncio.get_running_loop()
+		ready = asyncio.Event()
 
 		with open(self.get_path(), 'rb') as source:
-			resource = self.subscribe(partial(loop.call_soon_threadsafe, changes))
-			iterator = aiter(changes)
+			resource = self.subscribe(partial(self._notify, loop, ready))
 
 			try:
 				while True:
+					ready.clear()
 					data = source.read(self._CHUNK_SIZE)
 
 					if data:
 						yield data
 					else:
-						timer = loop.call_later(self._READ_TIMEOUT, changes, {})
+						timer = loop.call_later(self._READ_TIMEOUT, ready.set)
 
 						try:
-							await anext(iterator)
+							await ready.wait()
 						finally:
 							timer.cancel()
 			finally:
 				resource.unsubscribe()
-				await iterator.aclose()
 
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Coalesce native change notifications on the reader's own event loop.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _notify(loop, ready, _changes):
+		loop.call_soon_threadsafe(ready.set)
 
 	# Make open-file writes visible to native macOS observation in batches.
 	# ----------------------------------------------------------------------

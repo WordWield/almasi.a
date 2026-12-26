@@ -19,6 +19,9 @@ from contextlib        import aclosing
 from queue import Queue
 from time import monotonic, sleep
 from unittest import TestCase
+from unittest.mock import patch
+
+from watchfiles import Change
 
 from almasi import a
 
@@ -53,14 +56,22 @@ class TestStreamResource(a.Tester):
 					pending.cancel()
 					await asyncio.gather(pending, return_exceptions=True)
 
-			pending = asyncio.create_task(anext(first))
+			source = first.ag_frame.f_locals['source']
 
-			try:
+			with patch.object(source, 'read', wraps=source.read) as read:
+				for _ in range(100):
+					a.services.FileManager.receive_updates({(Change.modified, stream.get_path())})
+
 				await asyncio.sleep(0)
-				assert not pending.done()
-			finally:
-				pending.cancel()
-				await asyncio.gather(pending, return_exceptions=True)
+				pending = asyncio.create_task(anext(first))
+
+				try:
+					await asyncio.sleep(0)
+					assert not pending.done()
+					assert read.call_count == 1
+				finally:
+					pending.cancel()
+					await asyncio.gather(pending, return_exceptions=True)
 
 			assert pending.cancelled()
 			assert first.ag_frame is None
