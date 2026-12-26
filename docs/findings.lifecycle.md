@@ -91,3 +91,5 @@ MCP migrated acceptance passed on both Python versions, CI 51932527520. HTTP job
 ## Native Platform recovery and diagnostic witness
 
 Platform #19 runtime 51932972909 completed all steps successfully including actual Project runtime and fixture removal on updated pins, confirming restoration of Docker availability in CI. The HTTP diagnostic records a weak Stream reference and response identity before delivery, then reports whether the O cache still owns that exact source following disconnect and garbage collection. It does not retain the Stream in the diagnostic record, drop the response, or remove the failing acceptance assertion. Exact reference ownership remains unverified until the diagnostic run completes. MCP review running on owner-approved revision.
+
+MCP exact-revision review completed with no findings and merge c783017 independently confirmed; the explicit Culture review scope was requested, although the receipt does not itemize coverage. HTTP retention witness remains pending.
