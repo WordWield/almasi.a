@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–19 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–20 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -351,7 +351,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 2 | Element type declaration, default, runtime validation and value ownership | Accepted: A |
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
-| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–19; normal/exceptional completion, strict post-end behavior and single-use iteration accepted; exact contracts and synchronization open |
+| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–20; public Stream API accepted; exception-class boundary and private synchronization contracts open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Pending |
@@ -600,6 +600,8 @@ Candidate B: a weak-key mapping (Stream to Resource), provided Resource and all 
 18. **Strict producer termination (2026-12-25, Decisions).** Owner explicitly approved: “Утверждаю B: любые попытки записи или повторного завершения после end() вызывают RuntimeError.” After successful admission of the terminal marker by end(error=None), no later call to Stream.__call__ or Stream.end is admitted, even while preceding elements remain queued. Both operations raise RuntimeError on terminal misuse; repeated end is not idempotent and cannot replace the original terminal outcome. This extends Decisions 13 and 17. The check and admission must be atomic relative to each other, preserving the existing FIFO/no-silent-loss contract for accepted items. No new public state query is implied. Exact error types admitted by end, success return values, iterator reuse and synchronization implementation remain to be agreed. No production implementation authorized.
 
 19. **One iteration per Stream lifetime (2026-12-25, Decisions).** Owner explicitly approved: “Утверждаю A: Stream допускает только одну итерацию за всё время существования.” Stream is a single-use transfer, not a replayable collection or resumable channel. A second iteration is not admitted, whether concurrent or sequential, even if the first iteration ended, failed or was abandoned. Independent consumers and replay of a stored source require independent Streams; preserve source-level reader independence. The exact exception for a second iteration and the internal atomic claim of the reader remain to be agreed. This extends Decisions 1, 10 and 11. No production implementation authorized.
+
+20. **Complete public Stream API (2026-12-25, Decisions).** Owner explicitly approved the presented API and success return values: `__init__(element_type=bytes)`, `__call__(value)`, `__aiter__()`, `end(error=None)`. The producer operations __call__ and end return None on success; invalid types raise TypeError; repeated iteration, repeated end and admission after end raise RuntimeError. The constructor creates a passive single-use channel with the declared runtime element type; __aiter__ exposes ordinary asynchronous iteration. No public status query, chaining, capacity, start/stop or fail method. Preserve all previous decisions on FIFO, error delivery, ownership and type checking. The precise valid exception class boundary, private implementation method contracts and atomic synchronization remain to be reviewed. No production implementation authorized.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
