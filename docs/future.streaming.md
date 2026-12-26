@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–23 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–24 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -351,7 +351,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 2 | Element type declaration, default, runtime validation and value ownership | Accepted: A |
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
-| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–23; public Stream API, exception-class boundary and consumer-scoped abandonment accepted; private synchronization contracts open |
+| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–24; public Stream API, exception-class boundary, consumer-scoped abandonment and rejection of locks/Futures accepted; waiting and source execution-context integration open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Pending |
@@ -644,6 +644,8 @@ Owner requested exploration of variant A without changing the approved API. This
 22. **Idempotent Stream completion (2026-12-25, Decisions).** Owner explicitly revised the strict repeated-end rule: a subsequent `end()` is ignored once the stream is no longer running. The first successful `end(error=None)` determines the terminal result; later calls return None without replacing the error or changing state. The owner confirmed the separate internal fields `_is_streaming` (initially True) and `_error` (initially None), with the flag name explicitly confirmed. The first successful end stores the error, sets `_is_streaming` to False and wakes the reader. The queue contains only data; no EOF or error marker and no `_outcome` field are needed. This revises the internal EOF-token representation of Decision 13. Completion and data admission remain atomic. Writing after completion still raises RuntimeError. This supersedes only the repeated-end portions of Decisions 18 and 20. All other accepted delivery and iteration contracts remain unchanged. No production implementation authorized.
 
 23. **Lightweight exception propagation (2026-12-25, Voice Decisions).** Following confirmation that Stream is passive and does not inherit Lifecycle or own a lifetime Future, the owner accepted the proposed simple exception policy: `end(error=None)` accepts an instance of BaseException (including asyncio.CancelledError) or None, except StopIteration and StopAsyncIteration, including their subclasses, which are reserved for Python iteration and would not preserve transparent propagation. Invalid arguments on the first completion raise TypeError without closing the stream. Subsequent end calls are ignored as in Decision 22. After draining admitted data, the iterator raises the original accepted exception without classification, conversion, or a separate error-handling mechanism. No production implementation authorized.
+
+24. **Single-context lightweight Stream (2026-12-25, Decisions).** Owner explicitly rejected locks and Futures in Stream after the discussion of single-thread delivery: "Yes, no lock, no futures, Geez! :)". Stream is a passive, single-purpose channel; no Stream-owned execution context, lock or explicit Future. Keep admission, completion and consumption in one execution context. Preserve synchronous nonblocking publication, FIFO, asynchronous waiting without polling, completion wakeup and consumer-scoped ownership. Current FileManager._start_loop creates a separate native watcher thread and _watch calls receive_updates directly; same-context delivery is not yet guaranteed by the existing implementation. Investigate how existing source and execution boundaries can satisfy this requirement without adding redundant mechanisms or losing performance. No replacement waiting primitive, source delivery adapter or production implementation approved.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
