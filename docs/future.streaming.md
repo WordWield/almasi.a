@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–38 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–39 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -674,6 +674,8 @@ Owner requested exploration of variant A without changing the approved API. This
 37. **Resource as a change source (2026-12-26, Decisions).** Owner explicitly approved `a.stream(resource, once=False, values=False)` as a source of change mappings and TypeError for `values=True` (including the unchanged default). Resource describes observed identities and does not acquire a universal reading API. The successful result is Stream, with normal common termination and weak-reference ownership contracts. Empty and replaced dependency-set semantics, exact registration methods and View publication timing remain open. No approval of an additional public API or altered View contract is implied.
 
 38. **Dependency membership independent of Stream lifetime (2026-12-26, Decisions).** Owner explicitly approved that an empty Resource does not end its live change Stream and that Tracker may replace dependencies while retaining the same Stream. Physical observation of unused IDs must be released even when the Stream remains live. When new dependencies become available, observation resumes without a new consuming execution. DataManager retains only the agreed weak Stream registration; collection of Stream retires Resource. Preserve failed tracking rollback, finite-stream completion and the existing File-specific terminal deletion contract. Verify no retained strong path, empty-set retirement and resumed delivery in native tests. Exact replacement and registration method contracts and initial delivery semantics remain open.
+
+39. **Resource owns its identity membership (2026-12-26, Decisions).** Owner explicitly rejected DataManager.set_observed_ids(resource, ids): managing Resource IDs belongs to Resource itself, not DataManager. If a new membership method is necessary, it belongs to Resource (update_ids suggested by the owner; exact signature and semantics not yet accepted). Tracker discovers dependencies; DataManager manages physical observation and delivery, not Resource membership decisions. Reuse existing operations where possible; no duplicate ownership or extra registry. Preserve Decision 38 and shared physical observation retirement. No production implementation authorized by this clarification.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
