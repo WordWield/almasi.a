@@ -47,7 +47,7 @@ class FileReadTracking(a.base.Installer):
 					child = layer.__children__.get(name)
 					if child is not None: break
 
-		return child if FileReadTracking._is_data_file(child) and not isinstance(child, a.Stream) else None
+		return child if FileReadTracking._is_data_file(child) and state.get(name) is not child else None
 
 	# Return the cached value and report only file-backed bindings.
 	# ----------------------------------------------------------------------

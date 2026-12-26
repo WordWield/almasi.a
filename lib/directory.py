@@ -13,13 +13,15 @@ from fnmatch import fnmatchcase
 
 from .filesystem_item import FilesystemItem
 from .file            import File
-from .stream          import Stream
+from .log             import Log
 from .imports         import Imports
 from .view            import View
 from .module_view     import ModuleView
 
 
 class Directory(FilesystemItem):
+
+	_LIVE_EXTENSIONS = ('.stream', '.log')  # Formats exposed as live file carriers.
 
 	# Weak references keep namespace tracking from extending object lifetimes.
 	__namespace_faces__ = weakref.WeakSet()
@@ -102,7 +104,7 @@ class Directory(FilesystemItem):
 	# ----------------------------------------------------------------------
 	@staticmethod
 	def _namespace_value(file):
-		return file if isinstance(file, (Stream, Directory)) else file.load()
+		return file if isinstance(file, Directory) or file.get_extension() in Directory._LIVE_EXTENSIONS else file.load()
 
 	# Discover exact members of each layer, allowing upper layers to shadow names.
 	# ----------------------------------------------------------------------
@@ -410,7 +412,9 @@ class Directory(FilesystemItem):
 		path   = self._destination(name)
 		plugin = self._plugin(name)
 
-		if os.path.splitext(name)[1] in ('.stream', '.log'):
+		if os.path.splitext(name)[1] == '.stream':
+			self.touch(name).write(value, append=True)
+		elif os.path.splitext(name)[1] == '.log':
 			self.touch(name).write(value)
 		else:
 			try:
@@ -488,7 +492,12 @@ class Directory(FilesystemItem):
 
 			if file is not None:
 				if isinstance(file, File):
-					result = file.read() if isinstance(file, Stream) else file.load()
+					if file.get_extension() == '.stream':
+						result = file.read(binary=True)
+					elif isinstance(file, Log):
+						result = file.read()
+					else:
+						result = file.load()
 				else:
 					raise IsADirectoryError(file.get_path())
 			else:
@@ -507,7 +516,7 @@ class Directory(FilesystemItem):
 		file = self.__resolve__(name)
 
 		if isinstance(file, File):
-			result = File.read(file, binary) if isinstance(file, Stream) else file.read(binary)
+			result = File.read(file, binary) if isinstance(file, Log) else file.read(binary)
 		elif file is None and os.path.isfile(path):
 			result = File(self.get_lib(), path, f'{self.get_route()}.{name}').read(binary)
 		else:

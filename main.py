@@ -140,7 +140,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	PersistentLifecycle = PersistentLifecycle  # Creation and destruction independent of activation.
 	DataManager         = DataManager          # Shared data operations for resource implementations.
 	Resource            = Resource             # Observable resource interface for tracking changes.
-	Stream              = Stream               # Persistent byte stream for incremental reads and writes.
+	Stream              = Stream               # Passive typed channel for one asynchronous consumer.
 	Log                 = Log                  # Persistent log for recording ordered events.
 	FilesystemItem      = FilesystemItem       # Shared filesystem identity and operations for carriers.
 	File                = File                 # File carrier for loading and accessing stored content.

@@ -2,158 +2,99 @@
 # STREAM
 # ==============================================================================
 # PURPOSE:
-# Append binary data, read independent byte ranges and follow appended bytes.
+# Transfer typed values to one asynchronous consumer in admission order.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Byte-oriented append, range access and independent live readers.
-# Delegates: Filesystem identity and subscription to File.
+# Owns: Buffered values and terminal outcome within one event loop.
+# Delegates: Execution, source observation and consumer lifetime to their owners.
 # ==============================================================================
 
-import os
-import sys
+from asyncio         import Event
+from collections     import deque
 from collections.abc import AsyncIterator
-from contextlib      import suppress
-from functools       import partial
-from threading       import Lock
-
-from .change_queue import ChangeQueue
-from .file         import File
-from .future       import Future
 
 
-class Stream(File):
+class Stream:
 
-	_CHUNK_SIZE   = 65536  # Maximum bytes delivered in one iteration.
-	_READ_TIMEOUT = 1      # Recheck if the physical observer misses a write.
+	_DEFAULT_ELEMENT_TYPE = bytes                               # Default channel element type.
+	_ITERATION_ERRORS     = (StopIteration, StopAsyncIteration)  # Reserved iteration control.
 
-	_metadata_queue = None  # Shared metadata updates for open-file writes.
-	_metadata_lock  = Lock()  # Serialize creation of the shared metadata queue.
+	_element_type = None   # Type admitted by this channel.
+	_queue        = None   # Pending values in admission order.
+	_ready        = None   # Notification of new data or completion.
+	_is_streaming = True   # Whether further values may be admitted.
+	_is_iterated  = False  # Whether the sole consumer has begun iteration.
+	_error        = None   # Original terminal error, if any.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Keep file handles lazy so namespace discovery never opens a file.
+	# Create an unbounded channel for a single event loop and consumer.
 	# ----------------------------------------------------------------------
 	def __init__(
 		self,
-		lib,                 # Library supplying the physical file.
-		path,                # Existing stream file path.
-		route,               # Logical namespace route.
-		load_method = None,  # Inherited File read callback.
-		hash_method = None   # Inherited File hash callback.
+		element_type : type = _DEFAULT_ELEMENT_TYPE  # Runtime type of admitted values.
 	):
-		super().__init__(lib, path, route, load_method, hash_method)
+		if isinstance(element_type, type):
+			self._element_type = element_type
+			self._queue        = deque()
+			self._ready        = Event()
+		else:
+			raise TypeError('element_type must be a type')
 
-		self._reader = None
-		self._writer = None
-		self._lock   = Lock()
-
-	# Follow the file independently until the consumer closes its iterator.
+	# Admit a value without blocking or copying it.
 	# ----------------------------------------------------------------------
-	async def __aiter__(self) -> AsyncIterator[bytes]:
-		wake_futures = [Future()]
+	def __call__(
+		self,
+		value  # Value matching the declared element type.
+	) -> None:
+		if self._is_streaming:
+			if isinstance(value, self._element_type):
+				self._queue.append(value)
+				self._ready.set()
+			else:
+				raise TypeError('Invalid stream element type')
+		else:
+			raise RuntimeError('Stream ended')
 
-		with open(self.get_path(), 'rb') as source:
-			resource = self.subscribe(partial(self._notify, wake_futures))
-
-			try:
-				while True:
-					wake_futures[0] = Future()
-					data            = source.read(self._CHUNK_SIZE)
-
-					if data:
-						yield data
-					else:
-						try:
-							await wake_futures[0].aget_result(timeout=self._READ_TIMEOUT)
-						except TimeoutError:
-							wake_futures[0].cancel()
-			finally:
-				resource.unsubscribe()
-				wake_futures[0].cancel()
-
-	# ======================================================================
-	# PRIVATE METHODS
-	# ======================================================================
-
-	# Wake the current reader when the physical file changes.
+	# Drain admitted values before exposing the first terminal outcome.
 	# ----------------------------------------------------------------------
-	@staticmethod
-	def _notify(wake_futures, _changes):
-		wake_futures[0].set_result(None)
+	async def __aiter__(self) -> AsyncIterator:
+		if not self._is_iterated:
+			self._is_iterated = True
 
-	# Make open-file writes visible to native macOS observation in batches.
-	# ----------------------------------------------------------------------
-	@staticmethod
-	def _touch_files(paths, group):
-		for path in paths:
-			with suppress(FileNotFoundError):
-				os.utime(path, None)
+			while True:
+				if self._queue:
+					yield self._queue.popleft()
+				elif self._is_streaming:
+					self._ready.clear()
+					await self._ready.wait()
+				elif self._error is None:
+					break
+				else:
+					raise self._error
+		else:
+			raise RuntimeError('Stream already consumed')
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Release handles when the native namespace invalidates the carrier.
+	# Complete the channel once and wake an idle consumer.
 	# ----------------------------------------------------------------------
-	def invalidate(self):
-		with self._lock:
-			for file in (self._reader, self._writer):
-				if file is not None:
-					file.close()
-
-			self._reader = None
-			self._writer = None
-
-			super().invalidate()
-
-	# Read current bytes without retaining a logical reader position.
-	# ----------------------------------------------------------------------
-	def read(
+	def end(
 		self,
-		position : int | None = None,  # Absolute byte offset; None starts at zero.
-		length   : int | None = None   # Maximum bytes; None reads to EOF.
-	) -> bytes:
-		if position is None:
-			position = 0
-
-		if type(position) is int and position >= 0:
-			if length is None or (type(length) is int and length >= 0):
-				with self._lock:
-					if self._reader is None:
-						self._reader = open(self.get_path(), 'rb', buffering=0)
-
-					self._reader.seek(position)
-					result = self._reader.read() if length is None else self._reader.read(length)
-			else:
-				raise ValueError('length must be a non-negative integer or None')
-		else:
-			raise ValueError('position must be a non-negative integer or None')
-
-		return result
-
-	# Append and flush bytes without opening the file for every write.
-	# ----------------------------------------------------------------------
-	def write(
-		self,
-		data : bytes  # Bytes to append to the existing file.
+		error : BaseException | None = None  # Original terminal failure, if any.
 	) -> None:
-		if isinstance(data, bytes):
-			if data:
-				with self._lock:
-					if self._writer is None:
-						self._writer = open(self.get_path(), 'ab')
+		if self._is_streaming:
+			is_valid = error is None or (
+				isinstance(error, BaseException) and not isinstance(error, self._ITERATION_ERRORS)
+			)
 
-						if sys.platform == 'darwin':
-							with Stream._metadata_lock:
-								if Stream._metadata_queue is None:
-									Stream._metadata_queue = ChangeQueue(Stream._touch_files)
-
-					self._writer.write(data)
-					self._writer.flush()
-
-				if sys.platform == 'darwin':
-					Stream._metadata_queue.submit([self.get_path()])
-		else:
-			raise TypeError('Stream data must be bytes')
+			if is_valid:
+				self._error        = error
+				self._is_streaming = False
+				self._ready.set()
+			else:
+				raise TypeError('error must be None or a non-iteration exception')
