@@ -430,12 +430,19 @@ class TestResourceSubscriptions(a.Tester):
 				with a.services.Tracker.track_reads(resource) as same:
 					assert same is resource
 					assert directory.load('two.txt') == 'two'
+					cls._publish((Change.modified, one))
+					cls._publish((Change.modified, two))
+					assert events == [{one: a.DataManager.ADDED}, {one: a.DataManager.CHANGED}]
 
 				cls._flush()
 				assert resource.observed_ids == {two}
-				assert events == [{one: a.DataManager.ADDED}, {two: a.DataManager.ADDED}]
+				assert events == [
+					{one: a.DataManager.ADDED},
+					{one: a.DataManager.CHANGED},
+					{two: a.DataManager.ADDED}
+				]
 				cls._publish((Change.modified, one))
-				assert len(events) == 2
+				assert len(events) == 3
 				cls._publish((Change.modified, two))
 				assert events[-1] == {two: a.DataManager.CHANGED}
 
@@ -443,7 +450,7 @@ class TestResourceSubscriptions(a.Tester):
 					assert directory.load('two.txt') == 'two'
 
 				cls._flush()
-				assert len(events) == 3
+				assert len(events) == 4
 
 				with a.services.Tracker.track_reads(resource):
 					assert True

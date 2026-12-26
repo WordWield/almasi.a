@@ -26,11 +26,10 @@ Import with `from almasi import a`. Core automatically calls `a.start()` on impo
 - `a.Resource(observed_ids=None)` constructs an independent description of canonical physical path strings and O integer IDs.
 - `observed_ids` exposes an immutable committed set outside tracking and a mutable provisional set inside tracking.
 - `committed_ids` is the authoritative immutable set for physical observation.
-- `is_paused` reports whether tracking suppresses native updates.
 - `update_ids(ids, replacement=True) -> None` replaces committed IDs and signals changed membership. Explicit replacement may produce a new initial mapping; native additions/removals use replacement=False and are delivered once as the original change batch.
 - `collect_ids(ids)` is the Tracker-owned collection context. It exposes the supplied provisional set and commits the outermost collection only on successful exit.
 - `callback` is a framework-owned membership-change signal, not a data callback. Do not assign it from application code.
-- `receive_updates(changes) -> bool` is the framework operation that applies native ADDED/REMOVED membership, returning False while tracking suppresses updates.
+- `receive_updates(changes) -> None` applies native ADDED/REMOVED changes to committed membership.
 
 Use `a.stream(resource, values=False)` to receive change mappings. Independent Streams may share a Resource or observe overlapping IDs. Physical observation follows the union of committed membership; an empty Resource does not end a live Stream. Drop the consumer's Stream and iterator references to retire observation. There is no public subscription or unsubscription method. Initial mappings and subsequent native events are admitted into the consuming event loop; event batches may coalesce or repeat. No per-write delivery guarantee or atomic read-to-observation boundary exists.
 
@@ -74,7 +73,7 @@ The startup gap remains: writes before native observation begins may be missed. 
 
 ## Tracker
 
-`a.services.Tracker.track_reads(resource=None)` and `track_writes(resource=None)` are context managers, yielding a new Resource or the supplied one. During the scope, `resource.observed_ids` is the live collection of accessed IDs and may be edited in place before exit. The previous committed set remains authoritative on failure; successful outermost replacement updates physical observation without replacing the Stream. `Resource.is_paused` suppresses incoming updates during tracking; updates received while paused are discarded, not buffered. Do not concurrently track or change membership on the same Resource. Matching nested scopes collect into separate sets, including reads/writes within nested scopes in their enclosing matching scopes. Execution contexts are isolated by thread and asyncio task. Read and write scopes are independent.
+`a.services.Tracker.track_reads(resource=None)` and `track_writes(resource=None)` are context managers, yielding a new Resource or the supplied one. During the scope, `resource.observed_ids` is the live collection of accessed IDs and may be edited in place before exit. The previous committed set remains authoritative on failure; successful outermost replacement updates physical observation without replacing the Stream. Native updates continue to match committed membership during tracking; they are not suppressed. A failed computation discards only its candidate dependencies, not real native membership changes. Do not concurrently track or change membership on the same Resource. Matching nested scopes collect into separate sets, including reads/writes within nested scopes in their enclosing matching scopes. Execution contexts are isolated by thread and asyncio task. Read and write scopes are independent.
 
 ```python
 from almasi import a

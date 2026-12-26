@@ -52,12 +52,6 @@ class Resource(Module):
 	def committed_ids(self):
 		return self._committed_ids
 
-	# Report whether native updates must be suppressed during tracking.
-	# ----------------------------------------------------------------------
-	@property
-	def is_paused(self):
-		return self._collecting_ids is not None
-
 	# Publish discovered IDs only after a successful collection.
 	# ----------------------------------------------------------------------
 	@contextmanager
@@ -89,17 +83,13 @@ class Resource(Module):
 			if self.callback is not None:
 				self.callback(self, previous_ids, replacement)
 
-	# Apply native membership changes unless tracking suppresses them.
+	# Apply native membership changes to the committed dependencies.
 	# ----------------------------------------------------------------------
 	def receive_updates(
 		self,
 		changes  # Canonical change mapping for this Resource.
-	):
-		accepted = not self.is_paused
-		if accepted:
-			added   = {identifier for identifier, change in changes.items() if change == self.ADDED}
-			removed = {identifier for identifier, change in changes.items() if change == self.REMOVED}
+	) -> None:
+		added   = {identifier for identifier, change in changes.items() if change == self.ADDED}
+		removed = {identifier for identifier, change in changes.items() if change == self.REMOVED}
 
-			self.update_ids((self._committed_ids | added) - removed, replacement=False)
-
-		return accepted
+		self.update_ids((self._committed_ids | added) - removed, replacement=False)

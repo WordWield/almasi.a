@@ -208,7 +208,8 @@ class DataManager(Singleton):
 
 			for resource, deliveries in resources.items():
 				matched = self._match(resource.committed_ids, changes)
-				if matched and resource.receive_updates(matched):
+				if matched:
+					resource.receive_updates(matched)
 					for deliver in deliveries:
 						deliver(matched)
 

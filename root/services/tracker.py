@@ -79,7 +79,7 @@ class Tracker(a.Singleton):
 	def _record_writes(self, ids):
 		self._record('write', ids)
 
-	# Collect identities while suppressing updates; resume and publish on exit.
+	# Collect candidate dependencies and publish them after successful execution.
 	# ----------------------------------------------------------------------
 	@contextmanager
 	def _track(self, resource, operation, start, end, record):

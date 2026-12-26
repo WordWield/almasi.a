@@ -679,6 +679,8 @@ Owner requested exploration of variant A without changing the approved API. This
 
 40. **Eliminate the public subscription entry points (2026-12-26, Decisions).** Owner explicitly approved removal of public subscribe/unsubscribe from Resource and DataManager, with a.stream() as the sole public entry point for observation. No public manual retirement API, compatibility alias or second registration registry. Resource retains ownership of ID membership; source adapters retain physical observation, and Tracker retains dependency discovery. This approves the removal, not an otherwise unapproved method signature or altered View/Reloadable delivery contract. Preserve consumer-owned weak Stream lifetime and Decisions 33–39.
 
+41. **No observation pause during tracking (2026-12-26, Decisions).** Owner explicitly approved removing Resource.is_paused and delivering native changes unconditionally against committed_ids. Resource.receive_updates(changes) applies membership and returns None; DataManager delivers matching batches without an acceptance flag. Candidate collection is not a reason to suppress actual changes to committed dependencies. The previous requirement to discard changes during tracking is superseded. Failed tracking must not publish candidate dependencies; it must not undo real native changes. No additional state or API. Owner subsequently questioned whether _collecting_ids remains necessary; the existing live editable observed_ids contract within tracking scopes has not yet been explicitly revised.
+
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
 ### Roadmap
