@@ -655,4 +655,4 @@ Record subsequent acceptances here and update the corresponding question status.
 
 ### Roadmap
 
-Not yet approved. Prepare the concrete roadmap after the necessary decisions have been accepted, with affected source/API changes, deletion targets, dependencies, proof tests, and per-iteration review gates. Section 12 is a research strategy, not an approved implementation roadmap.
+Owner approved the four-stage implementation Roadmap on 2026-12-25. See [progress.streaming.md](progress.streaming.md) and [findings.streaming.md](findings.streaming.md).

@@ -7,6 +7,9 @@
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Readiness, composition changes and ordered resource retirement.
 # Delegates: Execution, observation and cancellation to Thread and Future.
+# Contract: Successful stop() guarantees that all owned children have stopped.
+# Subclasses must release their own runtime resources on stop and propagate
+# any release failure.
 # ==============================================================================
 
 import asyncio
