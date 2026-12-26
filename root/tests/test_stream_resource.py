@@ -54,6 +54,7 @@ class TestStreamResource(a.Tester):
 
 			await first.aclose()
 			reference = ref(left)
+			hash(reference)
 			with patch.object(a.DataManager, 'unsubscribe', side_effect=AssertionError('Legacy retirement')):
 				del left
 
