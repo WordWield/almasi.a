@@ -17,7 +17,6 @@ import sys
 import tempfile
 
 from functools import partial
-from queue import Queue
 from time import monotonic
 from unittest import TestCase
 from unittest.mock import patch
@@ -83,13 +82,13 @@ class TestProcess(a.Tester):
 		with tempfile.TemporaryDirectory() as root, patch.object(a.A, '__app__', a.Directory(a, root, 'process_test')):
 			process = a.Process('live', [sys.executable, '-u', '-c', 'import time; time.sleep(1); print("ready"); time.sleep(60)'])
 			process_future = await process.start()
-			events       = Queue()
-			subscription = process.stdout.subscribe(events.put)
+			stream   = a.stream(process.stdout, values=False)
+			iterator = aiter(stream)
 
 			try:
 				deadline = monotonic() + 10
 				while ''.join(text for _, text in process.stdout.read()) != 'ready\n':
-					await asyncio.to_thread(events.get, timeout=max(0, deadline - monotonic()))
+					await asyncio.wait_for(anext(iterator), max(0, deadline - monotonic()))
 
 				assert ''.join(text for _, text in process.stdout.read()) == 'ready\n'
 				with TestCase().assertRaises(TimeoutError):
@@ -101,7 +100,7 @@ class TestProcess(a.Tester):
 				assert process.state.load()['status'] == 'exited'
 			finally:
 				await process.stop()
-				subscription.unsubscribe()
+				await iterator.aclose()
 
 	# Preserve the child's session isolation and graceful interrupt behavior.
 	# ----------------------------------------------------------------------
