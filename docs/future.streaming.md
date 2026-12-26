@@ -350,11 +350,11 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
 | 5 | Start, readiness, normal end, cancellation, failure and restart semantics | Open; consumer ownership and observation symmetry discussed below |
-| 6 | Resource stream API, initial delivery, subscriber ownership and first/last retirement | Pending |
+| 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: one Stream per Resource; release invariant accepted; creation and ownership open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Pending |
 | 9 | View projection publication, synchronous readiness and lifetime | Pending |
-| 10 | MCP/HTTP URI/URL interests, shared delivery, remote bridges and shutdown | Pending |
+| 10 | MCP/HTTP URI/URL interests, shared delivery, remote bridges and shutdown | Partially accepted: future one-to-one URI cardinality, implementation deferred; other choices pending |
 | 11 | Socket controller declaration, typed invocation, duplex ownership and protocol integration | Pending |
 | 12 | Scope and acceptance gates of the initial proof, coordinated migration and roadmap | Pending |
 
@@ -551,6 +551,10 @@ A callable passed to stream() selects continuing observation of dependencies, as
 5. **Callable lifetime selection (2026-12-25).** Owner accepted Alternative A: “переданный метод определяет непрерывное наблюдение за его зависимостями, обнаруживаемыми при его вызовах.” A supplied method selects ever, not a finite access trace. Discover and refresh dependencies on the method's actual invocations. This is a partial acceptance within Question 5; it does not settle how to associate invocations, finite-source syntax, terminal/restart semantics, initial delivery, or representation. Do not infer authorization for automatic re-execution, a global method registry, or a new public API.
 
 6. **Deferred HTTP/MCP observation cardinality (2026-12-25).** Owner approved the future invariant: one active URI corresponds to one observation Stream in its protocol, independently of the number of subscribers. HTTP GET and HEAD may discover different dependencies of the same URI; preserve all necessary dependencies without separate observation Streams for those verbs. Preserve public APIs (except explicitly agreed changes), notification semantics, lifecycle cleanup and performance. Do not conflate an observation Stream with a response-body data Stream. Investigate the necessary commonality of HTTP and MCP ownership when this deferred work is undertaken; no common base implementation or dependency-merging mechanism is approved yet. **Deferred: do not implement as part of the current migration.**
+
+7. **Resource–Stream cardinality (2026-12-25, Voice Decisions).** Owner confirmed: every observation `a.Resource` has exactly one associated Stream; not every Stream has a Resource. A generic Stream may transport data without observation (for example, Face audio). Keep observation and transfer as distinct responsibilities. This narrows earlier suggestions of several Streams per Resource; independent observation consumers may require distinct Resources, with physical observation shared by DataManager. It does not change the approved single logical consumer per Stream or require protocol-level broadcast in Core. The deferred URI cardinality decision above remains deferred. Creation, natural ownership, registration, dependency refresh and release ordering are still open; no implementation or API change is approved by this cardinality decision alone.
+
+8. **Observation release invariant (2026-12-25).** Owner requires that successful `stream.stop()`, including when called outside DataManager, releases the associated observation registration and DataManager's strong references so that the Stream and Resource can be collected when no other owners retain them. Release physical watchers only when no other active observation requires them. Do not depend on garbage collection to initiate cleanup. Exact implementation and lifecycle ownership remain open.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
