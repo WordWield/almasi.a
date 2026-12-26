@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–15 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–16 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -351,14 +351,15 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 2 | Element type declaration, default, runtime validation and value ownership | Accepted: A |
 | 3 | Producer admission API, synchronous and asynchronous needs | Accepted: A |
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
-| 5 | Start, readiness, normal end, cancellation, failure and restart semantics | Open; consumer ownership and observation symmetry discussed below |
-| 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: one Stream per Resource; release invariant accepted; creation and ownership open |
+| 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13; failure, repeated completion, admission after end and synchronization open |
+| 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14; remaining representation, initial delivery, defaults and integration contracts open |
 | 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
 | 8 | File/Log/Process storage API, naming and independent readers | Pending |
-| 9 | View projection publication, synchronous readiness and lifetime | Pending |
+| 9 | View projection publication, synchronous readiness and lifetime | Partially accepted: Decision 15 preserves public API; internal integration open |
 | 10 | MCP/HTTP URI/URL interests, shared delivery, remote bridges and shutdown | Partially accepted: future one-to-one URI cardinality, implementation deferred; other choices pending |
 | 11 | Socket controller declaration, typed invocation, duplex ownership and protocol integration | Pending |
 | 12 | Scope and acceptance gates of the initial proof, coordinated migration and roadmap | Pending |
+| 13 | Exact public, protected, framework and private method contracts across affected classes; additions, changes, deletions and ownership | Pending; added by Decision 16 |
 
 ### Question 1 of 12 — Reader cardinality
 
@@ -591,6 +592,8 @@ Candidate B: a weak-key mapping (Stream to Resource), provided Resource and all 
 14. **Unified observation API and source-owned scope (2026-12-25, Voice Decisions).** One public API, `a.stream(source, once=False, values=False)` and its inherited O equivalent, replaces the proposed separate stream_values/stream_changes methods and caller-supplied contents/recursive options. The two boolean coordinates express finite versus continuing transfer and values versus change notifications. The source determines the observed identities, scope and necessary traversal. Directory observation includes descendants, consistent with existing FilesystemItem.subscribe; View retains its own configured recursive selection. File has no descendant scope. The general O nested-observation boundary remains open. The displayed defaults are proposals, not separately ratified; exact initial delivery, value representation and interaction with read/write tracking and callable invocation remain open. Finite versus continuing governs producer completion via Decision 13, not distinct Stream implementations. This revises the earlier source-only selection of all three coordinates. No production implementation authorized.
 
 15. **Preserve View public API (2026-12-25, Voice Decisions).** Owner explicitly requested recording the decision to retain the complete existing View public API, including `View(directory, mask, on_change=None, recursive=False)` and mapping access methods. View owns selection, recursive policy, value realization, revisions and publication of logical catalog changes; the common stream mechanism supplies observation. Do not force View consumers to manage Streams or replace on_change with async iteration. Preserve synchronous initial population before constructor return, callback signature and publication order, effective/inherited namespace roots (including missing layers), changed-source-only loading, observation retirement and performance. Existing View._deliver ignores physical change details and invokes _update; preserve the distinction between physical invalidation and logical View changes. Whether the common API can replace the existing callback without an additional execution or compromising these invariants remains to be verified. View's public API is settled; internal integration is not. No production implementation authorized.
+
+16. **Approval of every method contract (2026-12-25, owner instruction).** Before implementation, reach explicit agreement on every public and private method API introduced, modified or removed by this migration, including framework and protected methods. Present the exact signatures, return values, responsibilities, relevant failure behavior, caller/owner relationships and deletion targets. Include retained methods whose contracts are affected. Do not treat generic roadmap approval as method-level approval; do not invent unreviewed private methods during implementation. If another method becomes necessary, return to Decisions. This requirement applies to this streaming migration. It adds Question 13 (method-by-method API and ownership review) to the existing agenda; questions 5–12 retain their original scope and accepted portions. No implementation authorized.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
