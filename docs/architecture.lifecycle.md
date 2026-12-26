@@ -11,3 +11,22 @@ Observers of a Lifetime Future do not gain implicit cancellation authority. Only
 Declare `__children__ = 'applications'` (or the actual public collection name). The named mapping is the sole composition. Mutate a running composition through `await register(name, child)` and `await unregister(name)`; direct mutation of an active mapping is not supported. Each admitted child is exclusively owned by its parent. While a dedicated destination is present, register and unregister execute the mutation on that destination, including child acquisition, publication and retirement. Calls already on that destination execute directly. Without a dedicated destination declaration, invoke composition operations on the admitting Thread; stopped declarations can be edited from the caller. Remote mutation cancellation drains its admitted operation before returning. A replacement starts before publication; retirement follows withdrawal. Start acquires the declared children in order and rolls back only successful acquisitions. Stop drains the active composition in reverse order, retaining its declaration. `__start__` and `__stop__` delegate to the asynchronous `__start_children__()` and `__stop_children__()` by default. Overrides call these framework methods at the points required by resource dependencies; when an intermediate class has its own acquisition or release, call its inherited hook instead. Each composition is acquired once and released once per lifetime. Both child methods are no-ops for leaf components; release is also a no-op when acquisition did not complete. Keep child rollback, observation and retirement inside Lifecycle. No additional activation phases are required. `__set_child__` validates or specializes a change under the composition lock; `__publish_child__` commits the existing named collection and may extend domain publication. A published change remains committed if subsequent retirement fails; a failed prepublication acquisition does not replace the old child.
 
 Lifecycle automatically observes current child lifetimes and the next membership change using the existing Future wait contract. Explicit withdrawal is not a failure; unexpected terminal completion of an owned child fails its owner, including a clean return. Empty composition remains alive. A custom serving hook provides only its own work; Lifecycle observes the composition alongside it and drains both before resource release. Synchronous serving hooks may return awaitables. Synchronous publication hooks can call the inherited publication directly. Stop owning components before stopping their execution Thread. Cleanup runs on the owning Thread; hooks must not require the native asyncio Task identity to be shared.
+
+## PersistentLifecycle
+
+Inherit `a.PersistentLifecycle` for resources whose existence outlives their
+active lifetime. The subclass implements asynchronous `__create__(*args,
+**kwargs)` and `__destroy__()` hooks. `await create(*args, **kwargs)` forwards
+creation arguments to the former and returns None without starting the
+resource. `await destroy()` first awaits the public `stop()`, then invokes
+the latter and returns None. An exception from stop prevents destruction;
+creation and destruction hook errors propagate. Inherited start and stop
+retain their existing signatures and behavior.
+
+Lifecycle owns the retirement of its managed children; each subclass must
+release its own runtime resources and propagate release failures. The domain
+owner defines persistent identity, existence checks, creation and destruction
+semantics and serializes conflicting operations. No new state or scheduler
+is introduced. The existing terminal-Future failure semantics of Lifecycle
+remain unchanged; a subclass must not allow destruction when its own
+resource release is unconfirmed.
