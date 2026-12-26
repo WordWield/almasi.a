@@ -37,7 +37,7 @@ class TestStreamResource(a.Tester):
 	@staticmethod
 	async def _read_async(stream):
 		assert isinstance(stream, AsyncIterable)
-		stream.append(b'abc')
+		stream.append(b'abc', binary=True)
 
 		async with aclosing(aiter(stream)) as first, aclosing(aiter(stream)) as second:
 			assert await asyncio.wait_for(anext(first), 5) == b'abc'
@@ -48,7 +48,7 @@ class TestStreamResource(a.Tester):
 			try:
 				await asyncio.sleep(0)
 				assert not pending.done()
-				stream.append(b'def')
+				stream.append(b'def', binary=True)
 				assert await asyncio.wait_for(pending, 5) == b'def'
 				assert await asyncio.wait_for(anext(second), 5) == b'def'
 			finally:
@@ -91,8 +91,8 @@ class TestStreamResource(a.Tester):
 			assert isinstance(stream, a.File)
 			assert not isinstance(stream, a.Resource)
 			assert stream.read(binary=True) == b''
-			stream.append(b'abc')
-			directory.data.append(b'def')
+			stream.append(b'abc', binary=True)
+			directory.data.append(b'def', binary=True)
 
 			assert stream.read(binary=True) == b'abcdef'
 			assert stream.read(binary=True, position=2, length=3) == b'cde'
@@ -110,6 +110,26 @@ class TestStreamResource(a.Tester):
 			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
 			asyncio.run(cls._read_async(stream))
 			stream.invalidate()
+
+	# Verify positional replacement, suffix preservation and native EOF writes.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_writes(cls):
+		with tempfile.TemporaryDirectory() as root:
+			file = a.Directory(a, root, 'stream_test').touch('data.stream')
+			file.write(b'abcdef', binary=True)
+			file.write(b'XY', binary=True, position=2, truncate=False)
+			assert file.read(binary=True) == b'abXYef'
+			file.write(b'Z', binary=True, position=3)
+			assert file.read(binary=True) == b'abXZ'
+			file.append(b'!', binary=True)
+			file.write(b'?', binary=True, position=None)
+			assert file.read(binary=True) == b'abXZ!?'
+			file.write('éa')
+			file.write('x', position=2, truncate=False)
+			assert file.read() == 'éx'
+			file.write('')
+			assert file.read() == ''
 
 	# Reject malformed coordinates and invalid content.
 	# ----------------------------------------------------------------------
@@ -135,7 +155,7 @@ class TestStreamResource(a.Tester):
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
 			path      = stream.get_path()
-			stream.append(b'abc')
+			stream.append(b'abc', binary=True)
 			del stream
 			assert os.path.isfile(path)
 			assert a.Directory(a, root, 'reopened').data.read(binary=True) == b'abc'
@@ -156,7 +176,7 @@ class TestStreamResource(a.Tester):
 			try:
 				assert left.get(timeout=2) == right.get(timeout=2) == {path: a.DataManager.ADDED}
 				sleep(0.5)
-				stream.append(b'abc')
+				stream.append(b'abc', binary=True)
 
 				for events in (left, right):
 					deadline = monotonic() + 5
@@ -164,7 +184,7 @@ class TestStreamResource(a.Tester):
 						assert monotonic() <= deadline
 
 				first.unsubscribe()
-				stream.append(b'def')
+				stream.append(b'def', binary=True)
 				assert right.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert stream.read(binary=True) == b'abcdef'
 			finally:
@@ -178,11 +198,11 @@ class TestStreamResource(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			stream = a.Directory(a, root, 'stream_test').touch('data.stream')
 			data   = bytes(range(256)) * 4096
-			stream.append(data)
+			stream.append(data, binary=True)
 
 			with ThreadPoolExecutor(max_workers=3) as pool:
 				futures = [pool.submit(stream.read, True, 1, 1024) for _ in range(30)]
-				stream.append(data)
+				stream.append(data, binary=True)
 
 				for future in futures:
 					assert future.result() == data[1:1025]
@@ -197,9 +217,9 @@ class TestStreamResource(a.Tester):
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
 			other     = a.Directory(a, root, 'reopened').data
-			stream.append(b'abc')
+			stream.append(b'abc', binary=True)
 			assert other.read(binary=True, position=0, length=3) == b'abc'
-			other.append(b'def')
+			other.append(b'def', binary=True)
 			assert stream.read(binary=True) == b'abcdef'
 			assert other.read(binary=True, position=0, length=6) == b'abcdef'
 
@@ -216,7 +236,7 @@ class TestStreamResource(a.Tester):
 		with tempfile.TemporaryDirectory() as root:
 			directory = a.Directory(a, root, 'stream_test')
 			stream    = directory.touch('data.stream')
-			stream.append(b'old')
+			stream.append(b'old', binary=True)
 			assert stream.read(binary=True) == b'old'
 
 			with open(directory.join('replacement'), 'wb') as file:
@@ -225,5 +245,5 @@ class TestStreamResource(a.Tester):
 			os.replace(directory.join('replacement'), stream.get_path())
 			directory.invalidate('data.stream')
 			assert stream.read(binary=True) == b'new'
-			stream.append(b'!')
+			stream.append(b'!', binary=True)
 			assert directory.data.read(binary=True) == b'new!'

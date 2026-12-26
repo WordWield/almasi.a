@@ -135,11 +135,14 @@ persistent files. Namespace access returns live carriers for these formats.
 File.read(binary=False, position=None, length=None) reads text or bytes; position
 and length are nonnegative integers or None. Binary ranges use absolute byte offsets;
 text offsets must start at a valid UTF-8 character boundary and length counts
-characters. The default reads UTF-8 text. File.write(data) replaces physical content;
-File.append(data) appends str or bytes in native append mode and returns None.
-Invalid content raises TypeError; invalid ranges raise ValueError. Empty appends
-are no-ops. Each operation opens and closes its own handle. Native namespace
-invalidation is preserved. Directory.write retains its existing contract.
+characters. The default reads UTF-8 text. File.write(data, binary=False, position=0, truncate=True) writes at an absolute
+byte offset (None means EOF) and truncates the remaining suffix by default.
+Text mode accepts str; binary=True accepts bytes. File.append(data, binary=False)
+delegates to File.write at EOF with truncate=False. Both return None. Invalid
+content raises TypeError; invalid ranges raise ValueError. Text offsets must
+be valid UTF-8 boundaries. Empty appends are no-ops. Each operation opens and
+closes its own handle. Directory.write retains its signature and delegates
+physical writing to File; namespace invalidation remains in Directory.
 
 File has no asynchronous iterator, retained descriptor, polling, lock, queue,
 or platform-specific branch. Streaming consumers will use a.stream(file);
@@ -156,7 +159,7 @@ Log inherits physical append and uses a textual record API.
 
 ```python
 file = directory.touch('output.stream')
-file.append(b'hello')
+file.append(b'hello', binary=True)
 assert file.read(binary=True, position=1, length=2) == b'el'
 
 log = directory.touch('output.log')

@@ -126,7 +126,7 @@ class TestLogResource(a.Tester):
 			directory = a.Directory(a, root, 'tracking_test')
 			stream    = directory.touch('data.stream')
 			log       = directory.touch('records.log')
-			stream.append(b'abc')
+			stream.append(b'abc', binary=True)
 			log.write('abc')
 			original = a.File.read, a.Log.read
 

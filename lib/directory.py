@@ -415,7 +415,7 @@ class Directory(FilesystemItem):
 
 		if os.path.splitext(name)[1] == '.stream':
 			if isinstance(value, bytes):
-				self.touch(name).append(value)
+				self.touch(name).append(value, binary=True)
 			else:
 				raise TypeError('Stream file content must be bytes')
 		elif os.path.splitext(name)[1] == '.log':
@@ -539,17 +539,8 @@ class Directory(FilesystemItem):
 		data : str | bytes  # Physical text or bytes to store.
 	) -> None:
 		path = self._destination(name)
-
-		if isinstance(data, (str, bytes)):
-			binary = isinstance(data, bytes)
-
-			try:
-				with open(path, 'wb' if binary else 'w', encoding=None if binary else 'utf-8', newline=None if binary else '') as target:
-					target.write(data)
-			finally:
-				self._invalidate_children(path)
-		else:
-			raise TypeError('File content must be str or bytes')
+		file = File(self.get_lib(), path, f'{self.get_route()}.{name}')
+		file.write(data, binary=isinstance(data, bytes))
 
 	# Observe the interpreted objects selected by their source.
 	# ----------------------------------------------------------------------

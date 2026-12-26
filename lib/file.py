@@ -5,8 +5,8 @@
 # Provide direct access to file bytes and to the objects they represent.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Physical reads, appends and the format loader bound to this carrier.
-# Delegates: Replacement and namespace invalidation to Directory.
+# Owns: Physical reads, writes and the format loader bound to this carrier.
+# Delegates: Namespace invalidation to Directory.
 # ==============================================================================
 
 import os
@@ -116,39 +116,58 @@ class File(FilesystemItem):
 
 		return result
 
-	# Replace physical content without serializing it through a plugin.
+	# Write physical content at a selected byte offset or at EOF.
 	# ----------------------------------------------------------------------
 	def write(
 		self,
-		data: str | bytes  # Physical text or bytes to store.
+		data     : str | bytes,         # Physical content matching binary mode.
+		binary   : bool       = False,  # Write bytes instead of UTF-8 text.
+		position : int | None = 0,      # Absolute byte offset; None means EOF.
+		truncate : bool       = True    # Remove the suffix after writing.
 	) -> None:
-		self._parent_directory().write(self.get_name(), data)
+		if isinstance(data, bytes if binary else str):
+			if position is None or (type(position) is int and position >= 0):
+				if position is not None or data:
+					directory = self._parent_directory()
+					name      = self.get_name()
+					path      = directory.join(name)
 
-	# Append physical content without replacing existing bytes.
+					if not os.path.islink(path):
+						if position is None:
+							mode = 'a'
+						elif (position == 0 and truncate) or not os.path.exists(path):
+							mode = 'w'
+						else:
+							mode = 'r+'
+
+						try:
+							with open(
+								path, mode + 'b' if binary else mode,
+								encoding = None if binary else self._ENCODING,
+								newline  = None if binary else ''
+							) as target:
+								if position is not None:
+									target.seek(position)
+
+								target.write(data)
+
+								if position is not None and truncate:
+									target.truncate()
+						finally:
+							self.invalidate()
+							directory.invalidate(name)
+					else:
+						raise ValueError(f'Symbolic link is not allowed: {path}')
+			else:
+				raise ValueError('position must be a non-negative integer or None')
+		else:
+			raise TypeError('File content must match binary mode')
+
+	# Append physical content through the same write operation.
 	# ----------------------------------------------------------------------
 	def append(
 		self,
-		data : str | bytes  # Text or bytes to append.
+		data   : str | bytes,        # Physical content matching binary mode.
+		binary : bool        = False  # Append bytes instead of UTF-8 text.
 	) -> None:
-		if isinstance(data, (str, bytes)):
-			if data:
-				directory = self._parent_directory()
-				name      = self.get_name()
-				path      = directory.join(name)
-				binary    = isinstance(data, bytes)
-
-				if not os.path.islink(path):
-					try:
-						with open(
-							path, 'ab' if binary else 'a',
-							encoding = None if binary else self._ENCODING,
-							newline  = None if binary else ''
-						) as target:
-							target.write(data)
-					finally:
-						self.invalidate()
-						directory.invalidate(name)
-				else:
-					raise ValueError(f'Symbolic link is not allowed: {path}')
-		else:
-			raise TypeError('File content must be str or bytes')
+		File.write(self, data, binary=binary, position=None, truncate=False)
