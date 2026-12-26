@@ -35,16 +35,14 @@ class TestLifecycle(a.Tester):
 		starting  = thread.run(component.start)
 		await entered
 		assert not starting.is_done()
+		lifetime_future = await component.start('ignored')
+		assert not starting.is_done() and not lifetime_future.is_done()
 		release.set_result(None)
-		lifetime_future = await starting
+		assert await starting is lifetime_future
 		assert not lifetime_future.is_done()
 
-		try:
-			await component.start()
-		except RuntimeError:
-			assert not lifetime_future.is_done()
-		else:
-			assert False, 'Concurrent start must fail'
+		assert await component.start('ignored') is lifetime_future
+		assert not lifetime_future.is_done()
 
 		await lifetime_future.acancel()
 		assert closed.is_done()
@@ -54,6 +52,45 @@ class TestLifecycle(a.Tester):
 		lifetime_future = await component.start()
 		assert await component.stop() is lifetime_future
 		assert lifetime_future.is_done()
+
+	# Verify cancellation during acquisition and ignored start during release.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _cancel_start(cls):
+		entered_future = a.Future()
+		closing_future = a.Future()
+		release_future = a.Future()
+		events         = []
+
+		class Component(a.Lifecycle):
+
+			async def __start__(self):
+				events.append('start')
+				entered_future.set_result(None)
+				await a.Future()
+
+			async def __stop__(self):
+				events.append('stop')
+				closing_future.set_result(None)
+				await release_future
+
+		component       = Component()
+		worker_thread   = a.Thread.get_current()
+		starting_future = worker_thread.run(component.start)
+		await entered_future
+		lifetime_future = await component.start()
+		stopping_future = worker_thread.run(component.stop)
+		await closing_future
+		second_future = worker_thread.run(component.stop)
+		assert await component.start() is lifetime_future
+		assert not stopping_future.is_done()
+		release_future.set_result(None)
+		assert await stopping_future is lifetime_future
+		assert await second_future is lifetime_future
+		assert await component.stop() is lifetime_future
+		await a.await_all(starting_future)
+		assert starting_future.status == a.Future.CANCELLED
+		assert events == ['start', 'stop']
 
 	@classmethod
 	async def _failure(cls):
@@ -82,6 +119,7 @@ class TestLifecycle(a.Tester):
 
 		try:
 			worker.run(cls._exercise).get_result(timeout=10)
+			worker.run(cls._cancel_start).get_result(timeout=10)
 			worker.run(cls._failure).get_result(timeout=10)
 		finally:
 			worker.stop()

@@ -18,19 +18,21 @@ from docker.models.containers import ExecResult
 from almasi import a
 
 
-class Container(a.Lifecycle):
+class Container(a.PersistentLifecycle):
 
 	_AUTO_REMOVE_ERROR = 'Automatic removal cannot guarantee volume preservation'  # Explain unsafe removal.
-	_POLL_INTERVAL     = 1  # Observe native readiness and termination in seconds.
+	_POLL_INTERVAL     = 1  # Observe native termination in seconds.
 
-	__thread__ = '_thread'  # Independent execution destination for the container lifetime.
+	__thread__                = '_thread'  # Independent execution destination.
+	__thread_daemon__         = True       # Preserve independent native execution.
+	__cancel_start_on_error__ = False      # Observer cancellation does not stop Docker.
 
 	_name       = None  # Logical Docker container name.
 	_image      = None  # Existing image reference.
 	_options    = None  # Native creation options.
 	_id         = None  # Immutable acquired native identity.
 	_thread     = None  # Independent daemon destination.
-	_generation = None  # Ready native execution's start timestamp.
+	_generation = None  # Acquired native execution's start timestamp.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
@@ -49,38 +51,55 @@ class Container(a.Lifecycle):
 		self._options = options
 		self._id      = None
 
-	# Wait for the selected execution's native health before publishing readiness.
+	# Provision the described native resource independently of activation.
 	# ----------------------------------------------------------------------
-	async def __start__(self):
-		state      = self._start()
-		generation = state['StartedAt']
+	async def __create__(self):
+		await a.run_in_thread(self._create)
 
-		if 'Health' in state:
-			while state is not None and state['Health']['Status'] == 'starting':
-				await a.sleep(self._POLL_INTERVAL)
-				state = self._get_state(generation)
+	# Activate or acquire an existing native instance.
+	# ----------------------------------------------------------------------
+	def __start__(self):
+		with closing(docker.from_env()) as client:
+			native = self._get_native(client.containers, self._id or self._name, self._options.get('labels'))
+			if native is not None:
+				self._id = native.id
+				if not native.attrs['State']['Running']:
+					native.start()
+					native.reload()
 
-			if state is not None and state['Running'] and state['Health']['Status'] == 'healthy':
-				self._generation = generation
+				if native.attrs['State']['Running']:
+					self._generation = native.attrs['State']['StartedAt']
+				else:
+					raise RuntimeError('Container is not running')
 			else:
-				raise RuntimeError('Container changed or failed before readiness')
-		else:
-			self._generation = generation
+				raise RuntimeError('Container does not exist')
 
-	# Observe the actual native execution rather than the acquiring Platform.
+	# Observe the acquired execution without following a replacement.
 	# ----------------------------------------------------------------------
 	async def __serve__(self):
-		while self._get_state(self._generation) is not None:
+		while True:
+			with closing(docker.from_env()) as client:
+				native = self._get_native(client.containers, self._id)
+				state  = native.attrs['State'] if native is not None else None
+
+			if state is None or not state['Running'] or state['StartedAt'] != self._generation:
+				break
+
 			await a.sleep(self._POLL_INTERVAL)
 
 		self._generation = None
 
-	# Release an admitted execution on explicit lifetime cancellation or failure.
+	# Release the selected execution, including partial acquisition.
 	# ----------------------------------------------------------------------
 	def __stop__(self):
-		if self._generation is not None:
-			self._stop()
+		if self._generation is not None or self._is_starting:
+			self._release()
 			self._generation = None
+
+	# Remove the released native resource.
+	# ----------------------------------------------------------------------
+	async def __destroy__(self):
+		await a.run_in_thread(self._release, True)
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -122,61 +141,27 @@ class Container(a.Lifecycle):
 
 		return result
 
-	# Acquire a new instance or validate the exact previously discovered instance.
+	# Provision without starting or replacing a native resource.
 	# ----------------------------------------------------------------------
-	def _start(self):
-		if not self._options.get('auto_remove'):
+	def _create(self):
+		if self._id is None and not self._options.get('auto_remove'):
 			with closing(docker.from_env()) as client:
-				native = self._get_native(client.containers, self._id or self._name, self._options.get('labels'))
-
-				if self._id is None:
-					if native is not None and not native.attrs['State']['Running']:
-						native.remove(force=False, v=False)
-						native = None
-
-					if native is None:
-						native = client.containers.create(self._image, name=self._name, **self._options)
-
-					self._id = native.id
-
-					if not native.attrs['State']['Running']:
-						native.start()
-						native.reload()
-
-					result = native.attrs['State']
-				elif native is not None and native.attrs['State']['Running']:
-					result = native.attrs['State']
-				else:
-					raise RuntimeError('Container is not running')
+				self._id = client.containers.create(self._image, name=self._name, **self._options).id
 		else:
-			raise ValueError(self._AUTO_REMOVE_ERROR)
+			raise ValueError('Invalid container creation')
 
-		return result
-
-	# Observe the original running generation without following a replacement.
+	# Release execution or existence by immutable native identity.
 	# ----------------------------------------------------------------------
-	def _get_state(self, generation):
-		with closing(docker.from_env()) as client:
-			native = self._get_native(client.containers, self._id)
-			state  = native.attrs['State'] if native is not None else None
-
-			result = state if state is not None and state['Running'] and state['StartedAt'] == generation else None
-
-		return result
-
-	# Remove only the acquired instance after requesting graceful shutdown.
-	# ----------------------------------------------------------------------
-	def _stop(self):
+	def _release(self, is_destroying=False):
 		if self._id is not None:
-			with closing(docker.from_env()) as client:
+			with closing(docker.from_env()) as client, suppress(NotFound):
 				native = self._get_native(client.containers, self._id)
-
 				if native is not None:
-					with suppress(NotFound):
-						if native.attrs['State']['Running']:
-							native.stop()
-
+					if is_destroying:
 						native.remove(force=False, v=False)
+					elif native.attrs['State']['Running'] and (
+						self._generation is None or native.attrs['State']['StartedAt'] == self._generation):
+						native.stop()
 
 	# Run a command against the acquired native instance and retain its result.
 	# ----------------------------------------------------------------------
@@ -219,14 +204,6 @@ class Container(a.Lifecycle):
 	) -> 'Container | None':
 		return await a.run_in_thread(cls._find, name, labels)
 
-	# Acquire a native execution independently of the calling application's lifetime.
-	# ----------------------------------------------------------------------
-	async def start(self) -> a.Future:
-		if self._thread is None:
-			self._thread = a.Thread(daemon=True)
-
-		return await super().start()
-
 	# Execute a command inside this container without blocking the calling thread.
 	# ----------------------------------------------------------------------
 	async def execute(
@@ -236,10 +213,11 @@ class Container(a.Lifecycle):
 	) -> ExecResult:
 		return await a.run_in_thread(self._execute, cmd, **options)
 
-	# Stop the selected execution environment and remove only its container.
+	# Also stop a discovered native instance without a local lifetime.
 	# ----------------------------------------------------------------------
 	async def stop(self) -> a.Future | None:
 		lifetime_future = await super().stop()
-		await a.run_in_thread(self._stop)
+		if lifetime_future is None:
+			await a.run_in_thread(self._release)
 
 		return lifetime_future

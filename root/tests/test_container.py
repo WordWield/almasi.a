@@ -80,6 +80,10 @@ asyncio.run(main())
 			assert False, 'Unacquired container executed a command'
 
 		try:
+			await container.create()
+			with closing(docker.from_env()) as client:
+				assert not client.api.inspect_container(container.id)['State']['Running']
+
 			caller_thread = a.Thread()
 			caller_thread.start()
 			try:
@@ -93,7 +97,8 @@ asyncio.run(main())
 
 			with closing(docker.from_env()) as client:
 				state = client.api.inspect_container(identifier)['State']
-				assert state['Running'] and state['Health']['Status'] == 'healthy'
+				assert state['Running']
+			assert await container.start() is lifetime_future
 
 			found = await a.Container.get(name, labels={'owner': name})
 			assert isinstance(found, a.Container)
@@ -148,6 +153,8 @@ asyncio.run(main())
 				assert stopped.id == identifier
 
 			await stopped.stop()
+			assert (await a.Container.get(name)).id == identifier
+			await stopped.destroy()
 			await lifetime_future.aget_result(timeout=10)
 			assert await a.Container.get(name) is None
 			with closing(docker.from_env()) as client:
@@ -163,7 +170,9 @@ asyncio.run(main())
 					labels={'owner': name})
 				assert (await a.Container.get(name, labels={'owner': name})).id == leftover.id
 
+			await (await a.Container.get(name, labels={'owner': name})).destroy()
 			replacement = a.Container(name, cls._IMAGE, command=cls._COMMAND, labels={'owner': name})
+			await replacement.create()
 			replacement_future = await replacement.start()
 			assert replacement.id != leftover.id
 
@@ -179,6 +188,8 @@ asyncio.run(main())
 				assert (await a.Container.get(name)).id == replacement.id
 			finally:
 				await replacement_future.acancel()
+				assert (await a.Container.get(name)).id == replacement.id
+				await replacement.destroy()
 				assert await a.Container.get(name) is None
 
 			with open(os.path.join(directory, 'sentinel'), 'r') as file:
@@ -235,6 +246,7 @@ asyncio.run(main())
 		)
 
 		try:
+			await container.create()
 			await container.start()
 			deadline = time.monotonic() + 150
 
@@ -251,7 +263,7 @@ asyncio.run(main())
 				assert 'PASS registry identity and independent interpreter isolation' in output
 				print('PASS registry identity and independent interpreter isolation', flush=True)
 		finally:
-			await container.stop()
+			await container.destroy()
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -264,13 +276,13 @@ asyncio.run(main())
 		container = a.Container('example', cls._IMAGE)
 
 		assert type(container) is a.Container
-		assert isinstance(container, a.Lifecycle)
+		assert isinstance(container, a.PersistentLifecycle)
 		assert not isinstance(container, a.Singleton)
 		assert not hasattr(a.services, 'Docker')
 		assert container.name == 'example'
 		assert container.id is None
 		assert not any(hasattr(a.Container, name) for name in (
-			'create', 'delete', 'list', 'get_current', 'get_state', 'is_running', 'run'
+			'delete', 'list', 'get_current', 'get_state', 'is_running', 'run'
 		))
 
 	# Run the native lifecycle only in the explicitly enabled Docker environment.

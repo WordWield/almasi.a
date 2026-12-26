@@ -7,6 +7,9 @@
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Readiness, composition changes and ordered resource retirement.
 # Delegates: Execution, observation and cancellation to Thread and Future.
+# Contract: Successful stop() guarantees that all owned children have stopped.
+# Subclasses must release their own runtime resources on stop and propagate
+# any release failure.
 # ==============================================================================
 
 import asyncio
@@ -22,11 +25,15 @@ from .thread import Thread
 
 class Lifecycle(Module):
 
-	__children__ = None  # Name of the public owned collection.
-	__thread__   = None  # Name of the dedicated execution destination.
+	__children__              = None   # Name of the public owned collection.
+	__thread__                = None   # Name of the public dedicated execution destination.
+	__thread_daemon__         = False  # Dedicated execution may outlive its caller.
+	__cancel_start_on_error__ = True   # Cancel acquisition when readiness observation fails.
 
 	_lifetime_future  = None   # Complete owned execution.
-	_running          = False  # Readiness and serving admission.
+	_is_starting      = False  # Acquisition before readiness.
+	_is_running       = False  # Ready until successful release.
+	_admission_lock   = None   # Atomic lifetime selection across callers.
 	_changed          = None   # Active composition's next membership change.
 	_composition_lock = None   # Serialize composition changes and retirement.
 
@@ -34,7 +41,7 @@ class Lifecycle(Module):
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Allocate mutual exclusion only for components owning a composition.
+	# Protect lifetime admission and any owned composition.
 	# ----------------------------------------------------------------------
 	def __new__(
 		cls,
@@ -43,6 +50,7 @@ class Lifecycle(Module):
 	):
 		instance = super().__new__(cls)
 
+		instance._admission_lock   = Lock()
 		instance._composition_lock = Lock() if cls.__children__ is not None else None
 
 		return instance
@@ -198,7 +206,8 @@ class Lifecycle(Module):
 
 	# Publish readiness, serve the composition and release all acquired resources.
 	# ----------------------------------------------------------------------
-	async def _run(self, ready, args, kwargs):
+	async def _run(self, ready_future, args, kwargs):
+		self._is_starting = True
 		if self.__thread__ is not None:
 			setattr(self, self.__thread__, Thread.get_current())
 
@@ -207,8 +216,9 @@ class Lifecycle(Module):
 			if self.__children__ is not None:
 				self._check_children()
 
-			self._running = True
-			ready.set_result(None)
+			self._is_running  = True
+			self._is_starting = False
+			ready_future.set_result(None)
 
 			if self.__children__ is None or type(self).__serve__ is Lifecycle.__serve__:
 				await Lifecycle._invoke(self.__serve__)
@@ -222,17 +232,18 @@ class Lifecycle(Module):
 					if future.status == Future.FAILED:
 						await future
 		finally:
-			self._running = False
-			stopped       = asyncio.create_task(Lifecycle._invoke(self.__stop__))
+			stopped_future = asyncio.create_task(Lifecycle._invoke(self.__stop__))
 
 			try:
-				await asyncio.shield(stopped)
+				await asyncio.shield(stopped_future)
 			finally:
 				try:
-					await stopped
+					await stopped_future
 				finally:
 					if self.__thread__ is not None:
 						setattr(self, self.__thread__, None)
+
+				self._is_starting = self._is_running = False
 
 	# ======================================================================
 	# PUBLIC METHODS
@@ -245,31 +256,38 @@ class Lifecycle(Module):
 		*args,    # Positional acquisition arguments.
 		**kwargs  # Keyword acquisition arguments.
 	) -> Future:
-		if self._lifetime_future is None or self._lifetime_future.is_done():
-			ready           = Future()
-			operation       = partial(self._run, ready, args, kwargs)
-			if self.__thread__ is None:
-				lifetime_future = Thread.get_current().run(operation)
-			else:
-				owner_thread = getattr(self, self.__thread__, None) or Thread()
-				lifetime_future = owner_thread.start(operation)
+		ready_future = None
 
-			self._lifetime_future = lifetime_future
-			await Thread.__await_first__(ready, lifetime_future, cancel_on_error=True)
+		async with self._admission_lock:
+			lifetime_future = self._lifetime_future
+			is_active       = self._is_running or self._is_starting
 
-			if not ready.is_done():
+			if not is_active and (lifetime_future is None or lifetime_future.is_done()):
+				ready_future    = Future()
+				operation       = partial(self._run, ready_future, args, kwargs)
+				lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
+					else Thread(daemon=self.__thread_daemon__).start(operation))
+				self._lifetime_future = lifetime_future
+
+		if ready_future is not None:
+			await Thread.__await_first__(ready_future, lifetime_future,
+				cancel_on_error=self.__cancel_start_on_error__)
+			if not ready_future.is_done():
 				await lifetime_future
-		else:
-			raise RuntimeError('Already running')
+		elif lifetime_future.is_done():
+			await lifetime_future
 
 		return lifetime_future
 
 	# Return the same lifetime after cancellation and actual resource release.
 	# ----------------------------------------------------------------------
 	async def stop(self) -> Future | None:
-		lifetime_future = self._lifetime_future
+		async with self._admission_lock:
+			lifetime_future = self._lifetime_future
+			is_active       = lifetime_future is not None and (
+				not lifetime_future.is_done() or self._is_starting or self._is_running)
 
-		if lifetime_future is not None and not lifetime_future.is_done():
+		if is_active:
 			await lifetime_future.acancel()
 
 			if lifetime_future.status == Future.FAILED:
