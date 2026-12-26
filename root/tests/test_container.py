@@ -149,6 +149,14 @@ asyncio.run(main())
 						else:
 							assert False, 'Foreign container was acquired or replaced'
 
+				try:
+					await found.start()
+				except RuntimeError:
+					native.reload()
+					assert not native.attrs['State']['Running']
+				else:
+					assert False, 'Discovery of a live generation must not restart its retired execution'
+
 				stopped = await a.Container.get(name, labels={'owner': name})
 				assert stopped.id == identifier
 

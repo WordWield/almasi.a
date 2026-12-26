@@ -32,7 +32,7 @@ resolved as `a.Container` from `root/container.py`.
   caller's Docker access; do not pass untrusted commands.
 - `await Container.get(name: str, *, labels=None) -> Container | None`:
   inspect the Engine and return a handle for any existing native instance,
-  including a stopped instance. Return None only when absent. Optional labels
+  including a stopped instance. A handle discovered while running retains the selected native generation; if that generation exits before start, acquisition fails rather than reviving or following it. A handle discovered stopped can be explicitly activated. Return None only when absent. Optional labels
   are a dict of required key/value pairs or a list of keys with empty values,
   as in Docker creation options. Extra native labels are allowed; a mismatch
   raises ValueError before any mutation. No local container registry exists.

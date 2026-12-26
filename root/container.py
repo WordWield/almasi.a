@@ -61,7 +61,8 @@ class Container(a.PersistentLifecycle):
 	async def __start__(self):
 		with closing(docker.from_env()) as client:
 			native = self._get_native(client.containers, self._id or self._name, self._options.get('labels'))
-			if native is not None:
+			if native is not None and (self._generation is None or native.attrs['State']['Running']
+					and native.attrs['State']['StartedAt'] == self._generation):
 				self._id = native.id
 				if not native.attrs['State']['Running']:
 					native.start()
@@ -73,7 +74,7 @@ class Container(a.PersistentLifecycle):
 				else:
 					raise RuntimeError('Container is not running')
 			else:
-				raise RuntimeError('Container does not exist')
+				raise RuntimeError('Container does not exist or its execution changed')
 
 		while state is not None and state.get('Health', {}).get('Status') == 'starting':
 			await a.sleep(self._POLL_INTERVAL)
@@ -137,8 +138,9 @@ class Container(a.PersistentLifecycle):
 			result = None
 
 			if native is not None:
-				result     = cls(native.name, native.attrs['Image'])
-				result._id = native.id
+				result             = cls(native.name, native.attrs['Image'])
+				result._id         = native.id
+				result._generation = native.attrs['State']['StartedAt'] if native.attrs['State']['Running'] else None
 
 		return result
 
@@ -230,5 +232,6 @@ class Container(a.PersistentLifecycle):
 		lifetime_future = await super().stop()
 		if lifetime_future is None:
 			await a.run_in_thread(self._release)
+			self._generation = None
 
 		return lifetime_future
