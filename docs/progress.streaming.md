@@ -8,3 +8,5 @@ Owner approved the Roadmap on 2026-12-25. Each completed stage is merged before 
 4. [ ] HTTP, MCP and Socket. Merge separately.
 
 Stage 1 base: 817b5d693af0914b3deb7296cbef8f5b51d5c426; prior working branch: 6880691ea31256ba611176baf29a9b01d9333c91. No implementation or verification yet.
+
+Stage 1 production implementation: 59d4a2f9b5b782e1c62e0b91473148051bd3a181. Migrated and new native tests: 28044f31cd7bd991cce649f2979e3faf272c9b99. Native verification and merge remain pending. No later stage started.

@@ -7,13 +7,13 @@ separate service initialization is required for these operations.
 
 | Owner | Physical access | Format interpretation |
 | --- | --- | --- |
-| File | `read(binary=False)`, `write(data)` | `load()`, `save(data)` |
+| File | `read(binary=False, position=None, length=None)`, `write(data, append=False)` | `load()`, `save(data)` |
 | Directory | `read(name, binary=False)`, `write(name, data)` | `load(name)`, `save(name, value='')` |
 | Library root | `read(name, binary=False)`, `write(name, data)` | `load(name)`, `save(name, value)` |
 
 Names are exact filenames, not namespace aliases; destination names must be
 single basenames. Physical reads default to UTF-8 text and return bytes with
-binary=True. Physical writes accept str or bytes and replace the file content.
+binary=True. Physical writes accept str or bytes and replace the file content by default. File.write(data, append=True) appends instead.
 An unsupported extension can be physically written and read in the local
 directory without a format plugin. Native path validation still applies.
 Format operations use the registered plugin and propagate failures. JSON accepts
@@ -22,13 +22,10 @@ Python save is unsupported. File.load() without a loader returns None;
 Directory.load() without a name returns that Directory.
 
 Namespace attributes continue to return interpreted objects (or live
-Stream/Log carriers). Raw and semantic access do not imply a reactive namespace
+File/Log carriers for .stream/.log). Raw and semantic access do not imply a reactive namespace
 attribute cache. Directory owns invalidation on native mutations.
 
-Stream and Log retain their specialized range/record reads and append writes.
-Directory.load(name) returns their semantic contents; Directory.save(name, value)
-appends through the native carrier. Directory.read(name, binary=True) reads the
-physical bytes instead. Do not use raw write() to append.
+File owns physical range reads and explicit append writes. Log specializes File for timestamped text records. Directory.load(name) returns the bytes of .stream files and the records of .log files; Directory.save(name, value) appends to these formats through their native carriers. Directory.read(name, binary=True) reads the physical bytes instead.
 
 ```python
 from almasi import a
