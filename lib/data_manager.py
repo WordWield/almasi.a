@@ -118,15 +118,16 @@ class DataManager(Singleton):
 		values : bool = True   # Deliver bytes rather than change dictionaries.
 	) -> Stream:
 		if hasattr(source, 'get_lib') and isinstance(source, source.get_lib().File):
+			loop      = None if once else asyncio.get_running_loop()
 			result    = Stream(bytes if values else dict)
-			reference = ref(result, cls._retire_stream)
+			reference = ref(result) if once else ref(result, cls._retire_stream)
 			read      = partial(source.get_lib().File.read, source) if values else None
 			position  = [0]
 
 			if once:
 				cls._deliver_stream(reference, read, position, once, {source.get_path(): cls.ADDED})
 			else:
-				loop     = asyncio.get_running_loop()
+				hash(reference)
 				delivery = partial(cls._deliver_stream, reference, read, position, once)
 
 				with DataManager._lock:

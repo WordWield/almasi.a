@@ -10,6 +10,7 @@
 # ==============================================================================
 
 import asyncio
+import gc
 import os
 import tempfile
 
@@ -64,9 +65,12 @@ class TestStreamResource(a.Tester):
 			pending.cancel()
 			await asyncio.gather(pending, return_exceptions=True)
 			assert pending.cancelled()
+			del pending
 
 		reference = ref(right)
 		del right
+		await asyncio.sleep(0)
+		gc.collect()
 		assert reference() is None
 
 	# Verify both one-shot representations and the ordinary change stream.
