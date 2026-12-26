@@ -6,7 +6,7 @@
 #
 # RESPONSIBILITY BOUNDARIES:
 # Owns: Class replacement and its source observation lifecycle.
-# Delegates: Source observation and delivery to Resource.
+# Delegates: Source observation and delivery to DataManager.
 # ==============================================================================
 
 import gc
@@ -19,7 +19,6 @@ from .data_manager import DataManager
 from .imports      import Imports
 from .module       import Module
 from .module_meta  import ModuleMeta
-from .resource     import Resource
 from .singleton    import Singleton
 
 
@@ -34,7 +33,7 @@ class ReloadableMeta(ModuleMeta):
 		namespace,  # Class body namespace.
 		**kwargs    # Class creation options.
 	):
-		namespace['_self_reload_resource'] = None
+		namespace['_self_reload_future'] = None
 		return super().__new__(mcls, name, bases, namespace, **kwargs)
 
 	# Notify opt-in lifecycle listeners only after instance initialization.
@@ -51,7 +50,7 @@ class ReloadableMeta(ModuleMeta):
 
 class Reloadable:
 
-	_self_reload_resource = None  # Observe changes to the source of this class.
+	_self_reload_future = None  # Own the execution observing this class's source.
 
 	# ==========================================================================
 	# PRIVATE METHODS
@@ -114,8 +113,8 @@ class Reloadable:
 
 					# Transfer source observation to the replacement class.
 					# --------------------------------------------------------------
-					new._self_reload_resource = cls._self_reload_resource
-					cls._self_reload_resource = None
+					new._self_reload_future = cls._self_reload_future
+					cls._self_reload_future = None
 
 					if '__reload_callback__' in cls.__dict__:
 						new.__reload_callback__ = cls.__reload_callback__
@@ -160,18 +159,20 @@ class Reloadable:
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _observe_reload(cls, file):
-		if cls._self_reload_resource is None:
-			cls._self_reload_resource = Resource([file.get_path()])
-			cls._self_reload_resource.subscribe(cls._reload_if_changed)
+		with Imports._source_lock:
+			if cls._self_reload_future is None:
+				cls._self_reload_future = DataManager.get_thread().run(cls._reload_if_changed, file)
+				cls._reload_source()
 
 	# Reload the current class or release observation of its removed source.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def _reload_if_changed(cls, changes):
-		try:
-			cls._reload_source(removed=DataManager.REMOVED in changes.values())
-		except Exception:
-			logging.exception('Reloadable source update failed: %s', cls.__route__)
+	async def _reload_if_changed(cls, file):
+		async for changes in DataManager.stream(file, values=False):
+			try:
+				cls._reload_source(removed=DataManager.REMOVED in changes.values())
+			except Exception:
+				logging.exception('Reloadable source update failed: %s', cls.__route__)
 
 	# Apply a source revision once, regardless of which observer requests it.
 	# ----------------------------------------------------------------------
@@ -184,7 +185,7 @@ class Reloadable:
 			path    = os.path.realpath(module.__file__)
 
 			if removed:
-				current._self_reload_resource = None
+				current._self_reload_future = None
 			elif os.path.getmtime(path) != current.__mtime__:
 				target = current.__instance__ if issubclass(current, Singleton) else current
 				fresh  = target.__reload__()

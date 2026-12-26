@@ -5,7 +5,7 @@
 # Observe physical filesystem identities through native watchfiles events.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: Native filesystem observation and the paths requiring each watcher.
+# Owns: Native filesystem observation and its active physical roots.
 # Delegates: Resource registration and delivery to DataManager; effective
 # namespace membership and file listing to Directory; read interception to
 # FileReadTracking; execution to DataManager's shared Thread.
@@ -21,7 +21,7 @@ from almasi import a
 
 class FileManager(a.DataManager):
 
-	_watchers = {}  # Active roots mapped to their execution and registered paths.
+	_watchers = {}  # Physically observed roots mapped to watcher Futures.
 
 	_read_tracking = a.installers.FileReadTracking  # Native file read interception.
 
@@ -46,85 +46,55 @@ class FileManager(a.DataManager):
 			else:
 				raise
 
-	# Deliver native filesystem changes and release deleted registrations.
+	# Deliver events only while this execution owns the physical root.
 	# ----------------------------------------------------------------------
-	async def _watch(self, root, registered):
+	async def _watch(self, root):
+		watch_future = a.Future.get_current()
 		try:
-			if self._watchers.get(root, (None, None))[1] is registered:
+			if self._watchers.get(root) is watch_future:
 				async for changes in self._watch_changes(root):
-					if self._watchers.get(root, (None, None))[1] is registered:
+					if self._watchers.get(root) is watch_future:
 						self.receive_updates(changes)
-						deleted = {event for event in changes if event[0] == Change.deleted}
-
-						if deleted:
-							self._remove_paths({
-								identifier for identifier, change in self._match(registered, deleted).items()
-								if change == self.REMOVED
-							})
 					else:
 						break
 		except Exception:
 			logging.exception('Filesystem observation failed for %s', root)
 			raise
 		finally:
-			if self._watchers.get(root, (None, None))[1] is registered:
+			if self._watchers.get(root) is watch_future:
 				self._watchers.pop(root)
 
-	# Attach requested IDs to a covering watcher or replace covered watchers.
+	# Retain covering native roots and retire those no longer needed.
 	# ----------------------------------------------------------------------
-	def _add_paths(self, paths):
+	def _observe_paths(self, paths):
 		try:
-			for path in sorted(paths, key=len):
-				directory = os.path.dirname(path)
-				root      = next((root for root in self._watchers if os.path.commonpath((root, directory)) == root), directory)
+			roots = set()
+			for directory in sorted({os.path.dirname(path) for path in paths}, key=len):
+				root = next((
+					root for root in self._watchers if os.path.commonpath((root, directory)) == root
+				), directory)
+				if not any(os.path.commonpath((root, other)) == other for other in roots):
+					roots.add(root)
 
-				if root not in self._watchers:
-					registered = set()
+			for root in roots - self._watchers.keys():
+				self._watchers[root] = self.get_thread().run(self._watch, root)
 
-					for other in tuple(self._watchers):
-						if os.path.commonpath((root, other)) == root:
-							watch_future, nested_paths = self._watchers.pop(other)
-							registered.update(nested_paths)
-							self.get_thread().run(watch_future.acancel)
-
-					watch_future = self.get_thread().run(self._watch, root, registered)
-					self._watchers[root] = (watch_future, registered)
-
-				self._watchers[root][1].add(path)
+			for root in self._watchers.keys() - roots:
+				self.get_thread().run(self._watchers.pop(root).acancel)
 		except Exception:
 			logging.exception('Filesystem observation registration failed')
 			raise
 
-	# Release requested IDs and stop watchers with no remaining registrations.
+	# Apply desired physical paths and report the initial Resource membership.
 	# ----------------------------------------------------------------------
-	def _remove_paths(self, paths):
-		try:
-			for root, (watch_future, registered) in tuple(self._watchers.items()):
-				registered.difference_update(paths)
-				if not registered:
-					self._watchers.pop(root)
-					self.get_thread().run(watch_future.acancel)
-		except Exception:
-			logging.exception('Filesystem observation retirement failed')
-			raise
+	def _subscribe(self, ids, initial_ids, affected_ids):
+		if ids is not None and any(isinstance(identifier, str) for identifier in affected_ids):
+			paths = {identifier for identifier in ids if isinstance(identifier, str)}
+			self.get_thread().run(self._observe_paths, paths)
 
-	# Start observing requested paths and report their initial membership.
-	# ----------------------------------------------------------------------
-	def _subscribe(self, ids):
-		paths = {identifier for identifier in ids if isinstance(identifier, str)}
-
-		if paths:
-			self.get_thread().run(self._add_paths, paths)
-
-		return dict.fromkeys(paths, self.ADDED)
-
-	# Release physical observation of filesystem identities no longer needed.
-	# ----------------------------------------------------------------------
-	def _unsubscribe(self, ids):
-		paths = {identifier for identifier in ids if isinstance(identifier, str)}
-
-		if paths:
-			self.get_thread().run(self._remove_paths, paths)
+		return dict.fromkeys(
+			(identifier for identifier in initial_ids if isinstance(identifier, str)), self.ADDED
+		)
 
 	# Match native filesystem events to observed IDs and express Almasi changes.
 	# ----------------------------------------------------------------------

@@ -38,18 +38,15 @@ class FilesystemItem(Module):
 	# PUBLIC METHODS
 	# ==========================================================================
 
-	# Observe the carrier and its discoverable descendants.
+	# Describe the carrier and its discoverable descendants.
 	# ----------------------------------------------------------------------
-	def subscribe(self, callback):
+	def get_resource(self):
 		ids = [self.get_path()]
 
 		if self.is_directory():
 			ids.extend(item.get_path() for item in self.list(recursive=True))
 
-		resource = Resource(ids)
-		resource.subscribe(callback)
-
-		return resource
+		return Resource(ids)
 
 	# Return the namespace in which this carrier is observed.
 	# ----------------------------------------------------------------------
