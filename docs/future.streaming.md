@@ -6,7 +6,7 @@
 **Scope:** Core, O, App, HTTP, MCP, future WebSocket transport, and their consumers, particularly Face.  
 **Audience:** An engineering agent with no access to the original conversation.
 
-**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–37 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
+**Current design revision (2026-12-25, Voice Decisions):** See Decisions 9–38 in section 16. Earlier descriptions of Stream inheriting Lifecycle and owning a lifetime Future are superseded. Consumer ownership, weak-reference observation retirement and normal producer completion via `stream.end()` are accepted design decisions; remaining terminal and synchronization details are open.
 
 ## 1. The dream, not another layer
 
@@ -353,7 +353,7 @@ The following finite list is provisional only in the sense allowed by Decisions 
 | 4 | Buffering and backpressure | Accepted: C (unbounded initially) |
 | 5 | Terminal behavior, cancellation and failure semantics | Partially accepted: Decisions 9–13, 17–24; public Stream API, exception-class boundary, consumer-scoped abandonment and rejection of locks/Futures accepted; waiting and source execution-context integration open |
 | 6 | Resource stream API, initial delivery, ownership and retirement | Partially accepted: Decisions 7, 12, 14, 31–32; Stream return type and values=True default accepted; remaining source representation, initial delivery and integration contracts open |
-| 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Pending |
+| 7 | Tracker dependency replacement, paused observation, empty dependencies and delivery lifetime | Partially accepted: Decision 38; same Stream across empty and replaced dependencies; exact replacement and delivery contracts open |
 | 8 | File/Log/Process storage API, naming and independent readers | Partially accepted: Decisions 25–30; File read/write/append and textual Log accepted; source integration open |
 | 9 | View projection publication, synchronous readiness and lifetime | Partially accepted: Decision 15 preserves public API; internal integration open |
 | 10 | MCP/HTTP URI/URL interests, shared delivery, remote bridges and shutdown | Partially accepted: future one-to-one URI cardinality, implementation deferred; other choices pending |
@@ -672,6 +672,8 @@ Owner requested exploration of variant A without changing the approved API. This
 36. **Shared observation execution (2026-12-26, Decisions).** Owner explicitly approved DataManager ownership of one shared Thread and `DataManager.get_thread() -> Thread`, also inherited by source adapters. Create the Thread object once, start on first access via existing idempotent Thread.start(), return the same borrowed serving destination on subsequent calls. Callers submit work but do not own or stop the shared Thread. FileManager no longer owns a Thread or startup mechanism. View remains unchanged in this iteration. No other API change approved.
 
 37. **Resource as a change source (2026-12-26, Decisions).** Owner explicitly approved `a.stream(resource, once=False, values=False)` as a source of change mappings and TypeError for `values=True` (including the unchanged default). Resource describes observed identities and does not acquire a universal reading API. The successful result is Stream, with normal common termination and weak-reference ownership contracts. Empty and replaced dependency-set semantics, exact registration methods and View publication timing remain open. No approval of an additional public API or altered View contract is implied.
+
+38. **Dependency membership independent of Stream lifetime (2026-12-26, Decisions).** Owner explicitly approved that an empty Resource does not end its live change Stream and that Tracker may replace dependencies while retaining the same Stream. Physical observation of unused IDs must be released even when the Stream remains live. When new dependencies become available, observation resumes without a new consuming execution. DataManager retains only the agreed weak Stream registration; collection of Stream retires Resource. Preserve failed tracking rollback, finite-stream completion and the existing File-specific terminal deletion contract. Verify no retained strong path, empty-set retirement and resumed delivery in native tests. Exact replacement and registration method contracts and initial delivery semantics remain open.
 
 Record subsequent acceptances here and update the corresponding question status. Do not record recommendations as acceptances.
 
