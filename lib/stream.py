@@ -81,6 +81,12 @@ class Stream:
 	# PUBLIC METHODS
 	# ======================================================================
 
+	# Expose the channel's immutable declared element type.
+	# ----------------------------------------------------------------------
+	@property
+	def type(self) -> type:
+		return self._element_type
+
 	# Complete the channel once and wake an idle consumer.
 	# ----------------------------------------------------------------------
 	def end(

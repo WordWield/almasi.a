@@ -29,6 +29,7 @@ from .lib.string               import String
 from .lib.data_manager         import DataManager
 from .lib.resource             import Resource
 from .lib.stream               import Stream
+from .lib.streamer             import Streamer
 from .lib.log                  import Log
 from .lib.process              import Process
 from .lib.future               import Future
@@ -141,6 +142,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	DataManager         = DataManager          # Shared data operations for resource implementations.
 	Resource            = Resource             # Observable resource interface for tracking changes.
 	Stream              = Stream               # Passive typed channel for one asynchronous consumer.
+	Streamer            = Streamer             # Singleton transforming typed streams element by element.
 	Log                 = Log                  # Persistent log for recording ordered events.
 	FilesystemItem      = FilesystemItem       # Shared filesystem identity and operations for carriers.
 	File                = File                 # File carrier for loading and accessing stored content.
