@@ -7,8 +7,10 @@ Objective: compare minimal approaches using existing Imports, fork and Loader, w
 - [x] Verify source contracts and compare name-resolution variants on available CPython; report measured tradeoffs, remaining conditions and minimal architectural recommendation.
 
 - [x] PEP 810 source and architecture assessment (added at owner request, to evaluate native lazy imports and preserve Loader/fork contracts).
-- [ ] Native Python 3.15 compatibility and performance proof; blocked by unavailable interpreter and failed DNS download in the current environment. No production work authorized.
+- [ ] Native Python 3.15 compatibility and performance proof; isolated self-hosted experiment authorized and launched. No production work authorized.
 
 Completed research: local CPython 3.13.5 experiments confirmed exact-dict native lookup specialization and measured the builtins-subclass penalty. The minimal candidate is deterministic binding of existing faces in Imports, retaining the existing qualified Loader path for truly lazy external dependencies. No claim of zero overhead for repeated qualified lookups, no full native integration or other interpreter verification. See findings. Production code unchanged; no implementation approved.
 
 PEP 810 assessment completed. The smallest candidate is explicit native lazy from-import through the existing Loader and fork hook, subject to runtime verification. No 3.15 runtime was available; see findings.
+
+Owner authorized a dedicated self-hosted run. Draft [PR #102](https://github.com/WordWield/almasi.a/pull/102) contains only .github/workflows/pep810-experiment.yml; do not merge. [Run 52176085399](https://github.com/WordWield/almasi.a/actions/runs/52176085399) is in progress. Tested Core production source is the master revision at 58222ecbf732cf96994bb46c0364526b750266e6; Loader 0a0c537310a541899a0fb17a18bffb849b746c9f. Native Tester uses isolated local fixture libraries and measures warmed lookups. Await actual run result and cleanup proof before closing step.
