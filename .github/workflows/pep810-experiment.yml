@@ -1,4 +1,4 @@
-name: PEP 810 isolated experiment
+name: Repository-driven no-import experiment
 on:
   pull_request:
     branches: [master]
@@ -12,9 +12,9 @@ concurrency:
 jobs:
   experiment:
     if: github.head_ref == 'experiment-pep810' && github.event.pull_request.head.repo.full_name == github.repository
-    name: 'almasi.a:#${{ github.event.pull_request.number }}:PEP 810 (Python 3.15)'
+    name: 'almasi.a:#${{ github.event.pull_request.number }}:No imports (Python 3.11 and 3.13)'
     runs-on: self-hosted
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,222 +26,213 @@ jobs:
           ref: 0a0c537310a541899a0fb17a18bffb849b746c9f
           path: loader
           persist-credentials: false
-      - name: Locate interpreter and allocate isolated directory
-        id: environment
+      - name: Prepare isolated fixture and run native tests
         shell: bash
         run: |
           set -eu
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-pep810.XXXXXX")"
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-no-imports.XXXXXX")"
           echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
-          mkdir "$ci_root/tmp" "$ci_root/home"
-          echo "TMPDIR=$ci_root/tmp" >> "$GITHUB_ENV"
-          echo "PIP_NO_CACHE_DIR=1" >> "$GITHUB_ENV"
-          echo "ALMASI_PATH=$ci_root" >> "$GITHUB_ENV"
-          echo "PYTHONDONTWRITEBYTECODE=1" >> "$GITHUB_ENV"
-          if command -v python3.15 >/dev/null; then
-            echo "python=$(command -v python3.15)" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install only into experiment venv
-        shell: bash
-        env:
-          LOCAL_PYTHON: ${{ steps.environment.outputs.python }}
-        run: |
-          set -eu
-          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-          python_bin="${LOCAL_PYTHON:-}"
-          if [ -z "$python_bin" ]; then
-            export UV_PYTHON_INSTALL_DIR="$CI_ROOT/python"
-            export UV_PYTHON_BIN_DIR="$CI_ROOT/bin"
-            export UV_CACHE_DIR="$CI_ROOT/uv-cache"
-            export UV_NO_MODIFY_PATH=1
-            export UV_PYTHON_INSTALL_BIN=0
-            if command -v uv >/dev/null; then
-              uv_bin="$(command -v uv)"
-            else
-              python3.13 -m venv "$CI_ROOT/bootstrap"
-              "$CI_ROOT/bootstrap/bin/python" -m pip install uv
-              uv_bin="$CI_ROOT/bootstrap/bin/uv"
-            fi
-            "$uv_bin" python install 3.15 --no-bin
-            python_bin="$("$uv_bin" python find --managed-python 3.15)"
-          fi
-          "$python_bin" -c 'import sys; assert sys.version_info[:2] == (3, 15); print(sys.version)'
-          "$python_bin" -m venv "$CI_ROOT/venv"
-          echo "$CI_ROOT/venv/bin" >> "$GITHUB_PATH"
-          "$CI_ROOT/venv/bin/python" --version
-          "$CI_ROOT/venv/bin/python" -m pip install ./loader -r ./core/requirements.txt
-          mkdir "$CI_ROOT/almasi.a"
-          cp -a core/main.py core/lib core/root core/plugins core/requirements.txt "$CI_ROOT/almasi.a/"
-          git -C core rev-parse HEAD
-          git -C loader rev-parse HEAD
-      - name: Run native Almasi PEP 810 experiment
-        shell: bash
-        run: |
-          set -eu
-          for name in pep810_parent pep810_child pep810_external pep810_broken; do
-            mkdir -p "$CI_ROOT/almasi.$name/root"
-          done
-          cat > "$CI_ROOT/almasi.pep810_parent/main.py" <<'PY'
+          export PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1 GIT_TERMINAL_PROMPT=0
+          mkdir "$ci_root/remotes"
+          export ALMASI_GIT_BASE="$ci_root/remotes"
+          remote="$ci_root/remotes/almasi.implicit_external.git"
+          mkdir -p "$remote/root"
+          cat > "$remote/main.py" <<'PY'
           from almasi import a
-          pep810_parent = a.extend('pep810_parent')
+          implicit_external = a.extend('implicit_external')
+          implicit_external.value = 42
           PY
-          cat > "$CI_ROOT/almasi.pep810_child/main.py" <<'PY'
-          from almasi import pep810_parent
-          pep810_child = pep810_parent.extend('pep810_child')
-          PY
-          cat > "$CI_ROOT/almasi.pep810_external/main.py" <<'PY'
+          git init -q "$remote"
+          git -C "$remote" add main.py
+          git -C "$remote" -c user.name=Experiment -c user.email=experiment@example.invalid commit -qm fixture
+          for version in 3.11 3.13; do
+            export ALMASI_PATH="$ci_root/$version"
+            mkdir -p "$ALMASI_PATH/almasi.a" "$ALMASI_PATH/almasi.implicit_parent/root" "$ALMASI_PATH/almasi.implicit_child/root"
+            python"$version" -m venv "$ALMASI_PATH/venv"
+            python_bin="$ALMASI_PATH/venv/bin/python"
+            "$python_bin" --version
+            "$python_bin" -m pip install ./loader -r ./core/requirements.txt
+            cp -a core/main.py core/lib core/root core/plugins core/requirements.txt "$ALMASI_PATH/almasi.a/"
+            cat > "$ALMASI_PATH/almasi.implicit_parent/main.py" <<'PY'
           from almasi import a
-          print('PEP810_EXTERNAL_EXECUTED', flush=True)
-          pep810_external = a.extend('pep810_external')
+          implicit_parent = a.extend('implicit_parent')
           PY
-          cat > "$CI_ROOT/almasi.pep810_broken/main.py" <<'PY'
-          raise RuntimeError('pep810 intentional failure')
+            cat > "$ALMASI_PATH/almasi.implicit_child/main.py" <<'PY'
+          from almasi import implicit_parent
+          implicit_child = implicit_parent.extend('implicit_child')
           PY
-          cat > "$CI_ROOT/almasi.pep810_child/root/probe.py" <<'PY'
-          from almasi import a
-          lazy from almasi import pep810_child as child
-          lazy from almasi import pep810_parent as parent
-          lazy from almasi import pep810_external as external
-          lazy from almasi import pep810_broken as broken
-          
-          
+            cat > "$ALMASI_PATH/almasi.implicit_child/root/probe.py" <<'PY'
           class Probe(a.ReloadableModule):
           
           	def get_child(self):
-          		return child
+          		return implicit_child
           
           	def get_parent(self):
-          		return parent
+          		return implicit_parent
           
           	def get_external(self):
-          		return external
+          		return implicit_external
           
-          	def get_broken(self):
-          		return broken
+          	def get_local(self, implicit_missing):
+          		return implicit_missing
+          
+          	def get_count(self):
+          		return len(())
           
           	def get_version(self):
           		return 1
           PY
-          cat > "$CI_ROOT/almasi.a/root/tests/test_pep810.py" <<'PY'
+            cat > "$ALMASI_PATH/almasi.implicit_child/root/bad.py" <<'PY'
+          class Bad(a.Module):
+          
+          	def get_missing(self):
+          		return implicit_missing
+          PY
+            cat > "$ALMASI_PATH/almasi.a/root/tests/test_implicit_bindings.py" <<'PY'
           # ==============================================================================
-          # TEST PEP 810
+          # TEST IMPLICIT BINDINGS
           # ==============================================================================
           # PURPOSE:
-          # Test native deferred bindings against the actual loader and fork context.
+          # Verify repository-driven bindings through the existing Loader in temporary Core.
           #
           # RESPONSIBILITY BOUNDARIES:
-          # Owns: Disposable fixtures and observations.
-          # Delegates: Binding, publication, and reload to Python and Almasi.
+          # Owns: Experimental symbol selection and assertions.
+          # Delegates: Library identity, acquisition and class reload to Almasi.
           # ==============================================================================
           
+          import dis
           import json
           import os
+          import statistics
+          import subprocess
           import sys
+          import timeit
           from unittest.mock import patch
           
           import almasi
           from almasi import a
           
           
-          class TestPep810(a.Tester):
+          class TestImplicitBindings(a.Tester):
           
-          	# Compare the real staged reload with explicit eager fork bindings.
+          	# Verify no source imports, real clone, fork identity and native reload.
           	# ----------------------------------------------------------------------
           	@classmethod
-          	def test_native_integration(cls):
-          		library = almasi.pep810_child
-          		parent  = almasi.pep810_parent
+          	def test_bindings(cls):
+          		library = almasi.implicit_child
+          		parent  = almasi.implicit_parent
           		alice   = library.fork('alice')
           		bob     = library.fork('bob')
-          		path    = os.path.join(os.environ['ALMASI_PATH'], 'almasi.pep810_child', 'root', 'probe.py')
-          		with open(path, encoding='utf-8') as stream:
-          			source = stream.read()
-          
+          		root    = os.environ['ALMASI_PATH']
+          		path    = os.path.join(root, 'almasi.implicit_child', 'root', 'probe.py')
+          		assert not os.path.exists(os.path.join(root, 'almasi.implicit_external'))
           		with patch.object(a.ReloadableModule, '_observe_reload', return_value=None):
+          			probe = library.Probe()
           			left  = alice.Probe()
           			right = bob.Probe()
-          			g = type(left).get_child.__globals__
-          			print('PEP810_INITIAL ' + json.dumps({
-          				'child_type': type(g['child']).__name__,
-          				'parent_type': type(g['parent']).__name__,
-          				'fork_hook': getattr(g['__builtins__']['__import__'], '__self__', None) is alice,
-          				'package_child': vars(almasi).get('pep810_child') is library,
-          				'package_parent': vars(almasi).get('pep810_parent') is parent
-          			}), flush=True)
+          			assert os.path.isdir(os.path.join(root, 'almasi.implicit_external', '.git'))
+          			assert probe.get_external().value == 42
+          			assert probe.get_external() is left.get_external() is right.get_external()
+          			assert probe.get_external() is sys.modules['almasi.implicit_external']
+          			assert probe.get_child() is library and probe.get_parent() is parent
           			assert left.get_child() is alice and left.get_parent() is alice
           			assert right.get_child() is bob and right.get_parent() is bob
-          			assert 'almasi.pep810_external' not in sys.modules
-          			assert 'almasi.pep810_broken' not in sys.modules
-          
-          			# Reproduce the observed failure without changing either production file.
+          			assert left.get_local(7) == 7 and left.get_count() == 0
+          			assert 'implicit_missing' not in type(left).get_child.__globals__
+          			print('IMPLICIT_CLONE_FORK_OK', flush=True)
+          			with open(path, encoding='utf-8') as stream:
+          				source = stream.read()
           			with open(path, 'w', encoding='utf-8') as stream:
           				stream.write(source.replace('return 1', 'return 2'))
           			before = type(left)
           			after  = before.__reload__()
-          			g      = after.get_child.__globals__
-          			print('PEP810_RELOAD_CONTEXT ' + json.dumps({
-          				'child_type': type(g['child']).__name__,
-          				'parent_type': type(g['parent']).__name__,
-          				'fork_hook': getattr(g['__builtins__']['__import__'], '__self__', None) is alice,
-          				'class_owner': after.__lib__ is alice,
-          				'package_child': vars(almasi).get('pep810_child') is library,
-          				'package_parent': vars(almasi).get('pep810_parent') is parent,
-          				'child_correct': left.get_child() is alice,
-          				'parent_correct': left.get_parent() is alice,
-          				'child_canonical': left.get_child() is library,
-          				'parent_canonical': left.get_parent() is parent
-          			}), flush=True)
+          			assert type(left) is after and before is not after
+          			assert left.get_child() is alice and left.get_parent() is alice
+          			assert left.get_external() is probe.get_external()
+          			assert left.get_version() == 2 and right.get_version() == 1
+          			print('IMPLICIT_RELOAD_OK', flush=True)
+          			error = None
+          			try:
+          				library.Bad
+          			except subprocess.CalledProcessError as exception:
+          				error = exception
+          			assert error is not None
+          			assert 'almasi.implicit_missing' not in sys.modules
+          			print('IMPLICIT_MISSING_GIT_ERROR_OK', flush=True)
           
-          			# Isolate the CPython loaded-attribute shortcut from class reload.
-          			# Use the real fork import hook and the real package, with reversible test state.
-          			names = {'pep810_child': library, 'pep810_parent': parent}
-          			with patch.dict(vars(almasi), names):
-          				g = {'__name__': 'pep810_cache_probe', '__builtins__': after.get_child.__globals__['__builtins__']}
-          				exec('lazy from almasi import pep810_child as child', g)
-          				cached_type = type(g['child']).__name__
-          				exec('resolved = child', g)
-          				cached_canonical = g['resolved'] is library
-          				exec('from almasi import pep810_child as child', g)
-          				eager_fork = g['child'] is alice
-          				for name in names:
-          					vars(almasi).pop(name, None)
-          				exec('lazy from almasi import pep810_child as child', g)
-          				uncached_type = type(g['child']).__name__
-          				exec('resolved = child', g)
-          				uncached_fork = g['resolved'] is alice
-          			print('PEP810_CACHE_CONTROL ' + json.dumps({
-          				'cached_type': cached_type, 'cached_canonical': cached_canonical,
-          				'eager_fork': eager_fork, 'uncached_type': uncached_type,
-          				'uncached_fork': uncached_fork
-          			}), flush=True)
-          
-          			# Known faces already exist. Only the external imports need deferral.
-          			mixed = source.replace('lazy from almasi import pep810_child', 'from almasi import pep810_child')
-          			mixed = mixed.replace('lazy from almasi import pep810_parent', 'from almasi import pep810_parent')
-          			with open(path, 'w', encoding='utf-8') as stream:
-          				stream.write(mixed.replace('return 1', 'return 3'))
-          			with patch.dict(vars(almasi), names):
-          				fixed = after.__reload__()
-          				assert type(left) is fixed and fixed is not after
-          				assert left.get_child() is alice and left.get_parent() is alice
-          				assert right.get_child() is bob and right.get_parent() is bob
-          				assert left.get_version() == 3 and right.get_version() == 1
-          				assert 'almasi.pep810_external' not in sys.modules
-          				assert 'almasi.pep810_broken' not in sys.modules
-          				assert left.get_external() is right.get_external() is sys.modules['almasi.pep810_external']
-          				error = None
-          				try:
-          					left.get_broken()
-          				except Exception as exception:
-          					error = exception
-          				assert isinstance(error, RuntimeError) and str(error) == 'pep810 intentional failure'
-          				assert 'almasi.pep810_broken' not in sys.modules
-          				print('PEP810_MIXED_OK', flush=True)
-          			assert cached_canonical and eager_fork and uncached_fork
+          			eager = {}
+          			exec('from almasi import implicit_external\ndef get(): return implicit_external\ndef count(): return len(())', eager)
+          			actual = after.get_external.__globals__
+          			exec('def get(): return implicit_external\ndef count(): return len(())', actual)
+          			results = {}
+          			for name in ('get', 'count'):
+          				base = eager[name]
+          				test = actual[name]
+          				assert base() is test()
+          				timeit.timeit(base, number=50000)
+          				timeit.timeit(test, number=50000)
+          				samples = []
+          				for index in range(7):
+          					order = (base, test) if index % 2 == 0 else (test, base)
+          					times = {fn: timeit.timeit(fn, number=500000) * 2000 for fn in order}
+          					samples.append([times[base], times[test]])
+          				results[name] = {
+          					'eager_ns': statistics.median(row[0] for row in samples),
+          					'implicit_ns': statistics.median(row[1] for row in samples),
+          					'paired_pct': statistics.median((row[1] / row[0] - 1) * 100 for row in samples),
+          					'eager_ops': [i.opname for i in dis.get_instructions(base, adaptive=True)],
+          					'implicit_ops': [i.opname for i in dis.get_instructions(test, adaptive=True)]
+          				}
+          			print('IMPLICIT_BENCHMARK ' + json.dumps(results), flush=True)
           PY
-          cd "$CI_ROOT"
-          python -u -c 'from almasi import a; a.tests.TestPep810.run()'
+            # Modify only the disposable Core copy, limiting the proposal to the fixture carriers.
+            "$python_bin" - <<'PY'
+          import os
+          path = os.path.join(os.environ['ALMASI_PATH'], 'almasi.a', 'lib', 'imports.py')
+          with open(path, encoding='utf-8') as stream:
+          	source = stream.read()
+          source = source.replace('import os\n', 'import os\nimport builtins\nimport symtable\nimport re\n', 1)
+          prototype = '''
+          	# Experimental: resolve compiler-discovered free global names once.
+          	@classmethod
+          	def _bind_implicit(cls, module, path):
+          		if os.path.basename(path) in ('probe.py', 'bad.py') and 'almasi.implicit_child' in path:
+          			with open(path, 'rb') as stream:
+          				table = symtable.symtable(stream.read(), path, 'exec')
+          			bindings = module.__dict__
+          			names = set()
+          			pending = [table]
+          			while pending:
+          				scope = pending.pop()
+          				names.update(symbol.get_name() for symbol in scope.get_symbols()
+          					if symbol.is_global() and symbol.is_referenced())
+          				pending.extend(scope.get_children())
+          			names.difference_update(symbol.get_name() for symbol in table.get_symbols()
+          				if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace())
+          			builtin_names = bindings.get('__builtins__', vars(builtins))
+          			names.difference_update(builtin_names)
+          			names.difference_update(bindings)
+          			for name in sorted(names):
+          				if re.fullmatch(r'[a-z][a-z0-9]*(?:_[a-z0-9]+)*', name):
+          					bindings[name] = getattr(builtin_names['__import__']('almasi',
+          						bindings, bindings, (name,), 0), name)
+          
+          '''
+          anchor = '\t# Give each fork its own module identity'
+          assert source.count(anchor) == 1
+          source = source.replace(anchor, prototype + anchor)
+          anchor = '\t\t\t\tif lib.__dict__.get(\'__fork_source__\') is not None:\n\t\t\t\t\tcls._execute_fork_module'
+          assert source.count(anchor) == 1
+          source = source.replace(anchor, '\t\t\t\tcls._bind_implicit(module, path)\n' + anchor)
+          anchor = '\t\ttry:\n\t\t\twith open(path, \'rb\') as source:'
+          assert source.count(anchor) == 1
+          source = source.replace(anchor, '\t\ttry:\n\t\t\tcls._bind_implicit(module, path)\n\t\t\twith open(path, \'rb\') as source:')
+          with open(path, 'w', encoding='utf-8') as stream:
+          	stream.write(source)
+          PY
+            (cd "$ALMASI_PATH"; "$python_bin" -u -c 'from almasi import a; a.tests.TestImplicitBindings.run()')
+          done
       - name: Verify isolated cleanup
         if: always()
         shell: bash
@@ -249,7 +240,7 @@ jobs:
           set -eu
           if [ -n "${CI_ROOT:-}" ]; then
             case "$CI_ROOT" in
-              "$RUNNER_TEMP"/almasi-pep810.*) rm -rf "$CI_ROOT"; test ! -e "$CI_ROOT";;
+              "$RUNNER_TEMP"/almasi-no-imports.*) rm -rf "$CI_ROOT"; test ! -e "$CI_ROOT";;
               *) exit 1;;
             esac
           fi
