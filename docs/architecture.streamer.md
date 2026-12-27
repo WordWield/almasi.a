@@ -9,17 +9,16 @@ Owner-approved Core API, 2026-12-27. Stream remains a passive channel.
 - End the input when its source finishes or disconnects. The transformation drains admitted input before ending the output; the original source/processing failure is published to the output, except reserved iteration exceptions which become RuntimeError. A consumer abandoning the output does not itself stop the producer. This is a cooperative source-owned completion contract, not cancellation of arbitrary blocking processing. Do not use blocking operations inside the synchronous hook.
 - No Socket or transport dependency.
 
-Declare the service in `root/services/decode.py` of the consuming library (for example, `almasi.example`). Almasi resolves the carrier to its canonical singleton instance.
+Declare the service in `root/services/decoder.py` of the consuming library (for example, `almasi.example`). Almasi resolves the carrier to its canonical singleton instance.
 
 ```python
 from almasi import a
 
 
-class Decode(a.Streamer):
+class Decoder(a.Streamer):
 
 	def __process__(self, data: bytes) -> str:
 		return data.decode()
-
 ```
 
 Use the existing singleton directly through the library namespace, without constructing it. If the service declares an initializer, initialize it explicitly before use.
@@ -27,9 +26,11 @@ Use the existing singleton directly through the library namespace, without const
 ```python
 from almasi import a, example
 
+Decoder = example.services.Decoder
+
 # Within an active event loop:
 incoming = a.Stream()
-outgoing = example.services.Decode(incoming)
+outgoing = Decoder(incoming)
 incoming(b'hello')
 incoming.end()
 
