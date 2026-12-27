@@ -13,7 +13,7 @@ Objective: compare minimal approaches using existing Imports, fork and Loader, w
 
 - [x] Explore non-3.15 alternatives for no imports and native lookup speed (added at owner request); local symbol-table and first-miss experiments complete, see findings.
 
-- [ ] Compare native compiler symbol discovery and verify repository-driven binding on Python 3.11/3.13, including real Loader acquisition and fork/reload; no production changes or catalog.
+- [x] Compare native compiler symbol discovery and verify repository-driven binding on Python 3.11/3.13, including real Loader acquisition and fork/reload; passed run 52187894808. No production changes or catalog.
 
 Completed research: local CPython 3.13.5 experiments confirmed exact-dict native lookup specialization and measured the builtins-subclass penalty. The minimal candidate is deterministic binding of existing faces in Imports, retaining the existing qualified Loader path for truly lazy external dependencies. No claim of zero overhead for repeated qualified lookups, no full native integration or other interpreter verification. See findings. Production code unchanged; no implementation approved.
 
@@ -32,3 +32,5 @@ Root-cause assessment complete: run 52179154726 reproduced the reload mismatch, 
 Latest direction: retain Python 3.11–3.13. Prefer actual ordinary global bindings at component load, using known library identity and optional compiler symbol discovery for authorized external dependencies. Local synthetic benchmark supports native hot-path lookup; eager component-load cost and discovery limitations remain. No production code changes or new CI requested.
 
 Latest owner constraints: repositories are the sole authority for names, Loader is the sole acquisition path. Compare symtable vs compiled name discovery; test only in disposable Core copies using local Git fixture repositories and existing Loader. No remote catalog or private Loader API.
+
+Repository-driven assessment complete: symtable preferred in local comparison. First runner attempt 52187827423 failed due to untracked empty root directory in fixture; corrected without touching production. Final run 52187894808 passed both Python 3.11.14 and 3.13.18, real Git clone through Loader, fork identity, explicit reload, missing Git failure and native performance. Cleanup verified. Python 3.12 and general dynamic Python semantics not tested. No production changes. Findings includes details and remaining contract questions.
