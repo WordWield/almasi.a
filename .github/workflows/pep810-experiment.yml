@@ -42,18 +42,31 @@ jobs:
           if command -v python3.15 >/dev/null; then
             echo "python=$(command -v python3.15)" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-python@v5
-        if: steps.environment.outputs.python == ''
-        with:
-          python-version: '3.15'
-          allow-prereleases: true
       - name: Install only into experiment venv
         shell: bash
         env:
           LOCAL_PYTHON: ${{ steps.environment.outputs.python }}
         run: |
           set -eu
-          python_bin="${LOCAL_PYTHON:-python}"
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          python_bin="${LOCAL_PYTHON:-}"
+          if [ -z "$python_bin" ]; then
+            export UV_PYTHON_INSTALL_DIR="$CI_ROOT/python"
+            export UV_PYTHON_BIN_DIR="$CI_ROOT/bin"
+            export UV_CACHE_DIR="$CI_ROOT/uv-cache"
+            export UV_NO_MODIFY_PATH=1
+            export UV_PYTHON_INSTALL_BIN=0
+            if command -v uv >/dev/null; then
+              uv_bin="$(command -v uv)"
+            else
+              python3.13 -m venv "$CI_ROOT/bootstrap"
+              "$CI_ROOT/bootstrap/bin/python" -m pip install uv
+              uv_bin="$CI_ROOT/bootstrap/bin/uv"
+            fi
+            "$uv_bin" python install 3.15 --no-bin
+            python_bin="$("$uv_bin" python find --managed-python 3.15)"
+          fi
+          "$python_bin" -c 'import sys; assert sys.version_info[:2] == (3, 15); print(sys.version)'
           "$python_bin" -m venv "$CI_ROOT/venv"
           echo "$CI_ROOT/venv/bin" >> "$GITHUB_PATH"
           "$CI_ROOT/venv/bin/python" --version
