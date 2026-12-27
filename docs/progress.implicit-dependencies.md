@@ -9,6 +9,8 @@ Objective: compare minimal approaches using existing Imports, fork and Loader, w
 - [x] PEP 810 source and architecture assessment (added at owner request, to evaluate native lazy imports and preserve Loader/fork contracts).
 - [x] Native Python 3.15 compatibility and performance assessment completed; measured native performance and established a reproducible reload identity counterexample. Full compatibility disproved; no production work authorized.
 
+- [ ] Isolate the reload identity failure and verify the smallest native solution (added at owner request); use the existing experimental workflow and no production changes.
+
 Completed research: local CPython 3.13.5 experiments confirmed exact-dict native lookup specialization and measured the builtins-subclass penalty. The minimal candidate is deterministic binding of existing faces in Imports, retaining the existing qualified Loader path for truly lazy external dependencies. No claim of zero overhead for repeated qualified lookups, no full native integration or other interpreter verification. See findings. Production code unchanged; no implementation approved.
 
 PEP 810 assessment completed. The smallest candidate is explicit native lazy from-import through the existing Loader and fork hook, subject to runtime verification. No 3.15 runtime was available; see findings.
@@ -18,3 +20,5 @@ Owner authorized a dedicated self-hosted run. Draft [PR #102](https://github.com
 Run 52176085399 failed before tests: setup-python downloaded CPython 3.15.3 but its install script attempted mkdir /Users/runner (permission denied). Cleanup verified. Replaced setup-python with uv-managed interpreter inside the job-owned temporary directory, without sudo or host-wide installation. Retry [52176211696](https://github.com/WordWield/almasi.a/actions/runs/52176211696), head dc12264173efa097371886c1d806cbcb619f2f11, was executed. No production changes.
 
 Final result: CPython 3.15.3 ran successfully in the isolated uv environment. Benchmark and initial Loader/fork/failure checks passed. Diagnostic run 52176395271 proved loss of fork-local child and parent identity after actual reload, while class replacement and version isolation succeeded. Cleanup succeeded in every run. Findings updated with measurements and evidence; research step complete with negative compatibility result. Draft PR #102 remains unmerged; production delta 0. A separate root-cause investigation would be needed before adoption.
+
+Reload follow-up: CPython v3.15.3 Objects/lazyimportobject.c _PyEval_LazyImportFrom can reuse an already-published package attribute without calling custom __import__; this is a hypothesis for the observed failure, to test against actual fork globals and a controlled package publication. Compare explicit eager imports for already-present own/inherited library faces with native lazy imports for independent external dependencies.
