@@ -1,0 +1,247 @@
+name: Repository-driven no-import experiment
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened]
+    paths: ['.github/workflows/pep810-experiment.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pep810-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  experiment:
+    if: github.head_ref == 'experiment-pep810' && github.event.pull_request.head.repo.full_name == github.repository
+    name: 'almasi.a:#${{ github.event.pull_request.number }}:No imports (Python 3.11 and 3.13)'
+    runs-on: self-hosted
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: core
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi
+          ref: 0a0c537310a541899a0fb17a18bffb849b746c9f
+          path: loader
+          persist-credentials: false
+      - name: Prepare isolated fixture and run native tests
+        shell: bash
+        run: |
+          set -eu
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-no-imports.XXXXXX")"
+          echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
+          export PIP_NO_CACHE_DIR=1 PYTHONDONTWRITEBYTECODE=1 GIT_TERMINAL_PROMPT=0
+          mkdir "$ci_root/remotes"
+          export ALMASI_GIT_BASE="$ci_root/remotes"
+          remote="$ci_root/remotes/almasi.implicit_external.git"
+          mkdir -p "$remote/root"
+          cat > "$remote/main.py" <<'PY'
+          from almasi import a
+          implicit_external = a.extend('implicit_external')
+          implicit_external.value = 42
+          PY
+          git init -q "$remote"
+          touch "$remote/root/.gitkeep"
+          git -C "$remote" add main.py root/.gitkeep
+          git -C "$remote" -c user.name=Experiment -c user.email=experiment@example.invalid commit -qm fixture
+          for version in 3.11 3.13; do
+            export ALMASI_PATH="$ci_root/$version"
+            mkdir -p "$ALMASI_PATH/almasi.a" "$ALMASI_PATH/almasi.implicit_parent/root" "$ALMASI_PATH/almasi.implicit_child/root"
+            python"$version" -m venv "$ALMASI_PATH/venv"
+            python_bin="$ALMASI_PATH/venv/bin/python"
+            "$python_bin" --version
+            "$python_bin" -m pip install ./loader -r ./core/requirements.txt
+            cp -a core/main.py core/lib core/root core/plugins core/requirements.txt "$ALMASI_PATH/almasi.a/"
+            cat > "$ALMASI_PATH/almasi.implicit_parent/main.py" <<'PY'
+          from almasi import a
+          implicit_parent = a.extend('implicit_parent')
+          PY
+            cat > "$ALMASI_PATH/almasi.implicit_child/main.py" <<'PY'
+          from almasi import implicit_parent
+          implicit_child = implicit_parent.extend('implicit_child')
+          PY
+            cat > "$ALMASI_PATH/almasi.implicit_child/root/probe.py" <<'PY'
+          class Probe(a.ReloadableModule):
+          
+          	def get_child(self):
+          		return implicit_child
+          
+          	def get_parent(self):
+          		return implicit_parent
+          
+          	def get_external(self):
+          		return implicit_external
+          
+          	def get_local(self, implicit_missing):
+          		return implicit_missing
+          
+          	def get_count(self):
+          		return len(())
+          
+          	def get_version(self):
+          		return 1
+          PY
+            cat > "$ALMASI_PATH/almasi.implicit_child/root/bad.py" <<'PY'
+          class Bad(a.Module):
+          
+          	def get_missing(self):
+          		return implicit_missing
+          PY
+            cat > "$ALMASI_PATH/almasi.a/root/tests/test_implicit_bindings.py" <<'PY'
+          # ==============================================================================
+          # TEST IMPLICIT BINDINGS
+          # ==============================================================================
+          # PURPOSE:
+          # Verify repository-driven bindings through the existing Loader in temporary Core.
+          #
+          # RESPONSIBILITY BOUNDARIES:
+          # Owns: Experimental symbol selection and assertions.
+          # Delegates: Library identity, acquisition and class reload to Almasi.
+          # ==============================================================================
+          
+          import dis
+          import json
+          import os
+          import statistics
+          import subprocess
+          import sys
+          import timeit
+          from unittest.mock import patch
+          
+          import almasi
+          from almasi import a
+          
+          
+          class TestImplicitBindings(a.Tester):
+          
+          	# Verify no source imports, real clone, fork identity and native reload.
+          	# ----------------------------------------------------------------------
+          	@classmethod
+          	def test_bindings(cls):
+          		library = almasi.implicit_child
+          		parent  = almasi.implicit_parent
+          		alice   = library.fork('alice')
+          		bob     = library.fork('bob')
+          		root    = os.environ['ALMASI_PATH']
+          		path    = os.path.join(root, 'almasi.implicit_child', 'root', 'probe.py')
+          		assert not os.path.exists(os.path.join(root, 'almasi.implicit_external'))
+          		with patch.object(a.ReloadableModule, '_observe_reload', return_value=None):
+          			probe = library.Probe()
+          			left  = alice.Probe()
+          			right = bob.Probe()
+          			assert os.path.isdir(os.path.join(root, 'almasi.implicit_external', '.git'))
+          			assert probe.get_external().value == 42
+          			assert probe.get_external() is left.get_external() is right.get_external()
+          			assert probe.get_external() is sys.modules['almasi.implicit_external']
+          			assert probe.get_child() is library and probe.get_parent() is parent
+          			assert left.get_child() is alice and left.get_parent() is alice
+          			assert right.get_child() is bob and right.get_parent() is bob
+          			assert left.get_local(7) == 7 and left.get_count() == 0
+          			assert 'implicit_missing' not in type(left).get_child.__globals__
+          			print('IMPLICIT_CLONE_FORK_OK', flush=True)
+          			with open(path, encoding='utf-8') as stream:
+          				source = stream.read()
+          			with open(path, 'w', encoding='utf-8') as stream:
+          				stream.write(source.replace('return 1', 'return 2'))
+          			before = type(left)
+          			after  = before.__reload__()
+          			assert type(left) is after and before is not after
+          			assert left.get_child() is alice and left.get_parent() is alice
+          			assert left.get_external() is probe.get_external()
+          			assert left.get_version() == 2 and right.get_version() == 1
+          			print('IMPLICIT_RELOAD_OK', flush=True)
+          			error = None
+          			try:
+          				library.Bad
+          			except subprocess.CalledProcessError as exception:
+          				error = exception
+          			assert error is not None
+          			assert 'almasi.implicit_missing' not in sys.modules
+          			print('IMPLICIT_MISSING_GIT_ERROR_OK', flush=True)
+          
+          			eager = {}
+          			exec('from almasi import implicit_external\ndef get(): return implicit_external\ndef count(): return len(())', eager)
+          			actual = after.get_external.__globals__
+          			exec('def get(): return implicit_external\ndef count(): return len(())', actual)
+          			results = {}
+          			for name in ('get', 'count'):
+          				base = eager[name]
+          				test = actual[name]
+          				assert base() is test()
+          				timeit.timeit(base, number=50000)
+          				timeit.timeit(test, number=50000)
+          				samples = []
+          				for index in range(7):
+          					order = (base, test) if index % 2 == 0 else (test, base)
+          					times = {fn: timeit.timeit(fn, number=500000) * 2000 for fn in order}
+          					samples.append([times[base], times[test]])
+          				results[name] = {
+          					'eager_ns': statistics.median(row[0] for row in samples),
+          					'implicit_ns': statistics.median(row[1] for row in samples),
+          					'paired_pct': statistics.median((row[1] / row[0] - 1) * 100 for row in samples),
+          					'eager_ops': [i.opname for i in dis.get_instructions(base, adaptive=True)],
+          					'implicit_ops': [i.opname for i in dis.get_instructions(test, adaptive=True)]
+          				}
+          			print('IMPLICIT_BENCHMARK ' + json.dumps(results), flush=True)
+          PY
+            # Modify only the disposable Core copy, limiting the proposal to the fixture carriers.
+            "$python_bin" - <<'PY'
+          import os
+          path = os.path.join(os.environ['ALMASI_PATH'], 'almasi.a', 'lib', 'imports.py')
+          with open(path, encoding='utf-8') as stream:
+          	source = stream.read()
+          source = source.replace('import os\n', 'import os\nimport builtins\nimport symtable\nimport re\n', 1)
+          prototype = '''
+          	# Experimental: resolve compiler-discovered free global names once.
+          	@classmethod
+          	def _bind_implicit(cls, module, path):
+          		if os.path.basename(path) in ('probe.py', 'bad.py') and 'almasi.implicit_child' in path:
+          			with open(path, 'rb') as stream:
+          				table = symtable.symtable(stream.read(), path, 'exec')
+          			bindings = module.__dict__
+          			names = set()
+          			pending = [table]
+          			while pending:
+          				scope = pending.pop()
+          				names.update(symbol.get_name() for symbol in scope.get_symbols()
+          					if symbol.is_global() and symbol.is_referenced())
+          				pending.extend(scope.get_children())
+          			names.difference_update(symbol.get_name() for symbol in table.get_symbols()
+          				if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace())
+          			builtin_names = bindings.get('__builtins__', vars(builtins))
+          			names.difference_update(builtin_names)
+          			names.difference_update(bindings)
+          			for name in sorted(names):
+          				if re.fullmatch(r'[a-z][a-z0-9]*(?:_[a-z0-9]+)*', name):
+          					bindings[name] = getattr(builtin_names['__import__']('almasi',
+          						bindings, bindings, (name,), 0), name)
+          
+          '''
+          anchor = '\t# Give each fork its own module identity'
+          assert source.count(anchor) == 1
+          source = source.replace(anchor, prototype + anchor)
+          anchor = '\t\t\t\tif lib.__dict__.get(\'__fork_source__\') is not None:\n\t\t\t\t\tcls._execute_fork_module'
+          assert source.count(anchor) == 1
+          source = source.replace(anchor, '\t\t\t\tcls._bind_implicit(module, path)\n' + anchor)
+          anchor = '\t\ttry:\n\t\t\twith open(path, \'rb\') as source:'
+          assert source.count(anchor) == 1
+          source = source.replace(anchor, '\t\ttry:\n\t\t\tcls._bind_implicit(module, path)\n\t\t\twith open(path, \'rb\') as source:')
+          with open(path, 'w', encoding='utf-8') as stream:
+          	stream.write(source)
+          PY
+            (cd "$ALMASI_PATH"; "$python_bin" -u -c 'from almasi import a; a.tests.TestImplicitBindings.run()')
+          done
+      - name: Verify isolated cleanup
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          if [ -n "${CI_ROOT:-}" ]; then
+            case "$CI_ROOT" in
+              "$RUNNER_TEMP"/almasi-no-imports.*) rm -rf "$CI_ROOT"; test ! -e "$CI_ROOT";;
+              *) exit 1;;
+            esac
+          fi
