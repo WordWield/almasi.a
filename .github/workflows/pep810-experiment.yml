@@ -44,7 +44,8 @@ jobs:
           implicit_external.value = 42
           PY
           git init -q "$remote"
-          git -C "$remote" add main.py
+          touch "$remote/root/.gitkeep"
+          git -C "$remote" add main.py root/.gitkeep
           git -C "$remote" -c user.name=Experiment -c user.email=experiment@example.invalid commit -qm fixture
           for version in 3.11 3.13; do
             export ALMASI_PATH="$ci_root/$version"
