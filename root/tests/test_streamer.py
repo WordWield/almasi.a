@@ -84,7 +84,7 @@ class TestStreamer(a.Tester):
 
 		incoming = a.Stream()
 		outgoing = cls.Decode()(incoming)
-		incoming(b'\\xff')
+		incoming(b'\xff')
 		incoming.end()
 
 		with TestCase().assertRaises(UnicodeDecodeError):
