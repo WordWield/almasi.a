@@ -25,6 +25,14 @@ Here `Facebook` need not have been imported, installed, or even known to the loa
 
 The loader would discover the corresponding library, acquire it if absent and authorized, load it using the existing Almasi mechanisms, and provide the intended class. Explicit imports need not disappear from Python's underlying implementation or from code outside Almasi's managed execution context.
 
+## Owner constraints (2026-12-27)
+
+- Preserve the existing supported Python versions; do not require Python 3.15.
+- No explicit imports for implicitly resolved Almasi dependencies in managed component source, with native runtime lookup performance as the target.
+- Loader is the sole owner of canonical library acquisition and provision. Every implicit canonical library dependency must ultimately resolve through the existing Loader, using its one configured library checkout root (production default: `~/almasi/libraries`). An absent authorized library is acquired by Loader into that root; an existing library is provided by Loader with its canonical identity. Core must not search alternative directories, maintain a separate catalog/cache of libraries, clone, install or load libraries independently. Isolated tests may use Loader's existing ALMASI_PATH override, not an additional search path.
+- Preserve existing fork-local identity semantics: a fork changes the runtime binding of an already acquired library, not the source of its canonical library. Preserve ordinary Python bindings and explicit imports outside the managed implicit-dependency scope.
+- The initial __missing__ discovery is experimental evidence, not a required implementation mechanism. The rule that maps otherwise unbound identifiers to authorized canonical library names, and the precise load-time versus first-use behavior, remain to be established. See [findings](findings.implicit-dependencies.md).
+
 ## The native Python mechanism
 
 Python searches the applicable lexical and module namespaces before consulting built-in names. For a module executed by Almasi, a custom dictionary can be supplied as its `__builtins__` entry before execution. A dictionary subclass implements `__missing__(self, name)`; ordinary built-ins remain available in that dictionary.
