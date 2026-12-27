@@ -1,0 +1,231 @@
+name: PEP 810 isolated experiment
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened]
+    paths: ['.github/workflows/pep810-experiment.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pep810-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  experiment:
+    if: github.head_ref == 'experiment-pep810' && github.event.pull_request.head.repo.full_name == github.repository
+    name: 'almasi.a:#${{ github.event.pull_request.number }}:PEP 810 (Python 3.15)'
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: core
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi
+          ref: 0a0c537310a541899a0fb17a18bffb849b746c9f
+          path: loader
+          persist-credentials: false
+      - name: Locate interpreter and allocate isolated directory
+        id: environment
+        shell: bash
+        run: |
+          set -eu
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-pep810.XXXXXX")"
+          echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
+          mkdir "$ci_root/tmp" "$ci_root/home"
+          echo "TMPDIR=$ci_root/tmp" >> "$GITHUB_ENV"
+          echo "PIP_NO_CACHE_DIR=1" >> "$GITHUB_ENV"
+          echo "ALMASI_PATH=$ci_root" >> "$GITHUB_ENV"
+          echo "PYTHONDONTWRITEBYTECODE=1" >> "$GITHUB_ENV"
+          if command -v python3.15 >/dev/null; then
+            echo "python=$(command -v python3.15)" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.environment.outputs.python == ''
+        with:
+          python-version: '3.15'
+          allow-prereleases: true
+      - name: Install only into experiment venv
+        shell: bash
+        env:
+          LOCAL_PYTHON: ${{ steps.environment.outputs.python }}
+        run: |
+          set -eu
+          python_bin="${LOCAL_PYTHON:-python}"
+          "$python_bin" -m venv "$CI_ROOT/venv"
+          echo "$CI_ROOT/venv/bin" >> "$GITHUB_PATH"
+          "$CI_ROOT/venv/bin/python" --version
+          "$CI_ROOT/venv/bin/python" -m pip install ./loader -r ./core/requirements.txt
+          mkdir "$CI_ROOT/almasi.a"
+          cp -a core/main.py core/lib core/root core/plugins core/requirements.txt "$CI_ROOT/almasi.a/"
+          git -C core rev-parse HEAD
+          git -C loader rev-parse HEAD
+      - name: Run native Almasi PEP 810 experiment
+        shell: bash
+        run: |
+          set -eu
+          for name in pep810_parent pep810_child pep810_external pep810_broken; do
+            mkdir -p "$CI_ROOT/almasi.$name/root"
+          done
+          cat > "$CI_ROOT/almasi.pep810_parent/main.py" <<'PY'
+          from almasi import a
+          pep810_parent = a.extend('pep810_parent')
+          PY
+          cat > "$CI_ROOT/almasi.pep810_child/main.py" <<'PY'
+          from almasi import pep810_parent
+          pep810_child = pep810_parent.extend('pep810_child')
+          PY
+          cat > "$CI_ROOT/almasi.pep810_external/main.py" <<'PY'
+          from almasi import a
+          print('PEP810_EXTERNAL_EXECUTED', flush=True)
+          pep810_external = a.extend('pep810_external')
+          PY
+          cat > "$CI_ROOT/almasi.pep810_broken/main.py" <<'PY'
+          raise RuntimeError('pep810 intentional failure')
+          PY
+          cat > "$CI_ROOT/almasi.pep810_child/root/probe.py" <<'PY'
+          from almasi import a
+          lazy from almasi import pep810_child as child
+          lazy from almasi import pep810_parent as parent
+          lazy from almasi import pep810_external as external
+          lazy from almasi import pep810_broken as broken
+          
+          
+          class Probe(a.ReloadableModule):
+          
+          	def get_child(self):
+          		return child
+          
+          	def get_parent(self):
+          		return parent
+          
+          	def get_external(self):
+          		return external
+          
+          	def get_broken(self):
+          		return broken
+          
+          	def get_version(self):
+          		return 1
+          PY
+          cat > "$CI_ROOT/almasi.a/root/tests/test_pep810.py" <<'PY'
+          # ==============================================================================
+          # TEST PEP 810
+          # ==============================================================================
+          # PURPOSE:
+          # Test native deferred bindings against the actual loader and fork context.
+          #
+          # RESPONSIBILITY BOUNDARIES:
+          # Owns: Disposable fixtures and observations.
+          # Delegates: Binding, publication, and reload to Python and Almasi.
+          # ==============================================================================
+          
+          import dis
+          import json
+          import os
+          import statistics
+          import sys
+          import timeit
+          import types
+          from unittest.mock import patch
+          
+          import almasi
+          from almasi import a
+          
+          
+          class TestPep810(a.Tester):
+          
+          	# Compare warmed native global lookups with identical resolved objects.
+          	# ----------------------------------------------------------------------
+          	@classmethod
+          	def test_performance(cls):
+          		assert sys.version_info[:2] == (3, 15)
+          		eager = {}
+          		lazy  = {}
+          		exec('import math\ndef get(): return math\ndef builtin(): return len(())', eager)
+          		exec('lazy import math\ndef get(): return math\ndef builtin(): return len(())', lazy)
+          		assert type(lazy['math']) is types.LazyImportType
+          		assert lazy['get']() is eager['get']()
+          		assert lazy['math'] is eager['math']
+          		samples = {}
+          		for name in ('get', 'builtin'):
+          			before = eager[name]
+          			after  = lazy[name]
+          			timeit.timeit(before, number=50000)
+          			timeit.timeit(after,  number=50000)
+          			pairs = []
+          			for index in range(7):
+          				order = (before, after) if index % 2 == 0 else (after, before)
+          				times = {fn: timeit.timeit(fn, number=500000) * 2000 for fn in order}
+          				pairs.append([times[before], times[after]])
+          			samples[name] = {
+          				'eager_ns': statistics.median(row[0] for row in pairs),
+          				'lazy_ns': statistics.median(row[1] for row in pairs),
+          				'paired_pct': statistics.median((row[1] / row[0] - 1) * 100 for row in pairs),
+          				'samples': pairs,
+          				'eager_ops': [item.opname for item in dis.get_instructions(before, adaptive=True)],
+          				'lazy_ops': [item.opname for item in dis.get_instructions(after, adaptive=True)]
+          			}
+          		print('PEP810_PERFORMANCE ' + json.dumps(samples), flush=True)
+          
+          	# Verify real Loader acquisition, fork-local imports, and class reload.
+          	# ----------------------------------------------------------------------
+          	@classmethod
+          	def test_native_integration(cls):
+          		library = almasi.pep810_child
+          		parent  = almasi.pep810_parent
+          		alice   = library.fork('alice')
+          		bob     = library.fork('bob')
+          		with patch.object(a.ReloadableModule, '_observe_reload', return_value=None):
+          			probe = library.Probe()
+          			left  = alice.Probe()
+          			right = bob.Probe()
+          			assert 'almasi.pep810_external' not in sys.modules
+          			assert 'almasi.pep810_broken' not in sys.modules
+          			print('PEP810_UNUSED_OK', flush=True)
+          			assert probe.get_external() is sys.modules['almasi.pep810_external']
+          			assert probe.get_external() is left.get_external() is right.get_external()
+          			print('PEP810_LOADER_OK', flush=True)
+          			assert probe.get_child() is library
+          			assert probe.get_parent() is parent
+          			assert left.get_child() is alice and left.get_parent() is alice
+          			assert right.get_child() is bob and right.get_parent() is bob
+          			assert type(left) is not type(right)
+          			print('PEP810_FORK_OK', flush=True)
+          			error = None
+          			try:
+          				left.get_broken()
+          			except Exception as exception:
+          				error = exception
+          			assert isinstance(error, RuntimeError), repr(error)
+          			assert str(error) == 'pep810 intentional failure'
+          			assert 'almasi.pep810_broken' not in sys.modules
+          			print('PEP810_FAILURE_OK', flush=True)
+          			path = os.path.join(os.environ['ALMASI_PATH'], 'almasi.pep810_child', 'root', 'probe.py')
+          			with open(path, encoding='utf-8') as stream:
+          				source = stream.read()
+          			with open(path, 'w', encoding='utf-8') as stream:
+          				stream.write(source.replace('return 1', 'return 2'))
+          			before = type(left)
+          			after  = before.__reload__()
+          			assert type(left) is after and before is not after
+          			assert left.get_child() is alice and left.get_parent() is alice
+          			assert left.get_external() is probe.get_external()
+          			assert left.get_version() == 2 and right.get_version() == 1
+          			print('PEP810_RELOAD_OK', flush=True)
+          PY
+          cd "$CI_ROOT"
+          python -u -c 'from almasi import a; a.tests.TestPep810.run()'
+      - name: Verify isolated cleanup
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          if [ -n "${CI_ROOT:-}" ]; then
+            case "$CI_ROOT" in
+              "$RUNNER_TEMP"/almasi-pep810.*) rm -rf "$CI_ROOT"; test ! -e "$CI_ROOT";;
+              *) exit 1;;
+            esac
+          fi
