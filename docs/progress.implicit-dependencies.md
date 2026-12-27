@@ -13,6 +13,8 @@ Objective: compare minimal approaches using existing Imports, fork and Loader, w
 
 - [x] Explore non-3.15 alternatives for no imports and native lookup speed (added at owner request); local symbol-table and first-miss experiments complete, see findings.
 
+- [ ] Compare native compiler symbol discovery and verify repository-driven binding on Python 3.11/3.13, including real Loader acquisition and fork/reload; no production changes or catalog.
+
 Completed research: local CPython 3.13.5 experiments confirmed exact-dict native lookup specialization and measured the builtins-subclass penalty. The minimal candidate is deterministic binding of existing faces in Imports, retaining the existing qualified Loader path for truly lazy external dependencies. No claim of zero overhead for repeated qualified lookups, no full native integration or other interpreter verification. See findings. Production code unchanged; no implementation approved.
 
 PEP 810 assessment completed. The smallest candidate is explicit native lazy from-import through the existing Loader and fork hook, subject to runtime verification. No 3.15 runtime was available; see findings.
@@ -28,3 +30,5 @@ Reload follow-up: CPython v3.15.3 Objects/lazyimportobject.c _PyEval_LazyImportF
 Root-cause assessment complete: run 52179154726 reproduced the reload mismatch, isolated CPython's cached package attribute shortcut independently of reload, and passed the mixed eager-own/inherited plus lazy-external fixture through actual reload. Cleanup successful. No production changes, no merge. Findings records the usage limitation and evidence.
 
 Latest direction: retain Python 3.11–3.13. Prefer actual ordinary global bindings at component load, using known library identity and optional compiler symbol discovery for authorized external dependencies. Local synthetic benchmark supports native hot-path lookup; eager component-load cost and discovery limitations remain. No production code changes or new CI requested.
+
+Latest owner constraints: repositories are the sole authority for names, Loader is the sole acquisition path. Compare symtable vs compiled name discovery; test only in disposable Core copies using local Git fixture repositories and existing Loader. No remote catalog or private Loader API.
