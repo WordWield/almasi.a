@@ -5,74 +5,66 @@
 # Observe a set of data identities independently of their storage.
 #
 # RESPONSIBILITY BOUNDARIES:
-# Owns: One observed ID set, one callback and the lifetime of the observation.
-# Delegates: Active-list registration, matching and physical observation to
-# DataManager; reading and writing data to their natural owners.
+# Owns: Observed identity membership and membership-change signals.
+# Delegates: Physical observation and delivery to external consumers.
 # ==============================================================================
 
-import logging
-
-from .data_manager import DataManager
-from .module       import Module
+from .module import Module
 
 
 class Resource(Module):
 
-	is_paused = False  # Suppress incoming updates during dependency collection.
+	ADDED   = 'added'    # Identity admitted to observation.
+	REMOVED = 'removed'  # Identity removed from observation.
+	CHANGED = 'changed'  # Existing identity changed.
+
+	_observed_ids = None  # Authoritative membership used by observers.
+	callback      = None  # Listener of committed membership changes.
 
 	# ======================================================================
 	# FRAMEWORK METHODS
 	# ======================================================================
 
-	# Create an observation without starting it before a subscriber exists.
+	# Create an independent description of observed identities.
 	# ----------------------------------------------------------------------
-	def __init__(self, observed_ids=None):
-		self.observed_ids = set() if observed_ids is None else set(observed_ids)
-		self.callback     = None
+	def __init__(
+		self,
+		observed_ids = None  # Initial identities, empty by default.
+	):
+		self._observed_ids = frozenset() if observed_ids is None else frozenset(observed_ids)
 
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
 
-	# Start observation and deliver the initial ID set to one subscriber.
+	# Expose the authoritative identity set independently of tracking.
 	# ----------------------------------------------------------------------
-	def subscribe(self, callback):
-		if callable(callback):
-			if self.callback is None:
-				self.callback = callback
-				DataManager.subscribe(self)
-			else:
-				raise RuntimeError('Resource already has a subscriber')
-		else:
-			raise TypeError('Resource callback must be callable')
+	@property
+	def observed_ids(self):
+		return self._observed_ids
 
-	# End observation and release the subscriber and its registration.
+	# Replace committed membership and signal its transition.
 	# ----------------------------------------------------------------------
-	def unsubscribe(self):
-		if self.callback is not None:
-			self.callback = None
-			DataManager.unsubscribe(self)
+	def update_ids(
+		self,
+		ids,                 # Complete replacement membership.
+		replacement = True   # Whether this is an explicit dependency replacement.
+	):
+		ids = frozenset(ids)
+		if ids != self._observed_ids:
+			previous_ids        = self._observed_ids
+			self._observed_ids = ids
 
-	# Maintain observed membership and deliver relevant changes to the subscriber.
+			if self.callback is not None:
+				self.callback(self, previous_ids, replacement)
+
+	# Apply native membership changes to the committed dependencies.
 	# ----------------------------------------------------------------------
 	def receive_updates(
 		self,
-		changes  # dict[str | int, str]: ID -> 'added' | 'removed' | 'changed'
-	):
-		callback = self.callback
+		changes  # Canonical change mapping for this Resource.
+	) -> None:
+		added   = {identifier for identifier, change in changes.items() if change == self.ADDED}
+		removed = {identifier for identifier, change in changes.items() if change == self.REMOVED}
 
-		if callback is not None and not self.is_paused:
-			added   = {identifier for identifier, change in changes.items() if change == DataManager.ADDED}
-			removed = {identifier for identifier, change in changes.items() if change == DataManager.REMOVED}
-
-			new_observed_ids = (self.observed_ids | added) - removed
-
-			if not new_observed_ids:
-				self.unsubscribe()
-
-			self.observed_ids = new_observed_ids
-
-			try:
-				callback(changes)
-			except Exception:
-				logging.exception('Resource callback failed')
+		self.update_ids((self._observed_ids | added) - removed, replacement=False)

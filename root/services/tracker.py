@@ -63,10 +63,10 @@ class Tracker(a.Singleton):
 
 			if collections:
 				if type(ids) is int or type(ids) is str:
-					for collection in collections:
+					for _, collection in collections:
 						collection.add(ids)
 				else:
-					for collection in collections:
+					for _, collection in collections:
 						collection.update(ids)
 
 	# Collect IDs read in the current execution context.
@@ -79,42 +79,35 @@ class Tracker(a.Singleton):
 	def _record_writes(self, ids):
 		self._record('write', ids)
 
-	# Collect identities while suppressing updates; resume and publish on exit.
+	# Collect candidate dependencies and publish them after successful execution.
 	# ----------------------------------------------------------------------
 	@contextmanager
 	def _track(self, resource, operation, start, end, record):
-		resource     = a.Resource() if resource is None else resource
-		collections  = self._get_active_id_collections(operation, create=True)
-		ids          = set()
-		previous_ids = resource.observed_ids
-		was_paused   = resource.is_paused
-
-		resource.is_paused    = True
-		resource.observed_ids = ids
+		resource    = a.Resource() if resource is None else resource
+		collections = self._get_active_id_collections(operation, create=True)
+		ids         = set()
 
 		try:
 			start(record)
-			collections.append(ids)
-
+			collections.append((resource, ids))
 			try:
 				yield resource
 			finally:
 				collections.pop()
 				end()
 		finally:
-			resource.observed_ids = previous_ids
-			resource.is_paused    = was_paused
-
 			if not collections:
 				del self._thread.scopes[(self._get_current_task(), operation)]
 
-		if resource.observed_ids != ids:
-			callback = resource.callback
-			resource.unsubscribe()
-			resource.observed_ids = ids
-
-			if callback is not None and ids:
-				resource.subscribe(callback)
+		# An enclosing scope of the same Resource owns its final replacement.
+		# ----------------------------------------------------------------------
+		if not any(
+			owner is resource
+			for (task, _), active in self._thread.scopes.items()
+			if task is self._get_current_task()
+			for owner, _ in active
+		):
+			resource.update_ids(ids)
 
 	# ======================================================================
 	# PUBLIC METHODS

@@ -144,12 +144,9 @@ class TestFileReadTracking(a.Tester):
 
 			with a.services.Tracker.track_reads(resource) as replacement:
 				assert replacement is resource
-				assert not resource.observed_ids
+				assert resource.observed_ids == {directory.join('first.json')}
 				assert directory.second == 2
-				assert resource.observed_ids == {directory.join('second.json')}
-				resource.observed_ids.discard(directory.join('second.json'))
-				assert not resource.observed_ids
-				assert directory.second == 2
+				assert resource.observed_ids == {directory.join('first.json')}
 
 			assert resource.observed_ids == {directory.join('second.json')}
 
@@ -206,6 +203,33 @@ class TestFileReadTracking(a.Tester):
 			assert 'outer' not in vars(type(directory))
 			assert 'inner' not in vars(type(directory))
 
+	# Preserve one Resource through nested success and failed outer collection.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_nested_resource_replacement(cls):
+		tracker  = a.services.Tracker
+		resource = a.Resource({1})
+
+		try:
+			with tracker.track_reads(resource):
+				tracker._record_reads(2)
+				with tracker.track_reads(resource):
+					tracker._record_reads(3)
+
+				assert resource.observed_ids == {1}
+				raise ValueError('abort')
+		except ValueError:
+			assert resource.observed_ids == {1}
+
+		with tracker.track_reads(resource):
+			tracker._record_reads(2)
+			with tracker.track_reads(resource):
+				tracker._record_reads(3)
+
+			assert resource.observed_ids == {1}
+
+		assert resource.observed_ids == {2, 3}
+
 	# Keep concurrent thread scopes separate and ignore unrelated reads.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -261,20 +285,18 @@ class TestFileReadTracking(a.Tester):
 			batch[:] = [2]
 			tracker._record_reads(None)
 			tracker._record_reads('file')
-			assert reads.observed_ids == {1, 'file'}
-			reads.observed_ids.discard(1)
+			assert not reads.observed_ids
 
 			with tracker.track_writes() as writes:
 				tracker._record_writes({3, 4})
 				tracker._record_writes(3)
 				tracker._record_writes(None)
-				assert writes.observed_ids == {3, 4}
-				writes.observed_ids.discard(4)
+				assert not writes.observed_ids
 				tracker._record_reads(5)
 
-			assert writes.observed_ids == {3}
+			assert writes.observed_ids == {3, 4}
 
-		assert reads.observed_ids == {'file', 5}
+		assert reads.observed_ids == {1, 'file', 5}
 
 	# Terminate even when a caller could catch the installer exception.
 	# ----------------------------------------------------------------------

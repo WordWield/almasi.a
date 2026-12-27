@@ -536,27 +536,22 @@ class TestFilesystem(a.Tester):
 			nested    = directory.mkdir('nested')
 			nested.save('notes.json', 1)
 			file     = nested.list()[0]
-			callback = Mock()
-			cached   = nested.notes
+			cached = nested.notes
 
-			with patch.object(a.DataManager, 'subscribe') as subscribe:
-				resource = file.subscribe(callback)
-				assert isinstance(resource, a.Resource)
-				assert resource.observed_ids == {file.get_path()}
-				assert resource.callback is callback
-				subscribe.assert_called_once_with(resource)
+			resource = file.get_resource()
+			assert isinstance(resource, a.Resource)
+			assert resource.observed_ids == {file.get_path()}
+			assert resource.callback is None
 
-			with patch.object(a.DataManager, 'subscribe') as subscribe:
-				resource = directory.subscribe(callback)
-				assert isinstance(resource, a.Resource)
-				assert resource.observed_ids == {
-					directory.get_path(), nested.get_path(), file.get_path()
-				}
-				assert resource.callback is callback
-				assert nested.__dict__['notes'] is cached
-				subscribe.assert_called_once_with(resource)
+			resource = directory.get_resource()
+			assert isinstance(resource, a.Resource)
+			assert resource.observed_ids == {
+				directory.get_path(), nested.get_path(), file.get_path()
+			}
+			assert resource.callback is None
+			assert nested.__dict__['notes'] is cached
 
-	# Core activates its manager without starting a filesystem observation loop.
+	# Core activates its manager without starting a filesystem observation thread.
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_file_manager_activation(cls):
@@ -565,15 +560,24 @@ class TestFilesystem(a.Tester):
 		a.start()
 		assert a.services.FileManager is manager
 
-		with patch.object(manager, '_loop', None), patch.object(manager, '_start_loop') as start:
+		with patch.object(a.DataManager, 'get_thread') as get_thread:
 			resource = a.Resource({42})
-			resource.subscribe(Mock())
+			a.tests.TestResourceSubscriptions._observe(resource, Mock())
 
 			try:
-				start.assert_not_called()
-				assert manager._loop is None
+				get_thread.assert_not_called()
 			finally:
-				resource.unsubscribe()
+				a.tests.TestResourceSubscriptions._release(resource)
+
+	# Use the same serving destination from the base and its source adapter.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_shared_observation_thread(cls):
+		worker_thread = a.DataManager.get_thread()
+
+		assert a.services.FileManager.get_thread() is worker_thread
+		assert a.DataManager.get_thread() is worker_thread
+		assert worker_thread.run(a.Thread.get_current).get_result(timeout=5) is worker_thread
 
 	# Deliver initial filesystem membership only to each new subscriber.
 	# ----------------------------------------------------------------------
@@ -592,10 +596,10 @@ class TestFilesystem(a.Tester):
 			only_o    = Mock()
 			resources = []
 
-			with patch.object(manager, '_loop', Mock()):
+			with patch.object(manager, 'get_thread', return_value=Mock()):
 				try:
-					resources.append(directory.subscribe(first))
-					resources.append(directory.subscribe(second))
+					resources.append(a.tests.TestResourceSubscriptions._observe(directory, first))
+					resources.append(a.tests.TestResourceSubscriptions._observe(directory, second))
 					expected = dict.fromkeys(
 						(directory.get_path(), nested.get_path(), empty.get_path(), file.get_path()),
 						a.DataManager.ADDED
@@ -605,19 +609,19 @@ class TestFilesystem(a.Tester):
 
 					resource = a.Resource({file.get_path(), 42})
 					resources.append(resource)
-					resource.subscribe(mixed)
+					a.tests.TestResourceSubscriptions._observe(resource, mixed)
 					mixed.assert_called_once_with({file.get_path(): a.DataManager.ADDED})
 					assert resource.observed_ids == {file.get_path(), 42}
 
 					resource = a.Resource({42})
 					resources.append(resource)
-					resource.subscribe(only_o)
+					a.tests.TestResourceSubscriptions._observe(resource, only_o)
 					only_o.assert_not_called()
 					first.assert_called_once_with(expected)
 					second.assert_called_once_with(expected)
 				finally:
 					for resource in resources:
-						resource.unsubscribe()
+						a.tests.TestResourceSubscriptions._release(resource)
 
 	# Verify recursive listing applies the mask without pruning subdirectories.
 	# ----------------------------------------------------------------------
@@ -687,7 +691,7 @@ class TestFilesystem(a.Tester):
 				# Initial subscription discovery uses the same effective file set.
 				# --------------------------------------------------------------
 				events   = []
-				resource = effective.subscribe(events.append)
+				resource = a.tests.TestResourceSubscriptions._observe(effective, events.append)
 
 				try:
 					expected = {effective.get_path()} | {item.get_path() for item in effective.list(recursive=True)}
@@ -695,7 +699,7 @@ class TestFilesystem(a.Tester):
 					assert events[0] == dict.fromkeys(expected, a.DataManager.ADDED)
 					assert base.join('override.json') not in expected
 				finally:
-					resource.unsubscribe()
+					a.tests.TestResourceSubscriptions._release(resource)
 			finally:
 				sys.modules.pop('listing_child', None)
 				sys.modules.pop('listing_parent', None)
