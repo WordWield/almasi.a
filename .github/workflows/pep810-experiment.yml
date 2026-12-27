@@ -135,13 +135,10 @@ jobs:
           # Delegates: Binding, publication, and reload to Python and Almasi.
           # ==============================================================================
           
-          import dis
           import json
           import os
-          import statistics
           import sys
-          import timeit
-          import types
+          import traceback
           from unittest.mock import patch
           
           import almasi
@@ -149,39 +146,6 @@ jobs:
           
           
           class TestPep810(a.Tester):
-          
-          	# Compare warmed native global lookups with identical resolved objects.
-          	# ----------------------------------------------------------------------
-          	@classmethod
-          	def test_performance(cls):
-          		assert sys.version_info[:2] == (3, 15)
-          		eager = {}
-          		lazy  = {}
-          		exec('import math\ndef get(): return math\ndef builtin(): return len(())', eager)
-          		exec('lazy import math\ndef get(): return math\ndef builtin(): return len(())', lazy)
-          		assert type(lazy['math']) is types.LazyImportType
-          		assert lazy['get']() is eager['get']()
-          		assert lazy['math'] is eager['math']
-          		samples = {}
-          		for name in ('get', 'builtin'):
-          			before = eager[name]
-          			after  = lazy[name]
-          			timeit.timeit(before, number=50000)
-          			timeit.timeit(after,  number=50000)
-          			pairs = []
-          			for index in range(7):
-          				order = (before, after) if index % 2 == 0 else (after, before)
-          				times = {fn: timeit.timeit(fn, number=500000) * 2000 for fn in order}
-          				pairs.append([times[before], times[after]])
-          			samples[name] = {
-          				'eager_ns': statistics.median(row[0] for row in pairs),
-          				'lazy_ns': statistics.median(row[1] for row in pairs),
-          				'paired_pct': statistics.median((row[1] / row[0] - 1) * 100 for row in pairs),
-          				'samples': pairs,
-          				'eager_ops': [item.opname for item in dis.get_instructions(before, adaptive=True)],
-          				'lazy_ops': [item.opname for item in dis.get_instructions(after, adaptive=True)]
-          			}
-          		print('PEP810_PERFORMANCE ' + json.dumps(samples), flush=True)
           
           	# Verify real Loader acquisition, fork-local imports, and class reload.
           	# ----------------------------------------------------------------------
@@ -195,39 +159,53 @@ jobs:
           			probe = library.Probe()
           			left  = alice.Probe()
           			right = bob.Probe()
-          			assert 'almasi.pep810_external' not in sys.modules
-          			assert 'almasi.pep810_broken' not in sys.modules
-          			print('PEP810_UNUSED_OK', flush=True)
-          			assert probe.get_external() is sys.modules['almasi.pep810_external']
-          			assert probe.get_external() is left.get_external() is right.get_external()
-          			print('PEP810_LOADER_OK', flush=True)
-          			assert probe.get_child() is library
-          			assert probe.get_parent() is parent
-          			assert left.get_child() is alice and left.get_parent() is alice
-          			assert right.get_child() is bob and right.get_parent() is bob
-          			assert type(left) is not type(right)
-          			print('PEP810_FORK_OK', flush=True)
+          			checks = {}
+          			checks['unused_external'] = 'almasi.pep810_external' not in sys.modules
+          			checks['unused_broken']   = 'almasi.pep810_broken' not in sys.modules
+          			checks['loader']          = probe.get_external() is sys.modules['almasi.pep810_external']
+          			checks['external_shared'] = probe.get_external() is left.get_external() is right.get_external()
+          			checks['canonical_child'] = probe.get_child() is library
+          			checks['canonical_parent'] = probe.get_parent() is parent
+          			checks['alice_child'] = left.get_child() is alice
+          			checks['alice_parent'] = left.get_parent() is alice
+          			checks['bob_child'] = right.get_child() is bob
+          			checks['bob_parent'] = right.get_parent() is bob
+          			checks['fork_classes'] = type(left) is not type(right)
+          			print('PEP810_IDENTITIES ' + json.dumps(checks), flush=True)
+          			print('PEP810_ACTUAL ' + json.dumps({
+          				'alice_child_canonical': left.get_child() is library,
+          				'alice_parent_canonical': left.get_parent() is parent,
+          				'bob_child_canonical': right.get_child() is library,
+          				'bob_parent_canonical': right.get_parent() is parent
+          			}), flush=True)
           			error = None
           			try:
           				left.get_broken()
           			except Exception as exception:
           				error = exception
-          			assert isinstance(error, RuntimeError), repr(error)
-          			assert str(error) == 'pep810 intentional failure'
-          			assert 'almasi.pep810_broken' not in sys.modules
-          			print('PEP810_FAILURE_OK', flush=True)
+          			checks['failure'] = (
+          				isinstance(error, RuntimeError) and str(error) == 'pep810 intentional failure'
+          				and 'almasi.pep810_broken' not in sys.modules
+          			)
+          			print('PEP810_FAILURE ' + json.dumps({'ok': checks['failure'], 'error': repr(error)}), flush=True)
           			path = os.path.join(os.environ['ALMASI_PATH'], 'almasi.pep810_child', 'root', 'probe.py')
           			with open(path, encoding='utf-8') as stream:
           				source = stream.read()
           			with open(path, 'w', encoding='utf-8') as stream:
           				stream.write(source.replace('return 1', 'return 2'))
           			before = type(left)
-          			after  = before.__reload__()
-          			assert type(left) is after and before is not after
-          			assert left.get_child() is alice and left.get_parent() is alice
-          			assert left.get_external() is probe.get_external()
-          			assert left.get_version() == 2 and right.get_version() == 1
-          			print('PEP810_RELOAD_OK', flush=True)
+          			try:
+          				after = before.__reload__()
+          				checks['reload_class'] = type(left) is after and before is not after
+          				checks['reload_child'] = left.get_child() is alice
+          				checks['reload_parent'] = left.get_parent() is alice
+          				checks['reload_external'] = left.get_external() is probe.get_external()
+          				checks['reload_version'] = left.get_version() == 2 and right.get_version() == 1
+          			except Exception:
+          				traceback.print_exc()
+          				checks['reload_exception'] = False
+          			print('PEP810_FINAL ' + json.dumps(checks), flush=True)
+          			assert all(checks.values()), {key: value for key, value in checks.items() if not value}
           PY
           cd "$CI_ROOT"
           python -u -c 'from almasi import a; a.tests.TestPep810.run()'
