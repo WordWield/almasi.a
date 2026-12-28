@@ -10,6 +10,12 @@ from almasi.a.lib.function import Function
 
 class TestCore(a.Tester):
 
+	# Verify that container management no longer belongs to Core.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_no_container(cls):
+		assert not hasattr(a, 'Container')
+
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_undefined_surface(cls):
