@@ -19,6 +19,8 @@ Objective: compare minimal approaches using existing Imports, fork and Loader, w
 
 - [x] Investigate simpler native alternatives with unchanged timestamp pyc policy; tested inspect.getclosurevars, modulefinder inspection, native cache collision and unsafe NameError retry.
 
+- [x] Minimize selected-code name extraction through native dis and present a proposed diff preserving existing cache policy; compared two grouping approaches locally, verified timestamp collision selection and recorded static limitations.
+
 Completed research: local CPython 3.13.5 experiments confirmed exact-dict native lookup specialization and measured the builtins-subclass penalty. The minimal candidate is deterministic binding of existing faces in Imports, retaining the existing qualified Loader path for truly lazy external dependencies. No claim of zero overhead for repeated qualified lookups, no full native integration or other interpreter verification. See findings. Production code unchanged; no implementation approved.
 
 PEP 810 assessment completed. The smallest candidate is explicit native lazy from-import through the existing Loader and fork hook, subject to runtime verification. No 3.15 runtime was available; see findings.
@@ -42,3 +44,5 @@ Repository-driven assessment complete: symtable preferred in local comparison. F
 Further minimization: keep native symtable and ordinary globals; checked-hash pyc is a possible native cache policy if separately approved, with stable-source constraint. No solution found that both guarantees exact source/code agreement under timestamp collisions and preserves unchanged timestamp cache policy without inspecting selected bytecode or changing notation. Production unchanged; no new CI requested.
 
 Owner rejected checked-hash policy. New counterexamples rule out inspect.getclosurevars, modulefinder and execution retries as general replacements. Preserve native timestamp policy; exact selected-code dependency discovery still needs limited native dis classification or an explicitly narrowed contract. No production changes.
+
+Latest proposal: native dis static binding using one disassembly per nested code object and existing Loader, +31 hypothetical production lines against current Imports, no code changed. Tuple-based extraction preferred over additional grouping. Static binding semantics still need owner decision and full integration proof before implementation.
