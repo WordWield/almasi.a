@@ -33,3 +33,11 @@ No production implementation or merge is authorized by this decision record alon
 - Accepted by the owner: `stop()` waits for an active `update()` to complete before releasing the component. Do not cancel an admitted update merely because stop was requested.
 - Reuse existing Lifecycle synchronization; do not introduce additional state or locks for this purpose. Preserve the accepted start/stop idempotence and lifetime guarantees.
 - The exact update API and production implementation remain proposals; this decision does not authorize code changes.
+
+## Accepted update contract (2026-12-29)
+
+- `await update(*args, **kwargs)` applies a domain change and returns the result of `__update__`; only an active lifetime admits updates. A missing hook raises NotImplementedError. An inactive lifetime raises RuntimeError.
+- Reuse a single internal `_cascade` for update and existing register/unregister execution routing, preserving results, Thread affinity and cancellation drainage. No automatic traversal; the domain owner explicitly awaits its children.
+- Serialize updates with the existing admission lock, retain the protected release path `_release_lifetime`, and keep `stop()` unchanged. Preserve immediate repeated start and actual retirement. No new runtime state, locks, threads, or Thread/Future APIs.
+- An update must not recursively update or stop itself or an ancestor whose completion depends on that update. Preserve the established ownership direction.
+- Owner approved the proposed contract; implementation is subject to approval of the Roadmap and native regression/competitive-operation tests.
