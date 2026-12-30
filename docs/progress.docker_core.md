@@ -7,3 +7,5 @@ Objective: native a.Image and a.Container; no Git, Loader or App knowledge in Co
 - [ ] Verify dependent integration and net production delta; review PRs and merge only after acceptance.
 
 Iteration 1: Core candidate prepared, CI not yet verified. No downstream changes or merge.
+
+Iteration 2: native Engine green; replaced obsolete Core absence assertion. Fresh complete CI pending.
