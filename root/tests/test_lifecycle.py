@@ -664,6 +664,108 @@ class TestLifecycle(a.Tester):
 		finally:
 			await owner.stop()
 
+	# Direct lifetime cancellation must also drain admitted updates before release.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_update_cancellation(cls):
+		entered_future = a.Future()
+		release_future = a.Future()
+		closing_future = a.Future()
+		closed_future  = a.Future()
+		events         = []
+
+		class Component(a.Lifecycle):
+
+			__thread__ = 'thread'  # Independent execution destination.
+
+			thread = None  # Destination while active.
+
+			async def __update__(self):
+				entered_future.set_result(None)
+				try:
+					await release_future
+					events.append('update')
+				finally:
+					events.append('exit')
+
+			async def __stop__(self):
+				closing_future.set_result(None)
+				await closed_future
+				events.append('stop')
+
+		component       = Component()
+		caller_thread   = a.Thread.get_current()
+		lifetime_future = await component.start()
+		update_future   = caller_thread.run(component.update)
+
+		try:
+			await entered_future.aget_result(timeout=5)
+			stopping_future = caller_thread.run(lifetime_future.acancel)
+			await caller_thread.run(lambda: None)
+
+			assert lifetime_future.status == a.Future.CANCELLING
+			assert not closing_future.is_done()
+			assert not stopping_future.is_done()
+
+			release_future.set_result(None)
+			await update_future.aget_result(timeout=5)
+			await closing_future.aget_result(timeout=5)
+			rejected_future = caller_thread.run(component.update)
+			await caller_thread.run(lambda: None)
+			closed_future.set_result(None)
+			await stopping_future.aget_result(timeout=5)
+
+			try:
+				await rejected_future.aget_result(timeout=5)
+			except RuntimeError:
+				assert True
+			else:
+				assert False, 'Release must close update admission'
+
+			assert events == ['update', 'exit', 'stop']
+		finally:
+			release_future.set_result(None)
+			closed_future.set_result(None)
+			await component.stop()
+
+	# A cancelled remote update drains its execution and releases the admission lock.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_cancelled_update(cls):
+		entered_future = a.Future()
+		exited_future  = a.Future()
+		waiting_future = a.Future()
+
+		class Component(a.Lifecycle):
+
+			__thread__ = 'thread'  # Independent execution destination.
+
+			thread = None  # Destination while active.
+
+			async def __update__(self, wait):
+				if wait:
+					entered_future.set_result(None)
+					try:
+						await waiting_future
+					finally:
+						exited_future.set_result(None)
+				return wait
+
+		component     = Component()
+		caller_thread = a.Thread.get_current()
+		await component.start()
+		update_future = caller_thread.run(component.update, True)
+
+		try:
+			await entered_future.aget_result(timeout=5)
+			await caller_thread.run(update_future.acancel).aget_result(timeout=5)
+			assert exited_future.is_done()
+			assert update_future.status == a.Future.CANCELLED
+			assert await caller_thread.run(component.update, False).aget_result(timeout=5) is False
+		finally:
+			waiting_future.set_result(None)
+			await component.stop()
+
 	# Run update acceptance through the native Core test system.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -676,5 +778,7 @@ class TestLifecycle(a.Tester):
 			worker_thread.run(cls._verify_update_order).get_result(timeout=15)
 			worker_thread.run(cls._verify_update_stop).get_result(timeout=15)
 			worker_thread.run(cls._verify_update_cascade).get_result(timeout=15)
+			worker_thread.run(cls._verify_update_cancellation).get_result(timeout=15)
+			worker_thread.run(cls._verify_cancelled_update).get_result(timeout=15)
 		finally:
 			worker_thread.stop()
