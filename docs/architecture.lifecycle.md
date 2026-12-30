@@ -6,6 +6,28 @@ Inherit `a.Lifecycle` and implement the existing three phases (synchronous or as
 
 Observers of a Lifetime Future do not gain implicit cancellation authority. Only its owner should explicitly cancel it. Do not wait on one's own lifetime, or cancel a lifetime from an execution its cleanup must drain. Dynamic composition owners must withdraw removed components before stopping them. No new scheduler or Future type is introduced.
 
+## Domain updates
+
+A running component can implement `__update__(*args, **kwargs)` to apply a domain change. Call `await component.update(...)` with the arguments of the concrete component's documented hook. The hook may be synchronous or asynchronous. The call returns its result after all explicitly awaited descendant operations complete and propagates its errors. There is no automatic tree traversal.
+
+```python
+from almasi import a
+
+class Owner(a.Lifecycle):
+	async def __update__(self, name):
+		return name
+
+# Inside an Almasi Thread:
+owner = Owner()
+await owner.start()
+try:
+	assert await owner.update('example') == 'example'
+finally:
+	await owner.stop()
+```
+
+Updates are admitted only during the active lifetime; otherwise they raise RuntimeError. An active component without an update hook raises NotImplementedError. Calls use the declared dedicated destination, when present, or execute on the caller's inherited destination. The owner may explicitly await child updates or its own register/unregister operations. The existing admission lock serializes updates and prevents release from racing with admitted work; stop waits for active updates and repeated start returns the existing Lifetime Future without waiting for an update. Do not recursively update or stop the same component or an ancestor whose completion depends on the current update. An update failure is propagated, not an automatic rollback of already committed domain effects.
+
 ## Recursive composition
 
 Declare `__children__ = 'applications'` (or the actual public collection name). The named mapping is the sole composition. Mutate a running composition through `await register(name, child)` and `await unregister(name)`; direct mutation of an active mapping is not supported. Each admitted child is exclusively owned by its parent. While a dedicated destination is present, register and unregister execute the mutation on that destination, including child acquisition, publication and retirement. Calls already on that destination execute directly. Without a dedicated destination declaration, invoke composition operations on the admitting Thread; stopped declarations can be edited from the caller. Remote mutation cancellation drains its admitted operation before returning. A replacement starts before publication; retirement follows withdrawal. Start acquires the declared children in order and rolls back only successful acquisitions. Stop drains the active composition in reverse order, retaining its declaration. `__start__` and `__stop__` delegate to the asynchronous `__start_children__()` and `__stop_children__()` by default. Overrides call these framework methods at the points required by resource dependencies; when an intermediate class has its own acquisition or release, call its inherited hook instead. Each composition is acquired once and released once per lifetime. Both child methods are no-ops for leaf components; release is also a no-op when acquisition did not complete. Keep child rollback, observation and retirement inside Lifecycle. No additional activation phases are required. `__set_child__` validates or specializes a change under the composition lock; `__publish_child__` commits the existing named collection and may extend domain publication. A published change remains committed if subsequent retirement fails; a failed prepublication acquisition does not replace the old child.
