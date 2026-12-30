@@ -664,6 +664,78 @@ class TestLifecycle(a.Tester):
 		finally:
 			await owner.stop()
 
+	# Verify parent retirement after nested updates and restart of the same composition.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_update_restart(cls):
+		events = []
+
+		class Child(a.Lifecycle):
+
+			async def __update__(self, entered_future, release_future):
+				events.append('child update')
+				entered_future.set_result(None)
+				await release_future
+				events.append('child updated')
+
+			def __stop__(self):
+				events.append('child stop')
+
+		class Owner(a.Lifecycle):
+
+			__children__ = 'children'  # Owned composition.
+
+			children = None  # Named children.
+
+			def __init__(self):
+				self.children = {'child': Child()}
+
+			async def __update__(self, entered_future, release_future):
+				await self.children['child'].update(entered_future, release_future)
+				events.append('owner updated')
+
+			async def __stop__(self):
+				await super().__stop__()
+				events.append('owner stop')
+
+		class Dedicated(Owner):
+
+			__thread__ = 'thread'  # Independent execution destination.
+
+			thread = None  # Destination while active.
+
+		caller_thread = a.Thread.get_current()
+
+		for owner in (Owner(), Dedicated()):
+			previous_future = None
+			child = owner.children['child']
+
+			for _ in range(2):
+				events.clear()
+				entered_future = a.Future()
+				release_future = a.Future()
+				lifetime_future = await owner.start()
+
+				try:
+					assert lifetime_future is not previous_future
+					update_future = caller_thread.run(owner.update, entered_future, release_future)
+					await entered_future.aget_result(timeout=5)
+
+					stopping_future = caller_thread.run(owner.stop)
+					await caller_thread.run(lambda: None)
+					assert not stopping_future.is_done()
+					assert events == ['child update']
+
+					release_future.set_result(None)
+					await update_future.aget_result(timeout=5)
+					assert await stopping_future.aget_result(timeout=5) is lifetime_future
+					assert events == ['child update', 'child updated', 'owner updated', 'child stop', 'owner stop']
+					assert owner.children['child'] is child
+					previous_future = lifetime_future
+				finally:
+					release_future.set_result(None)
+					await owner.stop()
+
 	# Direct lifetime cancellation must also drain admitted updates before release.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -778,6 +850,7 @@ class TestLifecycle(a.Tester):
 			worker_thread.run(cls._verify_update_order).get_result(timeout=15)
 			worker_thread.run(cls._verify_update_stop).get_result(timeout=15)
 			worker_thread.run(cls._verify_update_cascade).get_result(timeout=15)
+			worker_thread.run(cls._verify_update_restart).get_result(timeout=30)
 			worker_thread.run(cls._verify_update_cancellation).get_result(timeout=15)
 			worker_thread.run(cls._verify_cancelled_update).get_result(timeout=15)
 		finally:
