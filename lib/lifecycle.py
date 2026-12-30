@@ -25,6 +25,7 @@ from .thread import Thread
 
 class Lifecycle(Module):
 
+	__update__                = None   # Domain change applied within the active lifetime.
 	__children__              = None   # Name of the public owned collection.
 	__thread__                = None   # Name of the public dedicated execution destination.
 	__thread_daemon__         = False  # Dedicated execution may outlive its caller.
@@ -148,24 +149,31 @@ class Lifecycle(Module):
 	# PRIVATE METHODS
 	# ======================================================================
 
-	# Mutate the declared composition on its dedicated destination when present.
+	# Cascade an operation on the component's execution destination.
 	# ----------------------------------------------------------------------
-	async def __change_child(self, name, child):
+	async def _cascade(self, operation, /, *args, **kwargs):
 		owner_thread = getattr(self, self.__thread__) if self.__thread__ is not None else None
 
 		if owner_thread is None or owner_thread is Thread.get_current():
-			children = self._get_children()
-
-			async with self._composition_lock:
-				if child is not None or name in children:
-					await Lifecycle._invoke(self.__set_child__, name, child)
+			result = await Lifecycle._invoke(operation, *args, **kwargs)
 		else:
-			mutation_future = owner_thread.run(self.__change_child, name, child)
+			operation_future = owner_thread.run(partial(Lifecycle._invoke, operation, *args, **kwargs))
 
 			try:
-				await mutation_future
+				result = await operation_future
 			finally:
-				await mutation_future.acancel()
+				await operation_future.acancel()
+
+		return result
+
+	# Mutate the owned composition under its existing lock.
+	# ----------------------------------------------------------------------
+	async def _change_child(self, name, child):
+		children = self._get_children()
+
+		async with self._composition_lock:
+			if child is not None or name in children:
+				await Lifecycle._invoke(self.__set_child__, name, child)
 
 	# Resolve the existing named composition.
 	# ----------------------------------------------------------------------
@@ -203,17 +211,25 @@ class Lifecycle(Module):
 	# Execute synchronous and asynchronous domain hooks on their owning Thread.
 	# ----------------------------------------------------------------------
 	@staticmethod
-	async def _invoke(operation, *args, **kwargs):
+	async def _invoke(operation, /, *args, **kwargs):
 		result = operation(*args, **kwargs)
 
 		if isawaitable(result):
-			await result
+			result = await result
+
+		return result
 
 	# Derive acquisition from the admitted lifetime and its pending readiness.
 	# ----------------------------------------------------------------------
 	@property
 	def _is_starting(self):
 		return self._ready_future is not None and not self._lifetime_future.is_done()
+
+	# Wait for admitted updates before releasing owned resources.
+	# ----------------------------------------------------------------------
+	async def _release_lifetime(self):
+		async with self._admission_lock:
+			await Lifecycle._invoke(self.__stop__)
 
 	# Publish readiness, serve the composition and release all acquired resources.
 	# ----------------------------------------------------------------------
@@ -244,7 +260,7 @@ class Lifecycle(Module):
 						await future
 		finally:
 			self._ready_future   = None
-			self._stopped_future = stopped_future = asyncio.create_task(Lifecycle._invoke(self.__stop__))
+			self._stopped_future = stopped_future = asyncio.create_task(self._release_lifetime())
 
 			try:
 				await asyncio.shield(stopped_future)
@@ -269,21 +285,23 @@ class Lifecycle(Module):
 		*args,    # Positional acquisition arguments.
 		**kwargs  # Keyword acquisition arguments.
 	) -> Future:
-		ready_future = None
+		ready_future    = None
+		lifetime_future = self._lifetime_future
 
-		async with self._admission_lock:
-			lifetime_future = self._lifetime_future
+		if lifetime_future is None or lifetime_future.is_done():
+			async with self._admission_lock:
+				lifetime_future = self._lifetime_future
 
-			if lifetime_future is None or lifetime_future.is_done():
-				if self._stopped_future is not None:
-					self._stopped_future.result()
+				if lifetime_future is None or lifetime_future.is_done():
+					if self._stopped_future is not None:
+						self._stopped_future.result()
 
-				ready_future    = Future()
-				operation       = partial(self._run, ready_future, args, kwargs)
-				lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
-					else Thread(daemon=self.__thread_daemon__).start(operation))
-				self._lifetime_future = lifetime_future
-				self._ready_future    = ready_future
+					ready_future    = Future()
+					operation       = partial(self._run, ready_future, args, kwargs)
+					lifetime_future = (Thread.get_current().run(operation) if self.__thread__ is None
+						else Thread(daemon=self.__thread_daemon__).start(operation))
+					self._lifetime_future = lifetime_future
+					self._ready_future    = ready_future
 
 		if ready_future is not None:
 			await Thread.__await_first__(ready_future, lifetime_future,
@@ -317,7 +335,7 @@ class Lifecycle(Module):
 	) -> None:
 		if isinstance(name, str) and name:
 			if isinstance(child, Lifecycle):
-				await self.__change_child(name, child)
+				await self._cascade(self._change_child, name, child)
 			else:
 				raise TypeError('Expected a Lifecycle')
 		else:
@@ -329,4 +347,28 @@ class Lifecycle(Module):
 		self,
 		name : str  # Public collection key to withdraw.
 	) -> None:
-		await self.__change_child(name, None)
+		await self._cascade(self._change_child, name, None)
+
+	# Apply a domain change within the active lifetime.
+	# ----------------------------------------------------------------------
+	async def update(
+		self,
+		*args,    # Positional update arguments.
+		**kwargs  # Keyword update arguments.
+	) -> object:
+		async with self._admission_lock:
+			is_active = (
+				self._is_running
+				and self._stopped_future is None
+				and self._lifetime_future.status == Future.ENGAGED
+			)
+
+			if is_active:
+				if self.__update__ is not None:
+					result = await self._cascade(self.__update__, *args, **kwargs)
+				else:
+					raise NotImplementedError('Lifecycle update is not supported')
+			else:
+				raise RuntimeError('Lifecycle is not active')
+
+		return result
