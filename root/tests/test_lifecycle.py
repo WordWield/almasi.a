@@ -460,3 +460,221 @@ class TestLifecycle(a.Tester):
 			worker_thread.run(cls._verify_readiness).get_result(timeout=10)
 		finally:
 			worker_thread.stop()
+
+	# Verify results, forwarding and admission on inherited and dedicated destinations.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_update(cls):
+		class Component(a.Lifecycle):
+
+			def __update__(self, operation, *, delay):
+				return operation, delay, a.Thread.get_current()
+
+		class Dedicated(Component):
+
+			__thread__ = 'thread'  # Independent execution destination.
+
+			thread = None  # Destination while the component is active.
+
+		for component in (Component(), Dedicated()):
+			try:
+				await component.update('value', delay=3)
+			except RuntimeError:
+				assert True
+			else:
+				assert False, 'An inactive component must reject updates'
+
+			await component.start()
+
+			try:
+				owner_thread = component.thread if isinstance(component, Dedicated) else a.Thread.get_current()
+				assert await component.update(operation='value', delay=3) == ('value', 3, owner_thread)
+			finally:
+				await component.stop()
+
+			try:
+				await component.update('value', delay=3)
+			except RuntimeError:
+				assert True
+			else:
+				assert False, 'A retired component must reject updates'
+
+		component = a.Lifecycle()
+		await component.start()
+
+		try:
+			try:
+				await component.update()
+			except NotImplementedError:
+				assert True
+			else:
+				assert False, 'An absent update hook must be rejected'
+		finally:
+			await component.stop()
+
+	# Exercise update serialization, immediate repeated start and retirement ordering.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_update_order(cls):
+		entered_future = a.Future()
+		release_future = a.Future()
+		closed_future  = a.Future()
+		events         = []
+
+		class Component(a.Lifecycle):
+
+			__thread__ = 'thread'  # Dedicated execution destination.
+
+			thread = None  # Destination while active.
+
+			async def __update__(self, value):
+				assert a.Thread.get_current() is self.thread
+				events.append(value)
+				entered_future.set_result(None)
+				await release_future
+				return value
+
+			def __stop__(self):
+				events.append('stop')
+				closed_future.set_result(None)
+
+		component       = Component()
+		caller_thread   = a.Thread.get_current()
+		lifetime_future = await component.start()
+		first_future    = caller_thread.run(component.update, 'first')
+
+		try:
+			await entered_future.aget_result(timeout=5)
+			second_future = caller_thread.run(component.update, 'second')
+			await caller_thread.run(lambda: None)
+
+			assert events == ['first']
+			assert not second_future.is_done()
+			assert await caller_thread.run(component.start).aget_result(timeout=5) is lifetime_future
+
+			release_future.set_result(None)
+			assert await first_future.aget_result(timeout=5) == 'first'
+			assert await second_future.aget_result(timeout=5) == 'second'
+		finally:
+			release_future.set_result(None)
+			await component.stop()
+
+		assert closed_future.is_done()
+		assert events == ['first', 'second', 'stop']
+
+	# Stop waits for the active update before the destination and its resources retire.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_update_stop(cls):
+		entered_future = a.Future()
+		release_future = a.Future()
+		events         = []
+
+		class Component(a.Lifecycle):
+
+			async def __update__(self):
+				entered_future.set_result(None)
+				await release_future
+				events.append('update')
+
+			def __stop__(self):
+				events.append('stop')
+
+		class Dedicated(Component):
+
+			__thread__ = 'thread'  # Independent execution destination.
+
+			thread = None  # Destination while active.
+
+		for component in (Component(), Dedicated()):
+			entered_future = a.Future()
+			release_future = a.Future()
+			events.clear()
+
+			caller_thread   = a.Thread.get_current()
+			lifetime_future = await component.start()
+			update_future   = caller_thread.run(component.update)
+
+			try:
+				await entered_future.aget_result(timeout=5)
+				stopping_future = caller_thread.run(component.stop)
+				await caller_thread.run(lambda: None)
+
+				assert not stopping_future.is_done()
+				assert not events
+				assert await caller_thread.run(component.start).aget_result(timeout=5) is lifetime_future
+
+				release_future.set_result(None)
+				await update_future.aget_result(timeout=5)
+				assert await stopping_future.aget_result(timeout=5) is lifetime_future
+				assert events == ['update', 'stop']
+			finally:
+				release_future.set_result(None)
+				await component.stop()
+
+	# Verify explicit top-down updates and composition changes from an update hook.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_update_cascade(cls):
+		events = []
+
+		class Child(a.Lifecycle):
+
+			async def __update__(self, value):
+				events.append('child')
+				if not isinstance(value, Exception):
+					result = value
+				else:
+					raise value
+				return result
+
+		class Owner(a.Lifecycle):
+
+			__children__ = 'children'  # Owned composition.
+
+			children = None  # Named children.
+
+			def __init__(self):
+				self.children = {}
+
+			async def __update__(self, value):
+				await self.register('child', Child())
+				result = await self.children['child'].update(value)
+				await self.unregister('child')
+				events.append('owner')
+				return result
+
+		owner = Owner()
+		await owner.start()
+
+		try:
+			assert await owner.update('value') == 'value'
+			assert events == ['child', 'owner'] and not owner.children
+
+			try:
+				await owner.update(ValueError('update failure'))
+			except ValueError as error:
+				assert str(error) == 'update failure'
+			else:
+				assert False, 'A descendant failure must propagate'
+
+			assert events == ['child', 'owner', 'child']
+			assert await owner.update('again') == 'again'
+			assert not owner.children
+		finally:
+			await owner.stop()
+
+	# Run update acceptance through the native Core test system.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_update(cls):
+		worker_thread = a.Thread()
+		worker_thread.start()
+
+		try:
+			worker_thread.run(cls._verify_update).get_result(timeout=15)
+			worker_thread.run(cls._verify_update_order).get_result(timeout=15)
+			worker_thread.run(cls._verify_update_stop).get_result(timeout=15)
+			worker_thread.run(cls._verify_update_cascade).get_result(timeout=15)
+		finally:
+			worker_thread.stop()
