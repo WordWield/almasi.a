@@ -35,10 +35,14 @@ class TestLifecycle(a.Tester):
 		starting  = thread.run(component.start)
 		await entered
 		assert not starting.is_done()
-		lifetime_future = await component.start('ignored')
-		assert not starting.is_done() and not lifetime_future.is_done()
+		second_future = thread.run(component.start, 'ignored')
+		await a.sleep(0)
+		assert not starting.is_done() and not second_future.is_done()
+		await starting.acancel()
+		assert starting.status == a.Future.CANCELLED
+		assert not second_future.is_done()
 		release.set_result(None)
-		assert await starting is lifetime_future
+		lifetime_future = await second_future
 		assert not lifetime_future.is_done()
 
 		assert await component.start('ignored') is lifetime_future
@@ -78,18 +82,20 @@ class TestLifecycle(a.Tester):
 		worker_thread   = a.Thread.get_current()
 		starting_future = worker_thread.run(component.start)
 		await entered_future
-		lifetime_future = await component.start()
+		second_start_future = worker_thread.run(component.start)
 		stopping_future = worker_thread.run(component.stop)
 		await closing_future
 		second_future = worker_thread.run(component.stop)
-		assert await component.start() is lifetime_future
-		assert not stopping_future.is_done()
+		third_start_future = worker_thread.run(component.start)
+		await a.sleep(0)
+		assert not stopping_future.is_done() and not third_start_future.is_done()
 		release_future.set_result(None)
-		assert await stopping_future is lifetime_future
+		lifetime_future = await stopping_future
 		assert await second_future is lifetime_future
 		assert await component.stop() is lifetime_future
-		await a.await_all(starting_future)
-		assert starting_future.status == a.Future.CANCELLED
+		await a.await_all(starting_future, second_start_future, third_start_future)
+		assert all(future.status == a.Future.CANCELLED for future in (
+			starting_future, second_start_future, third_start_future))
 		assert events == ['start', 'stop']
 
 	# Withdraw an admitted lifetime before its startup hook can run.

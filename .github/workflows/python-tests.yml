@@ -275,3 +275,44 @@ jobs:
           if [ -n "${CI_ROOT:-}" ]; then
             rm -rf "$CI_ROOT"
           fi
+
+  docker:
+    if: github.event.action != 'labeled' && inputs.scope != 'thread'
+    name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:Container integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: core
+      - uses: actions/checkout@v4
+        with:
+          repository: WordWield/almasi
+          ref: 0a0c537310a541899a0fb17a18bffb849b746c9f
+          path: loader
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify native Docker Engine
+        run: docker info
+      - name: Install libraries in isolated library directory
+        run: |
+          ci_root="$(mktemp -d "$RUNNER_TEMP/almasi-docker.XXXXXX")"
+          echo "CI_ROOT=$ci_root" >> "$GITHUB_ENV"
+          mkdir "$ci_root/almasi.a"
+          cp -a core/main.py core/lib core/root core/plugins core/requirements.txt "$ci_root/almasi.a/"
+          python -m pip install ./loader -r core/requirements.txt
+      - name: Verify real Docker integration through native Tester
+        env:
+          ALMASI_PATH: ${{ env.CI_ROOT }}
+          ALMASI_TEST_DOCKER: '1'
+        run: |
+          cd "$CI_ROOT"
+          python -u -c 'from almasi import a; a.tests.TestImage.run(); a.tests.TestContainer.run()'
+      - name: Clean isolated fixture
+        if: always()
+        run: |
+          if [ -n "${CI_ROOT:-}" ]; then
+            rm -rf "$CI_ROOT"
+          fi
+

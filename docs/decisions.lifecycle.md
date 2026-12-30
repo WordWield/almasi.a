@@ -27,3 +27,8 @@ No production implementation or merge is authorized by this decision record alon
 - Accepted: add `_is_starting` to base Lifecycle, not to its individual subclasses. It identifies startup in progress. The predicate is set before starting and cleared when startup completes or fails; preserve error propagation. No production implementation authorized yet.
 
 - Accepted: `stop()` during initial startup cancels that same lifetime and awaits actual release of resources, including partially acquired resources. It must not start another lifetime or permit destruction before successful release. Preserve the original startup caller's cancellation/failure outcome.
+
+## Accepted refinements (2026-12-29)
+
+- All concurrent `start()` callers await the same readiness and receive the same Lifetime Future. New startup arguments are ignored during an admitted lifetime. This supersedes the original-caller-only readiness rule above.
+- Observer cancellation never cancels the admitted lifetime. Explicit stop or Lifetime Future cancellation owns termination. Remove `__cancel_start_on_error__` from the base and subclasses; no optional policy. Composition rollback retains explicit stop. Keep PersistentLifecycle unchanged.

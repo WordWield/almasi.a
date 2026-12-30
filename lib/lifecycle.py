@@ -28,7 +28,6 @@ class Lifecycle(Module):
 	__children__              = None   # Name of the public owned collection.
 	__thread__                = None   # Name of the public dedicated execution destination.
 	__thread_daemon__         = False  # Dedicated execution may outlive its caller.
-	__cancel_start_on_error__ = True   # Cancel acquisition when readiness observation fails.
 
 	_lifetime_future  = None   # Complete owned execution.
 	_ready_future     = None   # Readiness observation for the admitted startup.
@@ -213,7 +212,8 @@ class Lifecycle(Module):
 	# ----------------------------------------------------------------------
 	@property
 	def _is_starting(self):
-		return self._ready_future is not None and not self._lifetime_future.is_done()
+		return (self._ready_future is not None and not self._ready_future.is_done()
+			and self._stopped_future is None and not self._lifetime_future.is_done())
 
 	# Publish readiness, serve the composition and release all acquired resources.
 	# ----------------------------------------------------------------------
@@ -227,8 +227,7 @@ class Lifecycle(Module):
 			if self.__children__ is not None:
 				self._check_children()
 
-			self._is_running   = True
-			self._ready_future = None
+			self._is_running = True
 			ready_future.set_result(None)
 
 			if self.__children__ is None or type(self).__serve__ is Lifecycle.__serve__:
@@ -243,7 +242,6 @@ class Lifecycle(Module):
 					if future.status == Future.FAILED:
 						await future
 		finally:
-			self._ready_future   = None
 			self._stopped_future = stopped_future = asyncio.create_task(Lifecycle._invoke(self.__stop__))
 
 			try:
@@ -269,8 +267,6 @@ class Lifecycle(Module):
 		*args,    # Positional acquisition arguments.
 		**kwargs  # Keyword acquisition arguments.
 	) -> Future:
-		ready_future = None
-
 		async with self._admission_lock:
 			lifetime_future = self._lifetime_future
 
@@ -285,11 +281,11 @@ class Lifecycle(Module):
 				self._lifetime_future = lifetime_future
 				self._ready_future    = ready_future
 
-		if ready_future is not None:
-			await Thread.__await_first__(ready_future, lifetime_future,
-				cancel_on_error=self.__cancel_start_on_error__)
-			if not ready_future.is_done():
-				await lifetime_future
+			ready_future = self._ready_future
+
+		await Thread.__await_first__(ready_future, lifetime_future)
+		if not ready_future.is_done():
+			await lifetime_future
 
 		return lifetime_future
 
