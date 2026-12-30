@@ -27,3 +27,9 @@ No production implementation or merge is authorized by this decision record alon
 - Accepted: add `_is_starting` to base Lifecycle, not to its individual subclasses. It identifies startup in progress. The predicate is set before starting and cleared when startup completes or fails; preserve error propagation. No production implementation authorized yet.
 
 - Accepted: `stop()` during initial startup cancels that same lifetime and awaits actual release of resources, including partially acquired resources. It must not start another lifetime or permit destruction before successful release. Preserve the original startup caller's cancellation/failure outcome.
+
+## Update and stop ordering (2026-12-29)
+
+- Accepted by the owner: `stop()` waits for an active `update()` to complete before releasing the component. Do not cancel an admitted update merely because stop was requested.
+- Reuse existing Lifecycle synchronization; do not introduce additional state or locks for this purpose. Preserve the accepted start/stop idempotence and lifetime guarantees.
+- The exact update API and production implementation remain proposals; this decision does not authorize code changes.
