@@ -241,6 +241,44 @@ class TestLifecycle(a.Tester):
 		else:
 			assert False, 'Startup failure must roll back earlier children'
 
+	# Release children acquired before the native composition is complete.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _rollback_partial(cls):
+		events = []
+
+		class Child(a.Lifecycle):
+
+			async def __start__(self):
+				events.append('start')
+
+			async def __stop__(self):
+				events.append('stop')
+
+		class Owner(a.Lifecycle):
+
+			__children__ = 'applications'
+
+			def __init__(self):
+				self.applications = {'early': Child(), 'later': Child()}
+
+			async def __start__(self):
+				await self.applications['early'].start()
+				raise ValueError('composition failed')
+
+		owner = Owner()
+
+		try:
+			await owner.start()
+		except ValueError as error:
+			assert str(error) == 'composition failed'
+		else:
+			assert False, 'Partial acquisition must fail startup'
+
+		assert events == ['start', 'stop']
+		await owner.stop()
+		assert events == ['start', 'stop']
+
 	# Preserve a failed child rollback as failed release of the owner.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -296,6 +334,7 @@ class TestLifecycle(a.Tester):
 		try:
 			worker.run(cls._composition).get_result(timeout=10)
 			worker.run(cls._rollback).get_result(timeout=10)
+			worker.run(cls._rollback_partial).get_result(timeout=10)
 			worker.run(cls._rollback_failure).get_result(timeout=10)
 		finally:
 			worker.stop()

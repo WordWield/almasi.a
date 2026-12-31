@@ -89,8 +89,7 @@ class Lifecycle(Module):
 		if self.__children__ is not None:
 			async with self._composition_lock, AsyncExitStack() as stack:
 				for child in self._get_children().values():
-					if self._changed is not None or child._stopped_future is not None:
-						stack.push_async_callback(child.stop)
+					stack.push_async_callback(child.stop)
 
 				self._changed = None
 
