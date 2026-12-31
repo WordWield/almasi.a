@@ -9,6 +9,9 @@
 # Delegates: Lifetime to Lifecycle, physical state and commands to Docker Engine.
 # ==============================================================================
 
+import asyncio
+import re
+
 from collections.abc import AsyncGenerator
 from contextlib      import closing, suppress
 from http            import HTTPStatus
@@ -254,11 +257,28 @@ class Container(a.PersistentLifecycle):
 	@classmethod
 	async def get(
 		cls,
-		name   : str,                                      # Logical Docker container name.
+		name    : str,                                      # Native Docker container name or ID.
 		*,
-		labels : dict[str, str] | list[str] | None = None  # Required native ownership labels.
+		labels  : dict[str, str] | list[str] | None = None, # Required native ownership labels.
+		timeout : float | None = None                     # Optional wait for an exact native ID.
 	) -> 'Container | None':
-		return await a.run_in_thread(cls._find, name, labels)
+		if timeout is not None and not re.fullmatch(r'[a-f0-9]{64}', name):
+			raise ValueError('Waiting requires a full native container ID')
+
+		result   = None
+		deadline = asyncio.timeout(timeout)
+		try:
+			async with deadline:
+				while (result := await a.run_in_thread(cls._find, name, labels)) is None and timeout is not None:
+					await a.sleep(cls._POLL_INTERVAL)
+		except TimeoutError:
+			if not deadline.expired():
+				raise
+
+		if timeout is not None and result is not None and result.id != name:
+			raise ValueError('Container identity does not match')
+
+		return result
 
 	# Execute a command inside this container without blocking the calling thread.
 	# ----------------------------------------------------------------------
