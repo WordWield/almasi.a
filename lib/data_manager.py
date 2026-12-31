@@ -79,7 +79,7 @@ class DataManager(Singleton):
 				entry = DataManager._resources.pop(reference, None)
 				if entry is not None:
 					resource, _ = entry
-					if not any(other is resource for other, _ in DataManager._resources.values()):
+					if not any(other is resource for other, _ in tuple(DataManager._resources.values())):
 						resource.callback = None
 
 					cls._update_observation(resource, resource.observed_ids, replacement=False)
@@ -131,7 +131,7 @@ class DataManager(Singleton):
 	):
 		with DataManager._lock:
 			ids = None if once else set().union(*(
-				other.observed_ids for other, _ in DataManager._resources.values()
+				other.observed_ids for other, _ in tuple(DataManager._resources.values())
 			))
 			initial_ids  = resource.observed_ids if replacement else ()
 			affected_ids = resource.observed_ids | frozenset(previous_ids or ())
@@ -205,7 +205,7 @@ class DataManager(Singleton):
 	):
 		with DataManager._lock:
 			resources = {}
-			for resource, deliver in DataManager._resources.values():
+			for resource, deliver in tuple(DataManager._resources.values()):
 				resources.setdefault(resource, []).append(deliver)
 
 			for resource, deliveries in resources.items():

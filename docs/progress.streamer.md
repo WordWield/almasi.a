@@ -6,3 +6,5 @@ Objective: resolve #104 while preserving the synchronous Streamer call and the e
 - [ ] Verify ordinary Core native CI and lifecycle regressions on the published revision.
 
 Base: 530a6ae6b49a863b4a811290f8349c7c137bd0ed. The owner approved direct implementation after discussing the minimal diff. Stream and Thread/Future remain unchanged. No experimental benchmark or additional CI dispatch requested. Native verification is pending; do not merge before the existing gate.
+
+Native CI 52933430946, Python 3.11: TestStreamer.test_contract passed (including worker lifetime, invalid output and cancellation). The full suite failed later in TestView.test_mixed_sources: DataManager._update_observation raised RuntimeError, dictionary changed size during iteration. Use the same stable iteration pattern already present for initial delivery, across all three remaining values traversals under the existing RLock. Weak-reference callbacks may reenter on the same thread. No API, registry or lock changes. Existing View/Resource suite retained; repeat native CI pending. Python 3.13 result was still running at inspection.
