@@ -477,6 +477,24 @@ class TestContainer(a.Tester):
 
 		cls._verify_name_conflict()
 
+		identifier = 'a' * 64
+		found      = Mock(id=identifier)
+		labels     = {'owner': 'example'}
+		worker     = a.Thread()
+		worker.start()
+		try:
+			with patch.object(a.Container, '_POLL_INTERVAL', 0.001):
+				with patch.object(a.Container, '_find', side_effect=[None, found]) as find:
+					assert worker.run(a.Container.get, identifier, labels=labels, timeout=2).get_result() is found
+					assert find.call_count == 2
+					assert all(call.args == (identifier, labels) for call in find.call_args_list)
+				with patch.object(a.Container, '_find', return_value=None) as find:
+					assert worker.run(a.Container.get, identifier).get_result() is None
+					find.assert_called_once()
+					assert worker.run(a.Container.get, identifier, timeout=0.02).get_result() is None
+		finally:
+			worker.stop()
+
 		client = Mock()
 		client.containers.create.side_effect = docker_sdk.errors.ImageNotFound('missing image')
 		with patch.object(docker_sdk, 'from_env', return_value=client):
