@@ -1,10 +1,32 @@
 # Lifecycle
 
-The owner-approved asynchronous lifecycle contract is `await start(...)` returning an owned `a.Future` after readiness; `await stop()` requests termination and waits for release, returning the same Lifetime Future, including on repeated stop after termination. Before the first start there is no lifetime and stop returns None. Stop does not raise the ordinary cancellation outcome; a cleanup failure encountered while stopping propagates. Inspect the returned Future for the actual terminal outcome. Explicit lifetime cancellation uses the same release operation. Terminal lifetime publication follows release. Startup failure is raised to the start caller after cleanup. Repeated start during an admitted lifetime ignores new arguments and observes the same Ready Future and Lifetime Future. If startup fails, callers awaiting readiness observe the terminal failure after cleanup. Cancelling any start observer does not cancel the lifetime. Stop during acquisition cancels the same lifetime and waits for release. Failed release preserves admission and is raised on repeated stop. The ordinary Future independent-observation semantics are unchanged. A cancelled serving lifetime may end with CANCELLED, or FAILED when cleanup raises.
+The owner-approved asynchronous lifecycle contract is `await start(...)` returning an owned `a.Future` after readiness; `await stop()` requests termination and waits for release, returning the same Lifetime Future, including on repeated stop after termination. Before the first start there is no lifetime and stop returns None. Stop does not raise the ordinary cancellation outcome; a cleanup failure encountered while stopping propagates. Inspect the returned Future for the actual terminal outcome. Explicit lifetime cancellation uses the same release operation. Terminal lifetime publication follows release. Startup failure is raised to the start caller after cleanup. Repeated start during an admitted lifetime ignores new arguments and observes the same Ready Future and Lifetime Future. If acquisition has not completed, each caller awaits readiness or terminal failure after release. Cancellation of a readiness observer does not cancel the lifetime. Stop during acquisition cancels the same lifetime and waits for release. Failed release preserves admission and is raised on repeated stop. The ordinary Future independent-observation semantics are unchanged. A cancelled serving lifetime may end with CANCELLED, or FAILED when cleanup raises.
 
-Inherit `a.Lifecycle` and implement the existing three phases (synchronous or asynchronous): `__start__(*args, **kwargs)`, `__serve__()` (optional; passive components remain active until cancelled), and `__stop__()`. Release must tolerate partial startup. By default acquisition, serving and release use the admitting Thread. Declare `__thread__ = 'thread'` with a corresponding public property for a dedicated Thread. Its `start(operation)` Future is the Lifecycle Future itself. Descendants without this declaration inherit their current execution destination. The property identifies the destination during the component's acquisition, serving and release; it is cleared after component cleanup, before terminal loop retirement. The base owns readiness and the execution handle. After the complete acquisition hook returns, it verifies that all declared children remain live before publishing readiness. The inherited `_is_starting` marks acquisition and `_is_running` marks readiness until successful release. `__thread_daemon__` defaults to False. Container declares True to preserve independent execution. Readiness observation is independent of lifetime cancellation for every Lifecycle. Use the concrete component's start signature and domain-specific ownership contracts.
+Inherit `a.Lifecycle` and implement the existing three phases (synchronous or asynchronous): `__start__(*args, **kwargs)`, `__serve__()` (optional; passive components remain active until cancelled), and `__stop__()`. Release must tolerate partial startup. By default acquisition, serving and release use the admitting Thread. Declare `__thread__ = 'thread'` with a corresponding public property for a dedicated Thread. Its `start(operation)` Future is the Lifecycle Future itself. Descendants without this declaration inherit their current execution destination. The property identifies the destination during the component's acquisition, serving and release; it is cleared after component cleanup, before terminal loop retirement. The base owns readiness and the execution handle. After the complete acquisition hook returns, it verifies that all declared children remain live before publishing readiness. The inherited `_is_starting` marks acquisition and `_is_running` marks readiness until successful release. `__thread_daemon__` defaults to False. Container declares True for independent execution. Readiness observation is independent of lifetime cancellation for every Lifecycle. Use the concrete component's start signature and domain-specific ownership contracts.
 
 Observers of a Lifetime Future do not gain implicit cancellation authority. Only its owner should explicitly cancel it. Do not wait on one's own lifetime, or cancel a lifetime from an execution its cleanup must drain. Dynamic composition owners must withdraw removed components before stopping them. No new scheduler or Future type is introduced.
+
+## Domain updates
+
+A running component can implement `__update__(*args, **kwargs)` to apply a domain change. Call `await component.update(...)` with the arguments of the concrete component's documented hook. The hook may be synchronous or asynchronous. The call returns its result after all explicitly awaited descendant operations complete and propagates its errors. There is no automatic tree traversal.
+
+```python
+from almasi import a
+
+class Owner(a.Lifecycle):
+	async def __update__(self, name):
+		return name
+
+# Inside an Almasi Thread:
+owner = Owner()
+await owner.start()
+try:
+	assert await owner.update('example') == 'example'
+finally:
+	await owner.stop()
+```
+
+Updates are admitted only during the active lifetime; otherwise they raise RuntimeError. An active component without an update hook raises NotImplementedError. Calls use the declared dedicated destination, when present, or execute on the caller's inherited destination. The owner may explicitly await child updates or its own register/unregister operations. The existing admission lock serializes updates and prevents release from racing with admitted work; stop waits for active updates and repeated start returns the existing Lifetime Future without waiting for an update. Do not recursively update or stop the same component or an ancestor whose completion depends on the current update. An update failure is propagated, not an automatic rollback of already committed domain effects.
 
 ## Recursive composition
 

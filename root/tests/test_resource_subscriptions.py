@@ -155,6 +155,27 @@ class TestResourceSubscriptions(a.Tester):
 			cls._publish((Change.modified, path))
 			callback.assert_not_called()
 
+	# Interpreter finalization must not reconfigure an abandoned observation worker.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_finalizing_retirement(cls):
+		resource = a.Resource()
+		cls._observe(resource, Mock())
+
+		try:
+			reference = next(key for key, (other, _) in a.DataManager._resources.copy().items()
+				if other is resource)
+
+			with patch('sys.is_finalizing', return_value=True):
+				a.DataManager._retire_stream(reference)
+
+			assert reference in a.DataManager._resources
+			assert resource.callback is not None
+		finally:
+			cls._release(resource)
+
+		assert resource.callback is None
+
 	# An empty observation may be subscribed and later explicitly released.
 	# ----------------------------------------------------------------------
 	@classmethod
