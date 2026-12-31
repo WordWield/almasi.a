@@ -41,3 +41,8 @@ No production implementation or merge is authorized by this decision record alon
 - Serialize updates with the existing admission lock, retain the protected release path `_release_lifetime`, and keep `stop()` unchanged. Preserve immediate repeated start and actual retirement. No new runtime state, locks, threads, or Thread/Future APIs.
 - An update must not recursively update or stop itself or an ancestor whose completion depends on that update. Preserve the established ownership direction.
 - Owner approved the proposed contract; implementation is subject to approval of the Roadmap and native regression/competitive-operation tests.
+
+## Accepted refinements (2026-12-29)
+
+- All concurrent `start()` callers await the same readiness and receive the same Lifetime Future. New startup arguments are ignored during an admitted lifetime. This supersedes the original-caller-only readiness rule above.
+- Observer cancellation never cancels the admitted lifetime. Explicit stop or Lifetime Future cancellation owns termination. Remove `__cancel_start_on_error__` from the base and subclasses; no optional policy. Composition rollback retains explicit stop. Keep PersistentLifecycle unchanged.

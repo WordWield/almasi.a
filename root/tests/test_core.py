@@ -10,11 +10,12 @@ from almasi.a.lib.function import Function
 
 class TestCore(a.Tester):
 
-	# Verify that container management no longer belongs to Core.
+	# Verify that native Docker resources belong to Core without an application.
 	# ----------------------------------------------------------------------
 	@classmethod
-	def test_no_container(cls):
-		assert not hasattr(a, 'Container')
+	def test_native_container(cls):
+		assert issubclass(a.Container, a.PersistentLifecycle)
+		assert issubclass(a.Image, a.Module)
 
 	# ----------------------------------------------------------------------
 	@classmethod

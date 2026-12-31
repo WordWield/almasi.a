@@ -1,3 +1,47 @@
-# Container architecture
+# Native Docker resources
 
-Container is owned by [almasi.docker](https://github.com/WordWield/almasi.docker/blob/master/docs/architecture.container.md). Core supplies PersistentLifecycle and native execution primitives only. The old a.Container API and Docker SDK dependency are removed; use docker.Container from almasi.
+Core owns generic Image and Container independently of App, Git and Loader.
+
+## Image
+
+`await a.Image.get(reference)` returns the local native image ID or None on ImageNotFound; it never pulls.
+`await a.Image.pull(reference, **options)` explicitly pulls one image, accepting native SDK pull options except all_tags=True.
+`await a.Image.build(path, **options)` builds a local context directory using native SDK build options.
+Both return the immutable native image ID.
+`await a.Image.destroy(image)` removes the saved image by native ID without force or container manipulation; native errors propagate.
+No instances, registry, consumer bookkeeping or cache are introduced.
+
+## Container
+
+```python
+from almasi import a
+
+image = await a.Image.get('python:3.11-slim')
+if image is None:
+    image = await a.Image.pull('python:3.11-slim')
+
+container = a.Container('example', image, command=['python', '-c', 'print(1)'])
+await container.create()
+lifetime_future = await container.start()
+await lifetime_future
+await container.destroy()
+```
+
+Container inherits PersistentLifecycle unchanged. The constructor describes native creation options and a local image ID without I/O. Creation uses Docker Engine's native create operation without acquisition, source transfer, dependency installation or runtime preparation. A missing image is an error. Activation and readiness preserve native identity, labels, generation, health, and external-volume safety; stop and destroy remain separate. The existing name, id, get, execute, tail, add_network and remove_network contracts are preserved. All operations require a reachable Docker Engine; normal Core imports do not contact it. Docker SDK is a Core dependency. A discovered running native instance may be stopped without a locally observed lifetime.
+
+
+### API contracts and operational boundaries
+
+- `a.Container(name, image, **options)` describes a native container with an already acquired local image ID. Native creation options include command, environment, volumes, mounts, labels, network, init, user and tty. The constructor performs no Engine I/O.
+- `name` is the logical native name; `id` is the immutable acquired native ID or None before acquisition.
+- `await a.Container.get(name, labels=...)` accepts an exact native name or native ID. It returns a handle to an existing instance, including a stopped one, or None only when absent. Required labels may be a dict of key/value pairs or a list of keys with empty values. Extra native labels are allowed; mismatch raises ValueError. A running handle captures the native StartedAt generation and never follows a replacement by name.
+- `await container.create()` provisions without activation. A genuine duplicate-name conflict raises FileExistsError with its original Docker APIError as cause; unrelated errors propagate. AutoRemove and repeated creation on an acquired handle are rejected. A missing image is not pulled implicitly.
+- `await container.start()` awaits native running/health readiness and returns the same Lifetime Future to concurrent callers of one handle. Independent handles acquire the exact native instance through the Engine, not a Python registry. An absent healthcheck means running is ready. Cancelling readiness observation does not cancel the execution. The caller may bound its observation with the existing timeout capability. The native application owns its healthcheck.
+- `await container.stop()` retains the native resource and returns its local Lifetime Future, or None for a discovered handle without a local lifetime. `await container.destroy()` stops and removes the acquired instance without deleting volumes or images. Release failures propagate.
+- `await container.execute(cmd, **options)` returns Docker SDK ExecResult (exit_code and output). The command is a string or argument list; no shell is inserted. Native options include environment, workdir, user, stdout, stderr, tty, demux and detach. Nonzero exit code is a result. stream=True and socket=True are rejected because the method closes its connection. Unacquired handles raise RuntimeError; missing native instances raise NotFound.
+- `container.tail(*streams)` is an async generator of combined native bytes. Pass stdout, stderr, both, or no arguments for both. Close the generator on early exit, for example with contextlib.aclosing. Observation does not change the lifetime; idle cancellation closes the native connection before worker retirement. SSH cancellation is not guaranteed.
+- `await container.add_network(network)` and `await container.remove_network(network)` change membership of the acquired native ID in an existing network by name or ID, without restarting it or creating/deleting networks. Sequential completed operations are idempotent. A concurrent duplicate endpoint is accepted only after verifying actual membership in the intended native network. Opposing topology changes belong to the deployment owner.
+
+Native SDK errors propagate unless an explicitly documented absence/conflict applies. Docker Engine access is privileged; never expose these operations or its socket to ordinary Projects. CLI owns deployment topology, source/runtime preparation and scoped credentials. Project and Petal durable mounts remain independent of native container lifetimes.
+
+No Docker-specific specialization is needed: the inherited Core components are sufficient once consumers explicitly acquire images and own their application startup. The existing almasi.docker Container must be removed only after consumers and CI are migrated.
