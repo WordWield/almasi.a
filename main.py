@@ -142,7 +142,7 @@ class A(metaclass=AMeta, plugins=['Py', 'Json', 'Text', 'Bytes', 'Streams']):
 	DataManager         = DataManager          # Shared data operations for resource implementations.
 	Resource            = Resource             # Observable resource interface for tracking changes.
 	Stream              = Stream               # Passive typed channel for one asynchronous consumer.
-	Streamer            = Streamer             # Singleton transforming typed streams element by element.
+	Streamer            = Streamer             # Singleton transforming typed streams.
 	Log                 = Log                  # Persistent log for recording ordered events.
 	FilesystemItem      = FilesystemItem       # Shared filesystem identity and operations for carriers.
 	File                = File                 # File carrier for loading and accessing stored content.

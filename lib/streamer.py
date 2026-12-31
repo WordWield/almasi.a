@@ -10,9 +10,9 @@
 # to the concrete service.
 # ==============================================================================
 
-from asyncio import get_running_loop
-from inspect import signature
-from typing  import Any, get_type_hints
+from contextlib import aclosing
+from inspect    import isasyncgenfunction, signature
+from typing     import Any, get_type_hints
 
 from .singleton import Singleton
 from .stream    import Stream
@@ -41,7 +41,6 @@ class Streamer(Singleton):
 
 			if all(isinstance(kind, type) and kind is not Any for kind in (input_type, output_type)):
 				if isinstance(stream, Stream) and issubclass(stream.type, input_type):
-					get_running_loop()
 					result = Stream(output_type)
 					Thread.get_current().run(self._transfer, stream, result)
 				else:
@@ -53,7 +52,7 @@ class Streamer(Singleton):
 
 		return result
 
-	# Define the concrete transformation of one element.
+	# Define the concrete transformation of an element or an entire stream.
 	# ----------------------------------------------------------------------
 	def __process__(self, data):
 		raise NotImplementedError
@@ -66,8 +65,13 @@ class Streamer(Singleton):
 	# ----------------------------------------------------------------------
 	async def _transfer(self, incoming, outgoing):
 		try:
-			async for data in incoming:
-				outgoing(self.__process__(data))
+			if isasyncgenfunction(self.__process__):
+				async with aclosing(self.__process__(incoming)) as iterator:
+					async for data in iterator:
+						outgoing(data)
+			else:
+				async for data in incoming:
+					outgoing(self.__process__(data))
 		except (StopIteration, StopAsyncIteration) as error:
 			outgoing.end(RuntimeError('Unexpected iteration termination in Streamer', error))
 		except BaseException as error:
