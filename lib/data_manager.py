@@ -12,6 +12,7 @@
 # ==============================================================================
 
 import asyncio
+import sys
 
 from functools import partial
 from threading import RLock
@@ -73,14 +74,15 @@ class DataManager(Singleton):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def _retire_stream(cls, reference):
-		with DataManager._lock:
-			entry = DataManager._resources.pop(reference, None)
-			if entry is not None:
-				resource, _ = entry
-				if not any(other is resource for other, _ in DataManager._resources.values()):
-					resource.callback = None
+		if not sys.is_finalizing():
+			with DataManager._lock:
+				entry = DataManager._resources.pop(reference, None)
+				if entry is not None:
+					resource, _ = entry
+					if not any(other is resource for other, _ in DataManager._resources.values()):
+						resource.callback = None
 
-				cls._update_observation(resource, resource.observed_ids, replacement=False)
+					cls._update_observation(resource, resource.observed_ids, replacement=False)
 
 	# Schedule or deliver a batch without retaining its consuming Stream.
 	# ----------------------------------------------------------------------
