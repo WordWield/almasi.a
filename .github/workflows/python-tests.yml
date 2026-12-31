@@ -40,9 +40,10 @@ jobs:
       THREAD_BASELINE: ${{ inputs.baseline_ref || (contains(github.event.pull_request.labels.*.name, 'benchmark-thread') && github.event.pull_request.base.sha) || '' }}
     name: 'almasi.a:${{ github.event_name == ''pull_request'' && format(''#{0}'', github.event.pull_request.number) || github.ref_name }}:${{ inputs.scope == ''thread'' && ''Thread tests'' || ''Core tests'' }} (Python ${{ matrix.python-version }})'
     runs-on: self-hosted
+    timeout-minutes: 5
     strategy:
       fail-fast: false
-      max-parallel: ${{ (inputs.baseline_ref != '' || contains(github.event.pull_request.labels.*.name, 'benchmark-thread')) && 1 || 2 }}
+      max-parallel: 1
       matrix:
         python-version: ['3.11', '3.13']
 
@@ -78,17 +79,28 @@ jobs:
           mkdir -p "$CI_ROOT/almasi.a"
           cp -a core/main.py core/lib core/root core/plugins core/requirements.txt "$CI_ROOT/almasi.a/"
       - name: Run selected native tests
+        timeout-minutes: 2
         env:
           ALMASI_PATH: ${{ env.CI_ROOT }}
           CORE_TEST_SCOPE: ${{ inputs.scope || 'core' }}
         run: |
-          cd ${CI_ROOT}
-          python - <<'PY'
+          cd "$CI_ROOT"
+          set -o pipefail
+          python -u - <<'PY' 2>&1 | tee "$CI_ROOT/tests.log" | awk '/^ ▶ Test / || /^ ✅ Test / || /^Test .*: almasi/ || /^✅ All / { print; fflush() }'
           from os import environ
           from almasi import a
 
           (a.tests.TestThread if environ['CORE_TEST_SCOPE'] == 'thread' else a.tester).run()
           PY
+
+      - name: Preserve test diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-diagnostics-${{ matrix.python-version }}
+          path: ${{ env.CI_ROOT }}/tests.log
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Compare Thread execution with the selected baseline
         if: env.THREAD_BASELINE != ''

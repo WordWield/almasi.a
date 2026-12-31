@@ -170,9 +170,10 @@ class Tester(Module):
 				for name, member in cls.__dict__.items():
 					if name.startswith('test') and isinstance(member, classmethod):
 						method = getattr(cls, name)
+						print(f' ▶ {to_human(name)}', flush=True)
 						method()
 						method_count += 1
-						print(f' ✅ {to_human(name)}')
+						print(f' ✅ {to_human(name)}', flush=True)
 
 				result = method_count
 		finally:
