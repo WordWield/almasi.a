@@ -190,6 +190,15 @@ class TestLifecycle(a.Tester):
 		assert owner.__parent__ is first.__parent__ is None
 		await owner.register('first', first)
 		assert first.__parent__ is owner
+		await owner.register('first', first)
+
+		for target in (owner, Owner()):
+			try:
+				await target.register('duplicate', first)
+			except ValueError:
+				assert 'duplicate' not in target.applications
+			else:
+				assert False, 'Duplicate ownership must be rejected'
 
 		unused = Component()
 		await owner.register('unused', unused)
@@ -496,13 +505,14 @@ class TestLifecycle(a.Tester):
 			__children__ = 'children'
 
 			def __init__(self):
-				self.children = {'child': a.Lifecycle()}
+				self.children = {}
 
 			async def __start__(self):
 				await self.__start_children__()
 				await self.children['child'].stop()
 
 		owner = Owner()
+		await owner.register('child', a.Lifecycle())
 
 		try:
 			await owner.start()
@@ -750,7 +760,7 @@ class TestLifecycle(a.Tester):
 			children = None  # Named children.
 
 			def __init__(self):
-				self.children = {'child': Child()}
+				self.children = {}
 
 			async def __update__(self, entered_future, release_future):
 				await self.children['child'].update(entered_future, release_future)
@@ -770,7 +780,8 @@ class TestLifecycle(a.Tester):
 
 		for owner in (Owner(), Dedicated()):
 			previous_future = None
-			child = owner.children['child']
+			child = Child()
+			await owner.register('child', child)
 
 			for _ in range(2):
 				events.clear()

@@ -10,3 +10,5 @@ Owner-approved roadmap. Separate PRs per repository; native tests only on the fi
 6. Final acceptance: pending.
 
 The dependent CI workflows pin the matching source commits. Preserve those commits with merge commits when merging the coordinated set. No dependent PR is merged yet. Production delta across Core and dependent changes is -1 line (+7 Core, -5 App, -3 HTTP, zero elsewhere). No manual test runs. Native CI runs automatically on PR opening.
+
+Follow-up: owner approved exclusive native registration and removal of the redundant Core membership scan. Implementation prepared in a separate PR; dependent PRs remain independently pinned to the first approved Core revision until coordinated acceptance. App shutdown symmetry is under investigation, not yet implemented.
