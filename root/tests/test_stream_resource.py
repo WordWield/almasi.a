@@ -56,6 +56,7 @@ class TestStreamResource(a.Tester):
 			del left
 
 			assert reference() is None
+			await a.DataManager.get_thread().run(a.sleep, 0)
 			assert reference not in a.DataManager._resources
 			assert not hasattr(a.DataManager, 'unsubscribe')
 

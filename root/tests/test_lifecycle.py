@@ -35,10 +35,14 @@ class TestLifecycle(a.Tester):
 		starting  = thread.run(component.start)
 		await entered
 		assert not starting.is_done()
-		lifetime_future = await component.start('ignored')
-		assert not starting.is_done() and not lifetime_future.is_done()
+		second_future = thread.run(component.start, 'ignored')
+		await a.sleep(0)
+		assert not starting.is_done() and not second_future.is_done()
+		await starting.acancel()
+		assert starting.status == a.Future.CANCELLED
+		assert not second_future.is_done()
 		release.set_result(None)
-		assert await starting is lifetime_future
+		lifetime_future = await second_future
 		assert not lifetime_future.is_done()
 
 		assert await component.start('ignored') is lifetime_future
@@ -78,18 +82,20 @@ class TestLifecycle(a.Tester):
 		worker_thread   = a.Thread.get_current()
 		starting_future = worker_thread.run(component.start)
 		await entered_future
-		lifetime_future = await component.start()
+		second_start_future = worker_thread.run(component.start)
 		stopping_future = worker_thread.run(component.stop)
 		await closing_future
 		second_future = worker_thread.run(component.stop)
-		assert await component.start() is lifetime_future
-		assert not stopping_future.is_done()
+		third_start_future = worker_thread.run(component.start)
+		await a.sleep(0)
+		assert not stopping_future.is_done() and not third_start_future.is_done()
 		release_future.set_result(None)
-		assert await stopping_future is lifetime_future
+		lifetime_future = await stopping_future
 		assert await second_future is lifetime_future
 		assert await component.stop() is lifetime_future
-		await a.await_all(starting_future)
-		assert starting_future.status == a.Future.CANCELLED
+		await a.await_all(starting_future, second_start_future, third_start_future)
+		assert all(future.status == a.Future.CANCELLED for future in (
+			starting_future, second_start_future, third_start_future))
 		assert events == ['start', 'stop']
 
 	# Withdraw an admitted lifetime before its startup hook can run.
@@ -162,10 +168,14 @@ class TestLifecycle(a.Tester):
 				self.finish = a.Future()
 				self.closed = a.Future()
 
+			async def __start__(self):
+				assert self.__parent__ is owner
+
 			async def __serve__(self):
 				await self.finish
 
 			async def __stop__(self):
+				assert self.__parent__ is owner
 				self.closed.set_result(None)
 
 		class Owner(a.Lifecycle):
@@ -177,18 +187,38 @@ class TestLifecycle(a.Tester):
 
 		owner = Owner()
 		first = Component()
+		assert owner.__parent__ is first.__parent__ is None
 		await owner.register('first', first)
+		assert first.__parent__ is owner
+		await owner.register('first', first)
+
+		for target in (owner, Owner()):
+			try:
+				await target.register('duplicate', first)
+			except ValueError:
+				assert 'duplicate' not in target.applications
+			else:
+				assert False, 'Duplicate ownership must be rejected'
+
+		unused = Component()
+		await owner.register('unused', unused)
+		assert unused.__parent__ is owner
+		await owner.unregister('unused')
+		assert unused.__parent__ is None
+
 		lifetime_future = await owner.start()
 
 		try:
 			second = Component()
 			await owner.register('first', second)
 			assert first.closed.is_done()
+			assert first.__parent__ is None and second.__parent__ is owner
 			assert not second.closed.is_done()
 			assert owner.applications == {'first': second}
 
 			await owner.unregister('first')
 			assert second.closed.is_done()
+			assert second.__parent__ is None
 			assert not lifetime_future.is_done()
 
 			third = Component()
@@ -207,6 +237,8 @@ class TestLifecycle(a.Tester):
 			assert other.closed.is_done()
 		finally:
 			await owner.stop()
+
+		assert third.__parent__ is other.__parent__ is owner
 
 	@classmethod
 	async def _rollback(cls):
@@ -473,13 +505,14 @@ class TestLifecycle(a.Tester):
 			__children__ = 'children'
 
 			def __init__(self):
-				self.children = {'child': a.Lifecycle()}
+				self.children = {}
 
 			async def __start__(self):
 				await self.__start_children__()
 				await self.children['child'].stop()
 
 		owner = Owner()
+		await owner.register('child', a.Lifecycle())
 
 		try:
 			await owner.start()
@@ -727,7 +760,7 @@ class TestLifecycle(a.Tester):
 			children = None  # Named children.
 
 			def __init__(self):
-				self.children = {'child': Child()}
+				self.children = {}
 
 			async def __update__(self, entered_future, release_future):
 				await self.children['child'].update(entered_future, release_future)
@@ -747,7 +780,8 @@ class TestLifecycle(a.Tester):
 
 		for owner in (Owner(), Dedicated()):
 			previous_future = None
-			child = owner.children['child']
+			child = Child()
+			await owner.register('child', child)
 
 			for _ in range(2):
 				events.clear()

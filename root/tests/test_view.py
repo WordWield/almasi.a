@@ -354,6 +354,7 @@ class TestView(a.Tester):
 					worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
 					gc.collect()
 
+				worker_thread.run(a.sleep, 0).get_result(timeout=5)
 				assert reference() is None
 				assert len(registrations - set(a.DataManager._resources)) == 1
 				assert second is not None

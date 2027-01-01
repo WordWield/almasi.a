@@ -41,3 +41,18 @@ No production implementation or merge is authorized by this decision record alon
 - Serialize updates with the existing admission lock, retain the protected release path `_release_lifetime`, and keep `stop()` unchanged. Preserve immediate repeated start and actual retirement. No new runtime state, locks, threads, or Thread/Future APIs.
 - An update must not recursively update or stop itself or an ancestor whose completion depends on that update. Preserve the established ownership direction.
 - Owner approved the proposed contract; implementation is subject to approval of the Roadmap and native regression/competitive-operation tests.
+
+## Accepted refinements (2026-12-29)
+
+- All concurrent `start()` callers await the same readiness and receive the same Lifetime Future. New startup arguments are ignored during an admitted lifetime. This supersedes the original-caller-only readiness rule above.
+- Observer cancellation never cancels the admitted lifetime. Explicit stop or Lifetime Future cancellation owns termination. Remove `__cancel_start_on_error__` from the base and subclasses; no optional policy. Composition rollback retains explicit stop. Keep PersistentLifecycle unchanged.
+
+## Parent ownership (2026-12-31)
+
+- Owner approved `Lifecycle.__parent__`, assigned directly by Lifecycle registration before child acquisition. Root and unregistered components default to None. Consumers do not assign it.
+- Stop retains the composition and parent. Unregister and replacement clear the retired child's parent after cleanup. Reuse existing registration/retirement and rollback, without new cycle detection, phases, locks or a separate parent rollback mechanism.
+- Remove redundant Protocol.transport ownership and constructor arguments in dependent PRs; preserve independent protocols and lifecycle ordering. App resolves external_url once at startup and cascades local string adjustments using Protocol → Petal. No extra Bus calls. The App URL decision is maintained in the App repository.
+
+## Exclusive registration (2026-12-31)
+
+- Owner approved registration as the sole way to establish Lifecycle ownership, including before startup. Initialize empty child mappings; remove the redundant identity scan from child admission. Same-name republication remains valid; a different name or owner cannot register an already owned child. No additional mechanism.

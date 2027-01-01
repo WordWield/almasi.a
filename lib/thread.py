@@ -539,6 +539,19 @@ class Thread:
 
 		return self._finished
 
+	# Schedule a synchronous callback without taking the admission lock or owning its outcome.
+	# ----------------------------------------------------------------------
+	def defer(
+		self,
+		operation : Callable,  # Synchronous callback on the owned loop.
+		/,
+		*args                  # Positional callback arguments.
+	) -> None:
+		if self._state == 'started':
+			self._loop.call_soon_threadsafe(operation, *args)
+		else:
+			raise RuntimeError('Thread is not serving')
+
 	# Admit an operation and install cancellation authority before publication.
 	# ----------------------------------------------------------------------
 	def run(
