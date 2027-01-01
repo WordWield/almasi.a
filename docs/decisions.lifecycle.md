@@ -46,3 +46,9 @@ No production implementation or merge is authorized by this decision record alon
 
 - All concurrent `start()` callers await the same readiness and receive the same Lifetime Future. New startup arguments are ignored during an admitted lifetime. This supersedes the original-caller-only readiness rule above.
 - Observer cancellation never cancels the admitted lifetime. Explicit stop or Lifetime Future cancellation owns termination. Remove `__cancel_start_on_error__` from the base and subclasses; no optional policy. Composition rollback retains explicit stop. Keep PersistentLifecycle unchanged.
+
+## Parent ownership (2026-12-31)
+
+- Owner approved `Lifecycle.parent`, assigned directly by Lifecycle registration before child acquisition. Root and unregistered components default to None. Consumers do not assign it.
+- Stop retains the composition and parent. Unregister and replacement clear the retired child's parent after cleanup. Reuse existing registration/retirement and rollback, without new cycle detection, phases, locks or a separate parent rollback mechanism.
+- Remove redundant Protocol.transport ownership and constructor arguments in dependent PRs; preserve independent protocols and lifecycle ordering. App resolves external_url once at startup and cascades local string adjustments using Protocol → Petal. No extra Bus calls. The App URL decision is maintained in the App repository.

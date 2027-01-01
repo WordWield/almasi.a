@@ -30,6 +30,8 @@ class Lifecycle(Module):
 	__thread__                = None   # Name of the public dedicated execution destination.
 	__thread_daemon__         = False  # Dedicated execution may outlive its caller.
 
+	parent = None  # Immediate owner assigned by Lifecycle registration.
+
 	_lifetime_future  = None   # Complete owned execution.
 	_ready_future     = None   # Readiness observation for the admitted startup.
 	_stopped_future   = None   # Actual release operation, retained if release fails.
@@ -114,19 +116,22 @@ class Lifecycle(Module):
 		previous = children.get(name)
 
 		is_available = child is None or (
-			child is not self and all(item is not child for key, item in children.items() if key != name)
+			child is previous or (child is not self and child.parent is None
+				and all(item is not child for item in children.values()))
 		)
 
 		if is_available:
 			is_active      = self._changed is not None
-			is_replacement = is_active and previous is not child
+			is_replacement = previous is not child
 
 			if is_active:
 				self._check_children()
 
 			try:
-				if is_replacement and child is not None:
-					await child.start()
+				if child is not None:
+					child.parent = self
+					if is_active and is_replacement:
+						await child.start()
 
 				await Lifecycle._invoke(self.__publish_child__, name, child)
 			finally:
@@ -134,12 +139,14 @@ class Lifecycle(Module):
 					is_published = children.get(name) is child
 					retired      = previous if is_published else child
 
-					if is_published:
+					if is_active and is_published:
 						self._changed.set_result(None)
 						self._changed = Future()
 
 					if retired is not None:
-						await retired.stop()
+						if is_active:
+							await retired.stop()
+						retired.parent = None
 		else:
 			raise ValueError('Child is already registered')
 
