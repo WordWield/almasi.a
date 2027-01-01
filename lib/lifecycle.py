@@ -25,12 +25,12 @@ from .thread import Thread
 
 class Lifecycle(Module):
 
-	__update__                = None   # Domain change applied within the active lifetime.
-	__children__              = None   # Name of the public owned collection.
-	__thread__                = None   # Name of the public dedicated execution destination.
-	__thread_daemon__         = False  # Dedicated execution may outlive its caller.
+	__children__ = None  # Name of the public owned collection.
+	__parent__   = None  # Immediate owner assigned by Lifecycle registration.
 
-	__parent__ = None  # Immediate owner assigned by Lifecycle registration.
+	__update__        = None   # Domain change applied within the active lifetime.
+	__thread__        = None   # Name of the public dedicated execution destination.
+	__thread_daemon__ = False  # Dedicated execution may outlive its caller.
 
 	_lifetime_future  = None   # Complete owned execution.
 	_ready_future     = None   # Readiness observation for the admitted startup.
