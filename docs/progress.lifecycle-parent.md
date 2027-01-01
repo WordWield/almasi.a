@@ -31,3 +31,9 @@ Core #113 merged as 4d8275175d5ce1ae22d65587b96209510302d415; native run 5308460
 - App #47 (947740c): [external URL cascade](https://github.com/WordWield/almasi.app/pull/47) stacked on #46, final CI 53088102131 passed. Three-line replacement (+2 production lines); cumulative roadmap production delta 0. No new mechanisms or Bus calls.
 
 MCP, Docker and Platform were merged independently because their production changes are compatible with the original registered App composition under merged Core. App/HTTP constructor migration remains blocked by Project acceptance. No required check waived. Retarget #47 after #46 merges. Full coordinated merge and final acceptance remain incomplete.
+
+## Final CI blocker follow-up
+
+- Bus #24 merged as 6c73b72704abecce971148016ebaf6f4e4d25a08. Retried only the cancelled Python 3.11 job in run 53086599700; both required jobs passed.
+- Project #40 retried only failed jobs of run 53087386758. Both failed again (jobs 164394420458 and 164394420649), after URL/publication tests passed. Petal weather_ cannot register: App startup → Bus Request._exchange → tree['responses'] → O Dict.__load_items__ → Entity.get → missing o.T.Atom.Str._23. Earlier failure involved _33. Socket #4 fails the same Petal readiness integration. No rerun of Socket until the shared failure is corrected.
+- O #48 is an existing unmerged candidate addressing class-materialization allocation races; its relevance to this particular missing-instance defect is unproven. Do not merge or repin an unapproved O candidate, disable GC, suppress missing instances, or relax CI. O requires fresh full performance measurement before merge. No new production changes. App #46, HTTP #25 and URL #47 retain successful CI; coordinated acceptance remains blocked.
