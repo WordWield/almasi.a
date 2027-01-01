@@ -21,7 +21,7 @@ O supplies its own ObjectManager and ObjectChangeQueue; Core does not import O. 
 
 ## Resource contract
 
-Import with `from almasi import a`. Core automatically calls `a.start()` on import. Calling it again takes no arguments, returns None and reuses the loaded FileManager. The shared observation Thread starts lazily on the first access, normally the first nonempty filesystem subscription.
+Import with `from almasi import a`. Core automatically calls `a.start()` on import. Calling it again takes no arguments, returns None and reuses the loaded FileManager. The shared observation Thread starts lazily on the first live subscription, including an empty Resource, or on explicit access.
 
 - `a.Resource(observed_ids=None)` constructs an independent description of canonical physical path strings and O integer IDs.
 - `observed_ids` exposes the sole immutable authoritative membership set, including during tracking.
@@ -151,7 +151,7 @@ loop. Normal file deletion ends the stream; read failures end it with the
 original exception. Native watcher startup and coalescing limitations above
 also apply to live streams; streams do not promise a record per write.
 The consumer owns the Stream reference; dropping its last strong reference
-retires the corresponding Resource through DataManager's weak-reference key.
+schedules retirement of the corresponding Resource through DataManager's weak-reference key on the shared Thread. The Stream is not retained; registry and physical observation cleanup are asynchronous. Closed consumer-loop delivery also schedules retirement there. Explicit terminal delivery still retires directly. Finite one-shot reads do not start the shared Thread.
 View and Reloadable retain synchronous initial loading and use ordinary Stream consumers for subsequent asynchronous updates on the existing shared Thread. No public callback subscription API remains.
 
 ```python

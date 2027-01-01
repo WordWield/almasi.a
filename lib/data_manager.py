@@ -70,6 +70,13 @@ class DataManager(Singleton):
 	def _end_write_tracking(self):
 		return None
 
+	# Defer retirement when destruction or a closed loop interrupts another operation.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def _schedule_retirement(cls, reference):
+		if not sys.is_finalizing():
+			DataManager._thread.defer(cls._retire_stream, reference)
+
 	# Release observation directly when its Stream ends or disappears.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -94,7 +101,7 @@ class DataManager(Singleton):
 					cls._deliver_stream, reference, read, position, once, terminal, None, changes
 				)
 			except RuntimeError:
-				cls._retire_stream(reference)
+				cls._schedule_retirement(reference)
 		else:
 			stream = reference()
 			if stream is not None:
@@ -176,7 +183,11 @@ class DataManager(Singleton):
 				resource  = source if isinstance(source, Resource) else source.get_resource()
 				loop      = None if once else asyncio.get_running_loop()
 				result    = Stream(bytes if values else dict)
-				reference = ref(result) if once else ref(result, cls._retire_stream)
+
+				if not once:
+					cls.get_thread()
+
+				reference = ref(result) if once else ref(result, cls._schedule_retirement)
 				read      = partial(source.get_lib().File.read, source) if values else None
 				delivery  = partial(cls._deliver_stream, reference, read, [0], once, terminal, loop)
 
