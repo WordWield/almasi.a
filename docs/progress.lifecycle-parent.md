@@ -16,3 +16,18 @@ Follow-up: owner approved exclusive native registration and removal of the redun
 ## Exclusive ownership follow-up
 
 Core #113 merged as 4d8275175d5ce1ae22d65587b96209510302d415; native run 53084601462 passed Python 3.11, 3.13 and Container integration, automatic review clear. App #46 implements approved +2 shutdown lines using existing AsyncExitStack and Lifecycle.unregister, with fixture migration and parent retention assertions. The first coordinated CI found stale constructor/owner references in integration fixtures; corrected App UI/development/browser, HTTP daisy, MCP integration, Project publication/demo, Platform fixtures. Socket collision test now observes the existing App log message; Docker CLI pin 6670dd0 failed checkout (unable to read tree), replaced by retrieved 61c0889. HTTP run 53086258926 and Platform 53086314568 passed. App final test-only revision 17c7cf6 awaits CI 53086487753; Bus final pin 15066124; MCP, Socket, Docker and Project final CI still pending as of last check. No manual runs. Dependent PRs not merged. Cumulative production delta across roadmap: -2 lines (+7 -3 Core, -3 App, -3 HTTP). External URL investigation below remains unfinished; no production changes to routing.
+
+## Coordinated acceptance and URL follow-up
+
+- Core #112 and #113: merged.
+- App #46 (17c7cf6): green CI 53086487753, unmerged.
+- HTTP #25 (1d02776): green CI 53086258926, unmerged.
+- MCP #29 (6554f63): green CI 53087384353, merged b5570973de5f92bd67c378bf99ea5b6f2177d7c3.
+- Docker #8 (966a5e6): green CI 53086359717, merged 727aebb3c89b2e3cf15765207525dfb03c04f544.
+- Platform #29 (6955768): green CI 53086314568, merged ce61b2cf8def4c85701a88ce89c3fb8b4e2a6707.
+- Bus #24 (1506612): CI 53086599700 cancelled after Python 3.11 stalled at module reload; Python 3.13 passed.
+- Project #40 (087f57b): CI 53087386758 failed native Petal startup, after publication and release checks passed.
+- Socket #4 (143777d): CI 53087391013 failed Project integration timeout after migrating the integration patch.
+- App #47 (947740c): [external URL cascade](https://github.com/WordWield/almasi.app/pull/47) stacked on #46, final CI 53088102131 passed. Three-line replacement (+2 production lines); cumulative roadmap production delta 0. No new mechanisms or Bus calls.
+
+MCP, Docker and Platform were merged independently because their production changes are compatible with the original registered App composition under merged Core. App/HTTP constructor migration remains blocked by Project acceptance. No required check waived. Retarget #47 after #46 merges. Full coordinated merge and final acceptance remain incomplete.
