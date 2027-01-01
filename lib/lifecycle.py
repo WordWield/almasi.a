@@ -115,10 +115,7 @@ class Lifecycle(Module):
 		children = self._get_children()
 		previous = children.get(name)
 
-		is_available = child is None or (
-			child is previous or (child is not self and child.__parent__ is None
-				and all(item is not child for item in children.values()))
-		)
+		is_available = child is None or child is previous or (child is not self and child.__parent__ is None)
 
 		if is_available:
 			is_active      = self._changed is not None

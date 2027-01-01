@@ -52,3 +52,7 @@ No production implementation or merge is authorized by this decision record alon
 - Owner approved `Lifecycle.__parent__`, assigned directly by Lifecycle registration before child acquisition. Root and unregistered components default to None. Consumers do not assign it.
 - Stop retains the composition and parent. Unregister and replacement clear the retired child's parent after cleanup. Reuse existing registration/retirement and rollback, without new cycle detection, phases, locks or a separate parent rollback mechanism.
 - Remove redundant Protocol.transport ownership and constructor arguments in dependent PRs; preserve independent protocols and lifecycle ordering. App resolves external_url once at startup and cascades local string adjustments using Protocol → Petal. No extra Bus calls. The App URL decision is maintained in the App repository.
+
+## Exclusive registration (2026-12-31)
+
+- Owner approved registration as the sole way to establish Lifecycle ownership, including before startup. Initialize empty child mappings; remove the redundant identity scan from child admission. Same-name republication remains valid; a different name or owner cannot register an already owned child. No additional mechanism.
