@@ -25,8 +25,8 @@ from .thread import Thread
 
 class Lifecycle(Module):
 
-	__children__ = None  # Name of the public owned collection.
 	__parent__   = None  # Immediate owner assigned by Lifecycle registration.
+	__children__ = None  # Name of the public owned collection.
 
 	__update__        = None   # Domain change applied within the active lifetime.
 	__thread__        = None   # Name of the public dedicated execution destination.
