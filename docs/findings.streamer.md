@@ -1,0 +1,11 @@
+# Streamer async-generator findings
+
+The existing Thread.run accepts a callable returning a value or an awaitable and admits independent operations on the current serving loop. Its Future owns execution completion and its Thread owns actual worker shutdown. No new execution API is necessary. An async generator itself is not an awaitable; consume it inside the existing _transfer coroutine. contextlib.aclosing ensures its finally block runs before outgoing terminal publication if output admission raises or an admitted transfer is cancelled. No extra relay or cross-loop Stream access.
+
+The previous get_running_loop check was removed at owner direction to avoid direct asyncio dependency. As a consequence the existing Thread pre-start queue contract now applies; callers must ensure the destination actually serves. This is not an automatic thread-start mechanism. Abandoning the output does not cancel its producer, and cancellation before the transfer begins does not create a generator. No guarantee of interrupting arbitrary synchronous native work is made. Existing resource tracking uses DataManager.stream and does not depend on Streamer. Verification of the new revision is pending.
+
+The native suite exposed a pre-existing registry traversal hazard in DataManager: _retire_stream can remove entries during a reentrant weak-reference callback despite the RLock. All direct values iterations now traverse a tuple snapshot, matching the existing items snapshot in _update_observation. This addresses the observed dictionary-iteration exception without changing Streamer or resource APIs. It does not establish arbitrary reentrant publication correctness; native verification remains pending.
+
+Owner rejected the unapproved tuple workaround. Restored DataManager byte-for-byte to the target revision; the prior green run is historical only. Root cause remains to be established independently of Streamer.
+
+2027-01-01: CI 52936795986 verified the reverted Streamer-only revision on both Python versions. Core #114 merged as a5f050d; its independent deferred-retirement fix is retained unchanged in this merge. Face CI 52935472009 previously passed the native Socket/Callable path on 0ef1f55. Combined revision verification is pending.
