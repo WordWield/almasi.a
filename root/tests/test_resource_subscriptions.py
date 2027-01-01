@@ -150,6 +150,7 @@ class TestResourceSubscriptions(a.Tester):
 				cls._release(resource)
 				cls._release(resource)
 
+			a.DataManager.get_thread().run(a.sleep, 0).get_result(timeout=5)
 			assert resource.callback is None
 			callback.reset_mock()
 			cls._publish((Change.modified, path))
@@ -174,7 +175,38 @@ class TestResourceSubscriptions(a.Tester):
 		finally:
 			cls._release(resource)
 
+		a.DataManager.get_thread().run(a.sleep, 0).get_result(timeout=5)
 		assert resource.callback is None
+
+	# Collect a live Stream inside both admission and observation critical sections.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	async def _verify_deferred_retirement():
+		resource = a.Resource()
+		stream = a.stream(resource, values=False)
+		worker_thread = a.DataManager.get_thread()
+		with worker_thread._lock, a.DataManager._lock:
+			reference = next(key for key in a.DataManager._resources if key() is stream)
+			cycle = [stream]
+			cycle.append(cycle)
+			del stream, cycle
+			gc.collect()
+			assert reference() is None
+			assert reference in a.DataManager._resources
+			assert resource.callback is not None
+
+		await worker_thread.run(a.sleep, 0)
+		assert reference not in a.DataManager._resources
+		assert resource.callback is None
+
+	@classmethod
+	def test_deferred_retirement(cls):
+		worker_thread = a.Thread()
+		worker_thread.start()
+		try:
+			worker_thread.run(cls._verify_deferred_retirement).get_result(timeout=10)
+		finally:
+			worker_thread.stop()
 
 	# An empty observation may be subscribed and later explicitly released.
 	# ----------------------------------------------------------------------
@@ -191,6 +223,7 @@ class TestResourceSubscriptions(a.Tester):
 		finally:
 			cls._release(resource)
 
+		a.DataManager.get_thread().run(a.sleep, 0).get_result(timeout=5)
 		assert resource.callback is None
 
 	# Independent Resources sharing a path do not share subscription lifetime.

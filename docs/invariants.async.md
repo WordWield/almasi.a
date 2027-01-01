@@ -592,3 +592,7 @@ A successful `Thread.start()` returns the existing canonical lifetime Future. Re
 ### Root operation identity
 
 The owner-approved `Thread.start(operation=None)` uses the existing Thread lifetime as the optional root's canonical Future. The root remains able to execute and await dependent work during its cancellation cleanup. Its terminal outcome is published after the remaining owned operations drain and the loop closes. The existing external stop and join behavior is retained. `run_in_thread()` uses this same root operation contract.
+
+## Accepted unmanaged synchronous callback
+
+The owner approved `Thread.defer(operation, /, *args) -> None` on 2027-01-01. It posts a synchronous callback on the already started owned event loop without a Future, admission lock, or new queue. It is safe for weak-reference callbacks within critical sections. It raises RuntimeError when not serving and provides no shutdown completion guarantee. Use run for managed execution. DataManager's weakref and closed-loop retirement use this operation; committed Resource updates remain synchronous.

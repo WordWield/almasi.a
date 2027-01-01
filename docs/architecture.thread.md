@@ -101,6 +101,15 @@ thread lazily. Neither getter starts a thread or allocates an event loop.
   before start. Delay is a finite nonnegative duration in seconds measured
   from submission. The name delay is reserved; use functools.partial to
   bind an operation's own delay argument.
+- `defer(operation, /, *args) -> None` schedules a synchronous callable on
+  the already started Thread's owned loop, including from a weakref callback.
+  It does not acquire Thread's admission lock, allocate a Future, or register
+  a managed operation. The callable must not return an awaitable. Exceptions
+  from execution are reported by the native loop's exception handler. Before
+  startup or after admission stops it raises RuntimeError; concurrent shutdown
+  can discard a queued callback. Use `run()` for managed completion,
+  cancellation, delayed work, or pre-start admission. Do not wait for callback
+  execution while holding resources it requires.
 - `stop()` and `await astop()` stop accepting work, cancel admitted
   operations, drain owned cleanup and close the owned loop. The destination
   must have started. External callers wait; a caller inside the destination

@@ -327,6 +327,34 @@ assert worker.run(pow, 2, 3).get_result(timeout=5) == 8
 		assert returned.is_set()
 		assert not native.is_alive()
 
+	# Admit an unmanaged synchronous callback even while the admission lock is held.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_defer(cls):
+		worker_thread = a.Thread()
+		called = Event()
+		try:
+			worker_thread.defer(called.set)
+		except RuntimeError:
+			assert not called.is_set()
+		else:
+			assert False, 'Cannot defer before startup'
+
+		worker_thread.start()
+		try:
+			with worker_thread._lock:
+				assert worker_thread.defer(called.set) is None
+				assert called.wait(5)
+		finally:
+			worker_thread.stop()
+
+		try:
+			worker_thread.defer(called.clear)
+		except RuntimeError:
+			assert called.is_set()
+		else:
+			assert False, 'Cannot defer after shutdown'
+
 	# Exercise sync and async operations across independent event loops.
 	# ----------------------------------------------------------------------
 	@classmethod
