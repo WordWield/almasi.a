@@ -560,12 +560,12 @@ class TestFilesystem(a.Tester):
 		a.start()
 		assert a.services.FileManager is manager
 
-		with patch.object(a.DataManager, 'get_thread') as get_thread:
+		with patch.object(a.DataManager, 'get_thread', wraps=a.DataManager.get_thread) as get_thread:
 			resource = a.Resource({42})
 			a.tests.TestResourceSubscriptions._observe(resource, Mock())
 
 			try:
-				get_thread.assert_not_called()
+				get_thread.assert_called_once_with()
 			finally:
 				a.tests.TestResourceSubscriptions._release(resource)
 
