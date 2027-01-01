@@ -30,7 +30,7 @@ class Lifecycle(Module):
 	__thread__                = None   # Name of the public dedicated execution destination.
 	__thread_daemon__         = False  # Dedicated execution may outlive its caller.
 
-	parent = None  # Immediate owner assigned by Lifecycle registration.
+	__parent__ = None  # Immediate owner assigned by Lifecycle registration.
 
 	_lifetime_future  = None   # Complete owned execution.
 	_ready_future     = None   # Readiness observation for the admitted startup.
@@ -116,7 +116,7 @@ class Lifecycle(Module):
 		previous = children.get(name)
 
 		is_available = child is None or (
-			child is previous or (child is not self and child.parent is None
+			child is previous or (child is not self and child.__parent__ is None
 				and all(item is not child for item in children.values()))
 		)
 
@@ -129,7 +129,7 @@ class Lifecycle(Module):
 
 			try:
 				if child is not None:
-					child.parent = self
+					child.__parent__ = self
 					if is_active and is_replacement:
 						await child.start()
 
@@ -146,7 +146,7 @@ class Lifecycle(Module):
 					if retired is not None:
 						if is_active:
 							await retired.stop()
-						retired.parent = None
+						retired.__parent__ = None
 		else:
 			raise ValueError('Child is already registered')
 

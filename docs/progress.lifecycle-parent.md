@@ -2,7 +2,7 @@
 
 Owner-approved roadmap. Separate PRs per repository; native tests only on the final merge-ready PR revisions, no intermediate manual runs.
 
-1. Core Lifecycle parent assignment and retirement: implemented, native CI pending at merge gate.
+1. Core Lifecycle parent assignment and retirement: implemented as `__parent__`, native CI pending on renamed revision. Previous revision passed native CI run 53081651829 and automatic Codex review; those results do not establish acceptance of the renamed revision.
 2. App Protocol/Transport: remove duplicated transport ownership and constructor parameter.
 3. App composition: simplify registration and owner access; preserve readiness.
 4. Dependent subclasses: migrate references and verify compatible contracts.

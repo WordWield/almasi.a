@@ -169,13 +169,13 @@ class TestLifecycle(a.Tester):
 				self.closed = a.Future()
 
 			async def __start__(self):
-				assert self.parent is owner
+				assert self.__parent__ is owner
 
 			async def __serve__(self):
 				await self.finish
 
 			async def __stop__(self):
-				assert self.parent is owner
+				assert self.__parent__ is owner
 				self.closed.set_result(None)
 
 		class Owner(a.Lifecycle):
@@ -187,15 +187,15 @@ class TestLifecycle(a.Tester):
 
 		owner = Owner()
 		first = Component()
-		assert owner.parent is first.parent is None
+		assert owner.__parent__ is first.__parent__ is None
 		await owner.register('first', first)
-		assert first.parent is owner
+		assert first.__parent__ is owner
 
 		unused = Component()
 		await owner.register('unused', unused)
-		assert unused.parent is owner
+		assert unused.__parent__ is owner
 		await owner.unregister('unused')
-		assert unused.parent is None
+		assert unused.__parent__ is None
 
 		lifetime_future = await owner.start()
 
@@ -203,13 +203,13 @@ class TestLifecycle(a.Tester):
 			second = Component()
 			await owner.register('first', second)
 			assert first.closed.is_done()
-			assert first.parent is None and second.parent is owner
+			assert first.__parent__ is None and second.__parent__ is owner
 			assert not second.closed.is_done()
 			assert owner.applications == {'first': second}
 
 			await owner.unregister('first')
 			assert second.closed.is_done()
-			assert second.parent is None
+			assert second.__parent__ is None
 			assert not lifetime_future.is_done()
 
 			third = Component()
@@ -229,7 +229,7 @@ class TestLifecycle(a.Tester):
 		finally:
 			await owner.stop()
 
-		assert third.parent is other.parent is owner
+		assert third.__parent__ is other.__parent__ is owner
 
 	@classmethod
 	async def _rollback(cls):
