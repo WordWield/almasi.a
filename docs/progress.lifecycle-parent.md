@@ -2,11 +2,11 @@
 
 Owner-approved roadmap. Separate PRs per repository; native tests only on the final merge-ready PR revisions, no intermediate manual runs.
 
-1. Core Lifecycle parent assignment and retirement: implemented as `__parent__`, native CI pending on renamed revision. Previous revision passed native CI run 53081651829 and automatic Codex review; those results do not establish acceptance of the renamed revision.
-2. App Protocol/Transport: remove duplicated transport ownership and constructor parameter.
-3. App composition: simplify registration and owner access; preserve readiness.
-4. Dependent subclasses: migrate references and verify compatible contracts.
-5. External URL: preserve startup-only Bus lookup, cascade local string composition, Protocol → Petal; reuse existing aggregation.
-6. Final acceptance: API docs, minimal regression tests and final required CI.
+1. Core Lifecycle parent assignment and retirement: complete. Core #112 merged as d2dcf5a38d7de72ed3a5ae1bcacdd8df09f9c608 after successful CI 53082607581. `__parent__` precedes `__children__` in a separate group. Owner declined additional Codex review.
+2. App Protocol/Transport: implementation published in App #46; verified native CI pending.
+3. App composition: replaced redundant transport references with `__parent__` and removed the constructor argument. Existing acquisition order remains; verified native CI pending.
+4. Dependent subclasses: coordinated PRs opened, required CI pending. [App #46](https://github.com/WordWield/almasi.app/pull/46), [HTTP #25](https://github.com/WordWield/almasi.http/pull/25), [MCP #29](https://github.com/WordWield/almasi.mcp/pull/29), [Bus #24](https://github.com/WordWield/almasi.bus/pull/24), [Socket #4](https://github.com/WordWield/almasi.socket/pull/4), [Docker #8](https://github.com/WordWield/almasi.docker/pull/8), [Project #40](https://github.com/WordWield/almasi.project/pull/40), [Platform #29](https://github.com/WordWield/almasi.platform/pull/29).
+5. External URL: pending. Preserve startup-only Bus lookup, cascade local string composition, Protocol → Petal; reuse existing aggregation.
+6. Final acceptance: pending.
 
-Base Core revision: dc09d24f79415c6a3019d3b048fac1a2868308ba. No merge yet. Subsequent work must use the approved Core API.
+The dependent CI workflows pin the matching source commits. Preserve those commits with merge commits when merging the coordinated set. No dependent PR is merged yet. Production delta across Core and dependent changes is -1 line (+7 Core, -5 App, -3 HTTP, zero elsewhere). No manual test runs. Native CI runs automatically on PR opening.
