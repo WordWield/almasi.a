@@ -17,7 +17,7 @@ from contextlib    import aclosing, closing
 from functools     import partial
 from http          import HTTPStatus
 from uuid          import uuid4
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import docker as docker_sdk
 from docker.errors import APIError, NotFound
@@ -455,6 +455,34 @@ class TestContainer(a.Tester):
 
 		print('PASS dynamic native network membership and stale-handle isolation', flush=True)
 
+	# Verify native FIFO startup and reattachment without HTTP or log readiness.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_fifo(cls, name):
+		program = '''import os, time
+from contextlib import suppress
+path = os.environ['ALMASI_READY_FIFO']
+time.sleep(0.5)
+with suppress(FileExistsError):
+	os.mkfifo(path, 0o600)
+fd = os.open(path, os.O_RDWR)
+time.sleep(600)
+'''
+		container = a.Container(name, cls._IMAGE, command=['python', '-c', program],
+			environment={'ALMASI_READY_FIFO': '/run/almasi-ready'}, init=True)
+		try:
+			await container.create()
+			start = time.monotonic()
+			lifetime_future = await container.start()
+			assert time.monotonic() - start >= 0.5
+			acquired = await a.Container.get(name)
+			acquired_future = await acquired.start()
+			assert not lifetime_future.is_done() and not acquired_future.is_done()
+			await container.stop()
+			await acquired_future.aget_result(timeout=10)
+		finally:
+			await container.destroy()
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -483,15 +511,20 @@ class TestContainer(a.Tester):
 		worker     = a.Thread()
 		worker.start()
 		try:
-			with patch.object(a.Container, '_POLL_INTERVAL', 0.001):
-				with patch.object(a.Container, '_find', side_effect=[None, found]) as find:
+			client = Mock()
+			client.events.return_value = (event for event in ({'Action': 'create'},))
+			with patch.object(docker_sdk, 'from_env', return_value=client):
+				with patch.object(a.Container, '_find', side_effect=[None, None, found]) as find:
 					assert worker.run(a.Container.get, identifier, labels=labels, timeout=2).get_result() is found
-					assert find.call_count == 2
+					assert find.call_count == 3
 					assert all(call.args == (identifier, labels) for call in find.call_args_list)
 				with patch.object(a.Container, '_find', return_value=None) as find:
 					assert worker.run(a.Container.get, identifier).get_result() is None
 					find.assert_called_once()
-					assert worker.run(a.Container.get, identifier, timeout=0.02).get_result() is None
+					observation = MagicMock()
+					observation.__aenter__.return_value = AsyncMock(side_effect=partial(asyncio.sleep, 1))
+					with patch.object(a.Container, '_observe', return_value=observation):
+						assert worker.run(a.Container.get, identifier, timeout=0.02).get_result() is None
 		finally:
 			worker.stop()
 
@@ -526,6 +559,7 @@ class TestContainer(a.Tester):
 					worker.run(cls._verify_auto_remove, name + '-auto').get_result(timeout=120)
 					worker.run(cls._verify_registration_cancellation, name + '-cancel').get_result(timeout=120)
 					worker.run(cls._verify_tail, name + '-tail').get_result(timeout=60)
+					worker.run(cls._verify_fifo, name + '-fifo').get_result(timeout=30)
 				worker.run(cls._verify_networks, name + '-networks').get_result(timeout=60)
 
 			finally:
