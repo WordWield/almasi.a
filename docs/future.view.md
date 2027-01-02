@@ -109,6 +109,46 @@ Omit `recursive=True` when only direct children are needed. Nested changes do
 not publish changes to a shallow projection unless its selected members change.
 Underlying physical observation remains shared and may detect deeper events.
 
+### Named filesystem sources
+
+A View can extend or reduce its projection without creating another View,
+Resource, Stream or observation thread.
+
+- `view.add(item, name) -> a.Future` accepts an existing File or Directory
+  carrier. A File contributes its interpreted value at `name`. A Directory
+  contributes its selected contents under `name.`, preserving native
+  inheritance. The existing mask, recursive depth and ModuleView value
+  selection apply to every source. Adding the same name replaces that source.
+- `view.remove(name) -> a.Future` removes the named source and all of its
+  projected entries. An unknown name raises KeyError. The empty string names
+  the initial unqualified directory; it can also be used to replace or remove
+  that directory. Other names must be nonempty Python identifiers; a File
+  requires a nonempty name. Invalid names raise ValueError and invalid carrier
+  types raise TypeError.
+- Named sources own their top-level key segment, shadowing the corresponding
+  branch of the unnamed directory until removed. A removed source is not
+  observed by this View unless another remaining source still needs its paths.
+  Other consumers' observations are unaffected.
+- Both operations submit the same update on the existing DataManager Thread.
+  Await the returned Future, or use get_result() outside an event loop, before
+  relying on the resulting mapping. On completion the catalog is updated
+  and the change callback has run; native watcher startup and retirement
+  remain asynchronous. Failed source discovery preserves the prior source
+  mapping. Existing per-value load failures retain the last valid value.
+  Resource callback or consumer callback failures are not transactional.
+- `a.View(None, mask, on_change=None, recursive=False)` starts with no
+  sources. Its empty observation remains available for later additions.
+
+```python
+from almasi import a
+
+# root and library_directory are existing a.Directory carriers.
+view = root.view('*.json', recursive=True)
+await view.add(library_directory, 'library')
+# Read library entries using keys such as 'library.settings'.
+await view.remove('library')
+```
+
 Keep a strong reference to the returned View for as long as the application
 needs it. Resource observes the physical paths without retaining View. When
 the View is collected, its subscription is released. There is no public
