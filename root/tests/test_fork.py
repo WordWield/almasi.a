@@ -162,6 +162,14 @@ class Counter(almasi_fork_fixture.ReloadableSingleton):
 			assert isolated.load() is fork.services.Counter
 			assert original.load() is not isolated.load()
 
+			view = library.services.view('*.py')
+			view.add(library.services, 'source').get_result(timeout=5)
+			assert view['source.counter'] is original.load()
+
+			view.add(fork.services, 'source').get_result(timeout=5)
+			assert view['source.counter'] is isolated.load()
+			assert view['counter'] is original.load()
+
 	# Bind ordinary imports and eval() to the current fork's module globals.
 	# ----------------------------------------------------------------------
 	@classmethod

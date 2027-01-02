@@ -173,7 +173,7 @@ class View(Module):
 
 				try:
 					stat     = os.stat(path)
-					revision = (path, stat.st_dev, stat.st_ino)
+					revision = (item.get_lib(), item.get_namespace(), item.get_route(), path, stat.st_dev, stat.st_ino)
 
 					if not item.is_directory():
 						revision += (stat.st_mtime_ns, stat.st_size)
