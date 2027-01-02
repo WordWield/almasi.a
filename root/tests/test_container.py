@@ -11,16 +11,18 @@
 
 import asyncio
 import os
+import socket
 import tempfile
 import time
 from contextlib    import aclosing, closing
 from functools     import partial
 from http          import HTTPStatus
 from uuid          import uuid4
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import docker as docker_sdk
 from docker.errors import APIError, NotFound
+from requests.exceptions import Timeout as RequestTimeout
 
 from almasi import a
 
@@ -29,7 +31,8 @@ class TestContainer(a.Tester):
 
 	_IMAGE   = 'python:3.11-slim'                                     # Existing integration image.
 	_FLAG    = 'ALMASI_TEST_DOCKER'                                   # Enable real Engine integration.
-	_COMMAND = ['python', '-u', '-c', 'import time; time.sleep(600)']  # Keep fixtures alive.
+	_COMMAND = ['sleep', '600']  # Keep fixtures alive.
+	_FIXTURE = os.path.join(os.path.dirname(__file__), 'container_fixture.py')  # Native test process.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -83,17 +86,15 @@ class TestContainer(a.Tester):
 	async def _verify_lifecycle(cls, name, directory):
 		container = a.Container(
 			name, cls._IMAGE,
-			command = ['python', '-u', '-c',
-				'import time; time.sleep(2); open("/tmp/ready", "w").close(); time.sleep(600)'],
+			command = cls._COMMAND,
 			labels  = {'owner': name},
-			volumes = {directory: {'bind': '/external', 'mode': 'rw'}},
-			healthcheck = {'test': ['CMD', 'test', '-f', '/tmp/ready'],
-				'interval': 10**9, 'timeout': 10**9, 'start_period': 10**10, 'retries': 1}
+			volumes = {directory: {'bind': '/external', 'mode': 'rw'},
+				cls._FIXTURE: {'bind': '/fixture.py', 'mode': 'ro'}}
 		)
 		assert await a.Container.get(name) is None
 
 		try:
-			await container.execute(['python', '-c', 'pass'])
+			await container.execute(['true'])
 		except RuntimeError:
 			pass
 		else:
@@ -127,7 +128,7 @@ class TestContainer(a.Tester):
 			assert isinstance(lifetime_future, a.Future) and not lifetime_future.is_done()
 			with closing(docker_sdk.from_env()) as client:
 				state = client.api.inspect_container(identifier)['State']
-				assert state['Running'] and state['Health']['Status'] == 'healthy'
+				assert state['Running']
 			assert await container.start() is lifetime_future
 
 			found = await a.Container.get(name, labels={'owner': name})
@@ -139,14 +140,14 @@ class TestContainer(a.Tester):
 			assert acquired.id == identifier
 
 			result = await found.execute(
-				['python', '-c', 'import os; print(os.getcwd(), os.environ["EXEC_PROBE"])'],
+				['python', '/fixture.py', 'environment'],
 				workdir='/external', environment={'EXEC_PROBE': 'inside'}
 			)
 			assert result.exit_code == 0
 			assert result.output == b'/external inside\n'
 
 			result = await acquired.execute(
-				['python', '-c', 'import sys; print("out"); print("err", file=sys.stderr); sys.exit(7)'],
+				['python', '/fixture.py', 'fail'],
 				demux=True
 			)
 			assert result.exit_code == 7
@@ -154,7 +155,7 @@ class TestContainer(a.Tester):
 
 			for option in ('stream', 'socket'):
 				try:
-					await container.execute(['python', '-c', 'pass'], **{option: True})
+					await container.execute(['true'], **{option: True})
 				except ValueError:
 					pass
 				else:
@@ -221,7 +222,7 @@ class TestContainer(a.Tester):
 			try:
 				assert replacement.id != identifier
 				try:
-					await container.execute(['python', '-c', 'pass'])
+					await container.execute(['true'])
 				except NotFound:
 					pass
 				else:
@@ -273,8 +274,7 @@ class TestContainer(a.Tester):
 				self.children = {}
 
 		container = a.Container(name, cls._IMAGE, command=cls._COMMAND,
-			healthcheck={'test': ['CMD', 'false'], 'interval': 10**9,
-				'timeout': 10**9, 'start_period': 60 * 10**9, 'retries': 1})
+			environment={'ALMASI_READY_FIFO': '/run/almasi-ready'})
 		owner         = Owner()
 		caller_thread = a.Thread.get_current()
 
@@ -292,7 +292,6 @@ class TestContainer(a.Tester):
 						await a.sleep(0.1)
 						native.reload()
 
-					assert native.attrs['State']['Health']['Status'] == 'starting'
 					assert not observation_future.is_done()
 					await observation_future.acancel()
 					assert observation_future.status == a.Future.CANCELLED
@@ -337,8 +336,8 @@ class TestContainer(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _verify_tail(cls, name):
-		container = a.Container(name, cls._IMAGE, command=['python', '-u', '-c',
-			'import sys, time; print("out"); print("err", file=sys.stderr); time.sleep(600)'])
+		container = a.Container(name, cls._IMAGE, command=['python', '-u', '/fixture.py', 'tail'],
+			volumes={cls._FIXTURE: {'bind': '/fixture.py', 'mode': 'ro'}})
 		try:
 			await container.create()
 			await container.start()
@@ -455,6 +454,29 @@ class TestContainer(a.Tester):
 
 		print('PASS dynamic native network membership and stale-handle isolation', flush=True)
 
+	# Verify native FIFO startup and reattachment without HTTP or log readiness.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_fifo(cls, name):
+		container = a.Container(name, cls._IMAGE, command=['python', '/fixture.py', 'ready'],
+			volumes={cls._FIXTURE: {'bind': '/fixture.py', 'mode': 'ro'}},
+			environment={'ALMASI_READY_FIFO': '/run/almasi-ready'}, init=True,
+			healthcheck={'test': ['CMD', 'false'], 'interval': 10**9, 'timeout': 10**9, 'retries': 1})
+		try:
+			await container.create()
+			start = time.monotonic()
+			lifetime_future = await container.start()
+			assert time.monotonic() - start >= 0.5
+			with closing(docker_sdk.from_env()) as client:
+				assert client.api.inspect_container(container.id)['State']['Running']
+			acquired = await a.Container.get(name)
+			acquired_future = await acquired.start()
+			assert not lifetime_future.is_done() and not acquired_future.is_done()
+			await container.stop()
+			await acquired_future.aget_result(timeout=10)
+		finally:
+			await container.destroy()
+
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
@@ -483,15 +505,23 @@ class TestContainer(a.Tester):
 		worker     = a.Thread()
 		worker.start()
 		try:
-			with patch.object(a.Container, '_POLL_INTERVAL', 0.001):
-				with patch.object(a.Container, '_find', side_effect=[None, found]) as find:
+			client = Mock()
+			client.api.timeout = 60
+			with (
+				patch.object(docker_sdk, 'from_env', return_value=client),
+				patch.object(a.Container, '_open_events', return_value=(event for event in ({'Action': 'create'},)))
+			):
+				with patch.object(a.Container, '_find', side_effect=[None, None, found]) as find:
 					assert worker.run(a.Container.get, identifier, labels=labels, timeout=2).get_result() is found
-					assert find.call_count == 2
+					assert find.call_count == 3
 					assert all(call.args == (identifier, labels) for call in find.call_args_list)
 				with patch.object(a.Container, '_find', return_value=None) as find:
 					assert worker.run(a.Container.get, identifier).get_result() is None
 					find.assert_called_once()
-					assert worker.run(a.Container.get, identifier, timeout=0.02).get_result() is None
+					observation = MagicMock()
+					observation.__aenter__.return_value = AsyncMock(side_effect=partial(asyncio.sleep, 1))
+					with patch.object(a.Container, '_observe', return_value=observation):
+						assert worker.run(a.Container.get, identifier, timeout=0.02).get_result() is None
 		finally:
 			worker.stop()
 
@@ -504,6 +534,22 @@ class TestContainer(a.Tester):
 				assert not client.images.mock_calls
 			else:
 				assert False, 'A missing image must not trigger implicit acquisition'
+
+	# Verify a stalled subscription is bounded without imposing an idle stream timeout.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_event_subscription(cls):
+		with socket.create_server(('127.0.0.1', 0)) as listener:
+			with closing(docker_sdk.DockerClient(
+				base_url=f'tcp://127.0.0.1:{listener.getsockname()[1]}', version='1.44'
+			)) as client:
+				started = time.monotonic()
+				try:
+					a.Container._open_events(client, {'event': ['die']}, 0.1)
+				except RequestTimeout:
+					assert time.monotonic() - started < 2
+				else:
+					assert False, 'Stalled Engine subscription did not time out'
 
 	# Run the native lifecycle only in the explicitly enabled Docker environment.
 	# ----------------------------------------------------------------------
@@ -526,6 +572,7 @@ class TestContainer(a.Tester):
 					worker.run(cls._verify_auto_remove, name + '-auto').get_result(timeout=120)
 					worker.run(cls._verify_registration_cancellation, name + '-cancel').get_result(timeout=120)
 					worker.run(cls._verify_tail, name + '-tail').get_result(timeout=60)
+					worker.run(cls._verify_fifo, name + '-fifo').get_result(timeout=30)
 				worker.run(cls._verify_networks, name + '-networks').get_result(timeout=60)
 
 			finally:
