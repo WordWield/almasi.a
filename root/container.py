@@ -383,6 +383,14 @@ class Container(a.PersistentLifecycle):
 		if self._id is not None:
 			if selected <= set(self._LOG_STREAMS):
 				with closing(await a.run_in_thread(docker.from_env)) as client:
+					if self._is_starting and self._generation is None:
+						async with self._observe(self._open_events, client, {
+							'container': [self._id], 'event': ['start', 'die', 'destroy']
+						}, client.api.timeout) as read:
+							native = await a.run_in_thread(self._get_native, client.containers, self._id)
+							if native is not None and not native.attrs['State']['Running'] and (
+								self._is_starting and self._generation is None):
+								await read()
 					async with self._observe(
 						client.api.logs, self._id,
 						stdout = 'stdout' in selected,
