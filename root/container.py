@@ -390,7 +390,10 @@ class Container(a.PersistentLifecycle):
 							native = await a.run_in_thread(self._get_native, client.containers, self._id)
 							if native is not None and not native.attrs['State']['Running'] and (
 								self._is_starting and self._generation is None):
-								await read()
+								event_future = read()
+								await a.await_first(event_future, self._lifetime_future)
+								if event_future.is_done():
+									await event_future
 					async with self._observe(
 						client.api.logs, self._id,
 						stdout = 'stdout' in selected,

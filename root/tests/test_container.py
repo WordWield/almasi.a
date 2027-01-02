@@ -535,6 +535,54 @@ class TestContainer(a.Tester):
 			else:
 				assert False, 'A missing image must not trigger implicit acquisition'
 
+	# End an idle startup log observation when the admitted lifetime terminates.
+	# ----------------------------------------------------------------------
+	@classmethod
+	async def _verify_failed_start_tail(cls):
+		container = a.Container('failed-start-tail', cls._IMAGE)
+		container._id = 'fixture'
+		container._ready_future = a.Future()
+		container._lifetime_future = a.Future()
+		client = Mock()
+		native = Mock(attrs={'State': {'Running': False}})
+		event_future = a.Future()
+		end_future = a.Future()
+		end_future.set_result(None)
+		events = MagicMock()
+		logs = MagicMock()
+		read_event = Mock(return_value=event_future)
+		events.__aenter__.return_value = read_event
+		logs.__aenter__.return_value = Mock(return_value=end_future)
+
+		with (
+			patch.object(docker_sdk, 'from_env', return_value=client),
+			patch.object(container, '_get_native', return_value=native),
+			patch.object(container, '_observe', side_effect=[events, logs]),
+		):
+			async with aclosing(container.tail()) as output:
+				output_future = a.Thread.get_current().run(anext, output, None)
+				try:
+					async with asyncio.timeout(5):
+						while not read_event.called:
+							await a.sleep(0.01)
+						assert not output_future.is_done()
+						container._lifetime_future.set_result(None)
+						assert await output_future is None
+					assert not event_future.is_done()
+				finally:
+					await output_future.acancel()
+
+	# Exercise the failed native start observation without a Docker dependency.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_failed_start_tail(cls):
+		worker_thread = a.Thread()
+		worker_thread.start()
+		try:
+			worker_thread.run(cls._verify_failed_start_tail).get_result(timeout=10)
+		finally:
+			worker_thread.stop()
+
 	# Verify a stalled subscription is bounded without imposing an idle stream timeout.
 	# ----------------------------------------------------------------------
 	@classmethod
