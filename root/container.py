@@ -47,6 +47,7 @@ def cancel():
 	os._exit(125)
 threading.Thread(target=cancel, daemon=True).start()
 os.close(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
+os._exit(0)
 '''  # Exit only when a writer exists, or cancel on stdin EOF.
 	_LOG_STREAMS       = ('stdout', 'stderr')  # Native log channels available to an observer.
 
