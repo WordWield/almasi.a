@@ -85,7 +85,7 @@ os._exit(0)
 		else:
 			raise ValueError('Invalid container creation')
 
-	# Activate or acquire an existing native instance and await native health.
+	# Activate or acquire an existing native instance and await application readiness.
 	# ----------------------------------------------------------------------
 	async def __start__(self):
 		with closing(docker.from_env()) as client:
@@ -109,16 +109,8 @@ os._exit(0)
 				async with asyncio.timeout(self._READY_TIMEOUT):
 					await self._await_ready(client)
 				state = self._get_state(client)
-			elif state.get('Health', {}).get('Status') == 'starting':
-				async with self._observe(client.events(decode=True, filters={
-					'container': self._id, 'event': ['health_status', 'die', 'destroy']
-				})) as read:
-					state = self._get_state(client)
-					while (state is not None and state.get('Health', {}).get('Status') == 'starting'
-							and await read() is not None):
-						state = self._get_state(client)
 
-			if state is None or state.get('Health', {}).get('Status', 'healthy') != 'healthy':
+			if state is None:
 				raise RuntimeError('Container changed or failed before readiness')
 
 	# Observe the acquired execution without following a replacement.

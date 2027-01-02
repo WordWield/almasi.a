@@ -83,12 +83,9 @@ class TestContainer(a.Tester):
 	async def _verify_lifecycle(cls, name, directory):
 		container = a.Container(
 			name, cls._IMAGE,
-			command = ['python', '-u', '-c',
-				'import time; time.sleep(2); open("/tmp/ready", "w").close(); time.sleep(600)'],
+			command = cls._COMMAND,
 			labels  = {'owner': name},
-			volumes = {directory: {'bind': '/external', 'mode': 'rw'}},
-			healthcheck = {'test': ['CMD', 'test', '-f', '/tmp/ready'],
-				'interval': 10**9, 'timeout': 10**9, 'start_period': 10**10, 'retries': 1}
+			volumes = {directory: {'bind': '/external', 'mode': 'rw'}}
 		)
 		assert await a.Container.get(name) is None
 
@@ -127,7 +124,7 @@ class TestContainer(a.Tester):
 			assert isinstance(lifetime_future, a.Future) and not lifetime_future.is_done()
 			with closing(docker_sdk.from_env()) as client:
 				state = client.api.inspect_container(identifier)['State']
-				assert state['Running'] and state['Health']['Status'] == 'healthy'
+				assert state['Running']
 			assert await container.start() is lifetime_future
 
 			found = await a.Container.get(name, labels={'owner': name})
@@ -273,8 +270,7 @@ class TestContainer(a.Tester):
 				self.children = {}
 
 		container = a.Container(name, cls._IMAGE, command=cls._COMMAND,
-			healthcheck={'test': ['CMD', 'false'], 'interval': 10**9,
-				'timeout': 10**9, 'start_period': 60 * 10**9, 'retries': 1})
+			environment={'ALMASI_READY_FIFO': '/run/almasi-ready'})
 		owner         = Owner()
 		caller_thread = a.Thread.get_current()
 
@@ -292,7 +288,6 @@ class TestContainer(a.Tester):
 						await a.sleep(0.1)
 						native.reload()
 
-					assert native.attrs['State']['Health']['Status'] == 'starting'
 					assert not observation_future.is_done()
 					await observation_future.acancel()
 					assert observation_future.status == a.Future.CANCELLED
@@ -469,12 +464,15 @@ fd = os.open(path, os.O_RDWR)
 time.sleep(600)
 '''
 		container = a.Container(name, cls._IMAGE, command=['python', '-c', program],
-			environment={'ALMASI_READY_FIFO': '/run/almasi-ready'}, init=True)
+			environment={'ALMASI_READY_FIFO': '/run/almasi-ready'}, init=True,
+			healthcheck={'test': ['CMD', 'false'], 'interval': 10**9, 'timeout': 10**9, 'retries': 1})
 		try:
 			await container.create()
 			start = time.monotonic()
 			lifetime_future = await container.start()
 			assert time.monotonic() - start >= 0.5
+			with closing(docker_sdk.from_env()) as client:
+				assert client.api.inspect_container(container.id)['State']['Running']
 			acquired = await a.Container.get(name)
 			acquired_future = await acquired.start()
 			assert not lifetime_future.is_done() and not acquired_future.is_done()
