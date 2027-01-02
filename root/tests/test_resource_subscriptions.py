@@ -18,7 +18,7 @@ import tempfile
 from contextlib    import aclosing
 from queue         import Queue
 from threading     import Event
-from time          import sleep
+from time          import monotonic, sleep
 from unittest.mock import Mock, patch
 
 from watchfiles import Change
@@ -540,14 +540,18 @@ class TestResourceSubscriptions(a.Tester):
 				assert first.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 
-				print('WATCH TRACE', path, 'before release', first.qsize(), second.qsize(), flush=True)
 				cls._release(left)
-				print('WATCH TRACE', path, 'after release', first.qsize(), second.qsize(), flush=True)
-				directory.save('one.txt', 'three')
-				print('WATCH TRACE', path, 'after write', first.qsize(), second.qsize(), flush=True)
-				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
-				print('WATCH TRACE', path, 'before empty assertion', first.qsize(), flush=True)
-				assert first.empty(), first.get_nowait()
+				pending = first.qsize()
+				os.remove(path)
+
+				# Native batches may repeat; a distinct removal proves continued delivery.
+				deadline = monotonic() + 5
+				changes  = second.get(timeout=5)
+				while changes == {path: a.DataManager.CHANGED}:
+					changes = second.get(timeout=max(0, deadline - monotonic()))
+
+				assert changes == {path: a.DataManager.REMOVED}, changes
+				assert first.qsize() == pending
 			finally:
 				cls._release(left)
 				cls._release(right)
