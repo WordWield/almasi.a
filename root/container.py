@@ -10,10 +10,13 @@
 # ==============================================================================
 
 import asyncio
+import os
 import re
+import socket
 
 from collections.abc import AsyncGenerator
-from contextlib      import closing, suppress
+from contextlib      import asynccontextmanager, closing, suppress
+from functools       import partial
 from http            import HTTPStatus
 
 import docker
@@ -30,7 +33,25 @@ class Container(a.PersistentLifecycle):
 		'Conflict. The container name "{name}" is already in use by container "'
 	)
 	_ENDPOINT_CONFLICT = 'endpoint with name {name} already exists in network {network}'  # Native attach race.
-	_POLL_INTERVAL     = 1  # Observe native health and termination in seconds.
+	_READY_VARIABLE = 'ALMASI_READY_FIFO'  # Opt-in native application readiness path.
+	_READY_TIMEOUT  = 180  # Bound an application startup without a live writer.
+	_READY_COMMAND  = '''import os, stat, sys, threading
+path = os.environ['ALMASI_READY_FIFO']
+try:
+	os.mkfifo(path, 0o600)
+except FileExistsError:
+	if not stat.S_ISFIFO(os.lstat(path).st_mode):
+		raise
+def wait():
+	try:
+		os.close(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
+	except BaseException:
+		os._exit(1)
+	os._exit(0)
+threading.Thread(target=wait, daemon=True).start()
+sys.stdin.buffer.read()
+os._exit(125)
+'''  # Exit only when a writer exists, or cancel on stdin EOF.
 	_LOG_STREAMS       = ('stdout', 'stderr')  # Native log channels available to an observer.
 
 	__thread__        = '_thread'  # Independent execution destination.
@@ -80,6 +101,7 @@ class Container(a.PersistentLifecycle):
 					native.reload()
 
 				state = native.attrs['State']
+				variables = dict(value.split('=', 1) for value in native.attrs['Config']['Env'] or ())
 				if state['Running']:
 					self._generation = state['StartedAt']
 				else:
@@ -87,18 +109,33 @@ class Container(a.PersistentLifecycle):
 			else:
 				raise RuntimeError('Container does not exist or its execution changed')
 
-		while state is not None and state.get('Health', {}).get('Status') == 'starting':
-			await a.sleep(self._POLL_INTERVAL)
-			state = self._get_state()
+			if variables.get(self._READY_VARIABLE):
+				async with asyncio.timeout(self._READY_TIMEOUT):
+					await self._await_ready(client)
+				state = self._get_state()
+			elif state.get('Health', {}).get('Status') == 'starting':
+				async with self._observe(client.events(decode=True, filters={
+					'container': self._id, 'event': ['health_status', 'die', 'destroy']
+				})) as read:
+					state = self._get_state()
+					while state is not None and state.get('Health', {}).get('Status') == 'starting':
+						if await read() is None:
+							raise RuntimeError('Docker readiness observation ended')
+						state = self._get_state()
 
-		if state is None or state.get('Health', {}).get('Status', 'healthy') != 'healthy':
-			raise RuntimeError('Container changed or failed before readiness')
+			if state is None or state.get('Health', {}).get('Status', 'healthy') != 'healthy':
+				raise RuntimeError('Container changed or failed before readiness')
 
 	# Observe the acquired execution without following a replacement.
 	# ----------------------------------------------------------------------
 	async def __serve__(self):
-		while self._get_state() is not None:
-			await a.sleep(self._POLL_INTERVAL)
+		with closing(docker.from_env()) as client:
+			async with self._observe(client.events(decode=True, filters={
+				'container': self._id, 'event': ['die', 'destroy']
+			})) as read:
+				while self._get_state() is not None:
+					if await read() is None:
+						raise RuntimeError('Docker lifetime observation ended')
 
 	# Release the selected execution, including partial acquisition.
 	# ----------------------------------------------------------------------
@@ -114,6 +151,38 @@ class Container(a.PersistentLifecycle):
 	# ======================================================================
 	# PRIVATE METHODS
 	# ======================================================================
+
+	# Await the cancellable native FIFO reader on a local Engine connection.
+	# ----------------------------------------------------------------------
+	async def _await_ready(self, client):
+		identifier = client.api.exec_create(
+			self._id, ['python', '-c', self._READY_COMMAND], stdin=True, stdout=True, stderr=True
+		)['Id']
+		with closing(client.api.exec_start(identifier, socket=True)) as raw:
+			with socket.socket(fileno=os.dup(raw.fileno())) as channel:
+				channel.setblocking(False)
+				try:
+					while await asyncio.get_running_loop().sock_recv(channel, 65536):
+						await asyncio.sleep(0)
+				finally:
+					with suppress(OSError):
+						channel.shutdown(socket.SHUT_RDWR)
+			state = client.api.exec_inspect(identifier)
+			if state['Running'] or state['ExitCode'] != 0:
+				raise RuntimeError('Container readiness reader failed')
+
+	# Share cancellation and worker retirement across native stream observations.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	@asynccontextmanager
+	async def _observe(stream):
+		worker_thread = a.Thread(daemon=True)
+		worker_thread.start()
+		try:
+			with closing(stream):
+				yield partial(worker_thread.run, next, stream, None)
+		finally:
+			await worker_thread.astop()
 
 	# Resolve a native instance only if its ownership and volume guarantees hold.
 	# ----------------------------------------------------------------------
@@ -269,8 +338,15 @@ class Container(a.PersistentLifecycle):
 		deadline = asyncio.timeout(timeout)
 		try:
 			async with deadline:
-				while (result := await a.run_in_thread(cls._find, name, labels)) is None and timeout is not None:
-					await a.sleep(cls._POLL_INTERVAL)
+				result = await a.run_in_thread(cls._find, name, labels)
+				if result is None and timeout is not None:
+					with closing(await a.run_in_thread(docker.from_env)) as client:
+						events = await a.run_in_thread(client.events, decode=True,
+							filters={'container': name, 'event': 'create'})
+						async with cls._observe(events) as read:
+							result = await a.run_in_thread(cls._find, name, labels)
+							while result is None and await read() is not None:
+								result = await a.run_in_thread(cls._find, name, labels)
 		except TimeoutError:
 			if not deadline.expired():
 				raise
@@ -306,14 +382,9 @@ class Container(a.PersistentLifecycle):
 						stream = True,
 						follow = True
 					)
-					worker_thread = a.Thread(daemon=True)
-					worker_thread.start()
-					try:
-						with closing(logs):
-							while (chunk := await worker_thread.run(next, logs, None)) is not None:
-								yield chunk
-					finally:
-						await worker_thread.astop()
+					async with self._observe(logs) as read:
+						while (chunk := await read()) is not None:
+							yield chunk
 			else:
 				raise ValueError('Expected stdout and/or stderr')
 		else:
