@@ -16,14 +16,17 @@ from asyncio   import CancelledError
 from fnmatch   import fnmatchcase
 from threading import RLock
 
-from .module       import Module
-from .resource     import Resource
-from .data_manager import DataManager
+from .module          import Module
+from .resource        import Resource
+from .data_manager    import DataManager
+from .filesystem_item import FilesystemItem
+from .future          import Future
 
 
 class View(Module):
 
-	_directory = None  # Effective namespace supplying the projection.
+	_sources   = None  # Named filesystem sources supplying the projection.
+	_resource  = None  # Shared observation membership for all sources.
 	_filter    = None  # Source selection before loading its value.
 	_recursive = False # Whether the projection includes nested namespace members.
 	_on_change = None  # Consumer notification after catalog publication.
@@ -45,21 +48,20 @@ class View(Module):
 		recursive = False  # Include nested namespace members when True.
 	):
 		if isinstance(mask, str) or callable(mask):
-			self._directory = directory
+			self._sources   = {'': directory} if directory is not None else {}
 			self._filter    = mask
 			self._recursive = recursive
 			self._values    = {}
 			self._revisions = {}
 			self._lock      = RLock()
 
-			roots = directory._view_roots()
-			resource = Resource(roots | {item.get_path() for _, item in directory._view_items(recursive=recursive)})
+			self._resource = Resource()
 			with self._lock:
 				self._update()
 				self._on_change = on_change
 
 			worker_thread   = DataManager.get_thread()
-			consumer_future = worker_thread.run(View._deliver, weakref.ref(self), resource)
+			consumer_future = worker_thread.run(View._deliver, weakref.ref(self), self._resource)
 			weakref.finalize(self, worker_thread.run, consumer_future.acancel, CancelledError())
 		else:
 			raise TypeError('View mask must be a string or callable')
@@ -116,12 +118,51 @@ class View(Module):
 
 	# Recompute effective membership while loading only affected sources.
 	# ----------------------------------------------------------------------
-	def _update(self):
+	def _update(self, source_changes=None):
 		with self._lock:
-			items = {
-				key: item for key, item in self._directory._view_items(recursive=self._recursive)
-				if self._is_selected_source(item)
-			}
+			sources = self._sources
+
+			if source_changes:
+				sources = sources.copy()
+				for name, source in source_changes.items():
+					if isinstance(name, str) and (not name or name.isidentifier()):
+						if source is None:
+							del sources[name]
+						elif name or source.is_directory():
+							sources[name] = source
+						else:
+							raise ValueError('A file requires a source name')
+					else:
+						raise ValueError('Invalid source name')
+
+			items = {}
+			ids   = set()
+
+			for name, source in sources.items():
+				if source.is_directory():
+					ids.update(source._view_roots())
+					entries = source._view_items(
+						prefix    = name + '.' if name else '',
+						recursive = self._recursive
+					)
+				else:
+					path   = source.get_path()
+					parent = os.path.dirname(path)
+
+					while not os.path.isdir(parent):
+						parent = os.path.dirname(parent)
+
+					ids.add(parent)
+					entries = ((name, source),) if os.path.isfile(path) else ()
+
+				for key, item in entries:
+					ids.add(item.get_path())
+					if name or key.partition('.')[0] not in sources:
+						if self._is_selected_source(item):
+							items[key] = item
+
+			self._resource.update_ids(ids, replacement=False)
+			self._sources = sources
 
 			values  = self._values.copy()
 			removed = values.keys() - items.keys()
@@ -132,7 +173,7 @@ class View(Module):
 
 				try:
 					stat     = os.stat(path)
-					revision = (path, stat.st_dev, stat.st_ino)
+					revision = (item.get_lib(), item.get_namespace(), item.get_route(), path, stat.st_dev, stat.st_ino)
 
 					if not item.is_directory():
 						revision += (stat.st_mtime_ns, stat.st_size)
@@ -163,6 +204,28 @@ class View(Module):
 	# ======================================================================
 	# PUBLIC METHODS
 	# ======================================================================
+
+	# Extend the projection with a named filesystem source.
+	# ----------------------------------------------------------------------
+	def add(
+		self,
+		item : FilesystemItem,  # File or Directory supplying selected values.
+		name : str              # Namespace prefix or the unnamed directory root.
+	) -> Future:
+		if isinstance(item, FilesystemItem):
+			result_future = DataManager.get_thread().run(self._update, {name: item})
+		else:
+			raise TypeError('Expected a filesystem item')
+
+		return result_future
+
+	# Release a named source while retaining all remaining observations.
+	# ----------------------------------------------------------------------
+	def remove(
+		self,
+		name : str  # Namespace of the source to release.
+	) -> Future:
+		return DataManager.get_thread().run(self._update, {name: None})
 
 	# Read a selected object without requiring the name to exist.
 	# ----------------------------------------------------------------------

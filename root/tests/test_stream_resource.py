@@ -98,7 +98,13 @@ class TestStreamResource(a.Tester):
 			async with aclosing(aiter(a.stream(file))) as values:
 				assert await asyncio.wait_for(anext(values), 5) == b'abcdef'
 				os.remove(file.get_path())
-				assert await asyncio.wait_for(anext(iterator), 5) == {file.get_path(): a.DataManager.REMOVED}
+				# A preceding native change may still be queued when the file is removed.
+				async with asyncio.timeout(5):
+					changes = await anext(iterator)
+					while changes == {file.get_path(): a.DataManager.CHANGED}:
+						changes = await anext(iterator)
+
+				assert changes == {file.get_path(): a.DataManager.REMOVED}, changes
 
 				for consumer in (iterator, values):
 					with TestCase().assertRaises(StopAsyncIteration):

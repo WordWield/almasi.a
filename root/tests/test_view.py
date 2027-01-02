@@ -329,6 +329,70 @@ class TestView(a.Tester):
 				assert len(outcomes) == 1 and not called.is_set()
 				assert outcomes[0].status == a.Future.CANCELLED
 
+	# Verify named sources share one subscription and release only their own membership.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_named_sources(cls):
+		with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as other_root:
+			directory = a.Directory(a, root, 'test.view_root')
+			other     = a.Directory(a, other_root, 'test.view_other')
+			nested    = other.mkdir('nested')
+			directory.mkdir('extra').save('local.json', 1)
+			other.save('entry.json', 2)
+			nested.save('entry.json', 3)
+			file = other.touch('entry.json')
+
+			with patch.object(a.services.FileManager, '_observe_paths', return_value=None):
+				view          = directory.view('*.json', recursive=True)
+				worker_thread = a.DataManager.get_thread()
+				worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+				registration, = (
+					key for key, (resource, _) in a.DataManager._resources.copy().items()
+					if directory.get_path() in resource.observed_ids
+				)
+				resource = a.DataManager._resources[registration][0]
+				assert dict(view) == {'extra.local': 1}
+
+				view.add(other, 'extra').get_result(timeout=5)
+				assert dict(view) == {'extra.entry': 2, 'extra.nested.entry': 3}
+				assert other.get_path() in resource.observed_ids
+
+				view.add(file, 'single').get_result(timeout=5)
+				assert view['single'] == 2
+				assert a.DataManager._resources[registration][0] is resource
+
+				other.save('entry.json', 22)
+				cls._publish(Change.modified, file.get_path())
+				assert view['extra.entry'] == view['single'] == 22
+
+				view.remove('extra').get_result(timeout=5)
+				assert dict(view) == {'extra.local': 1, 'single': 22}
+				assert file.get_path() in resource.observed_ids
+				assert nested.get_path() not in resource.observed_ids
+
+				os.unlink(file.get_path())
+				cls._publish(Change.deleted, file.get_path())
+				assert 'single' not in view
+				other.save('entry.json', 4)
+				cls._publish(Change.added, file.get_path())
+				assert view['single'] == 4
+
+				view.remove('single').get_result(timeout=5)
+				assert dict(view) == {'extra.local': 1}
+				assert other.get_path() not in resource.observed_ids
+				assert file.get_path() not in resource.observed_ids
+				assert registration in a.DataManager._resources
+
+				reference = weakref.ref(view)
+				del view
+				deadline = monotonic() + 5
+				while registration in a.DataManager._resources and monotonic() < deadline:
+					worker_thread.run(a.tests.TestResourceSubscriptions._settle).get_result(timeout=5)
+					gc.collect()
+
+				assert reference() is None
+				assert registration not in a.DataManager._resources
+
 	# Keep the observation alive exactly as long as its consumer retains the view.
 	# ----------------------------------------------------------------------
 	@classmethod
@@ -463,7 +527,7 @@ class TestView(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_watchfiles(cls):
-		with tempfile.TemporaryDirectory() as root:
+		with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as other_root:
 			directory = a.Directory(a, root, 'test.live_view')
 			directory.save('settings.json', 1)
 			events = Queue()
@@ -491,6 +555,29 @@ class TestView(a.Tester):
 				{'nested.entry': 3}, {'settings': a.DataManager.REMOVED}
 			)
 			assert dict(view) == {'nested.entry': 3}
+
+			other = a.Directory(a, other_root, 'test.live_library')
+			other.save('entry.json', 4)
+			view.add(other, 'library').get_result(timeout=5)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3, 'library.entry': 4}, {'library.entry': a.DataManager.ADDED}
+			)
+
+			sleep(0.5)
+			other.save('entry.json', 5)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3, 'library.entry': 5}, {'library.entry': a.DataManager.CHANGED}
+			)
+
+			view.remove('library').get_result(timeout=5)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3}, {'library.entry': a.DataManager.REMOVED}
+			)
+			other.save('entry.json', 6)
+			nested.save('entry.json', 7)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 7}, {'nested.entry': a.DataManager.CHANGED}
+			)
 
 			del view
 			gc.collect()
