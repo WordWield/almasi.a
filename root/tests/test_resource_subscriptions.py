@@ -540,10 +540,14 @@ class TestResourceSubscriptions(a.Tester):
 				assert first.get(timeout=5) == {path: a.DataManager.CHANGED}
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 
+				print('WATCH TRACE', path, 'before release', first.qsize(), second.qsize(), flush=True)
 				cls._release(left)
+				print('WATCH TRACE', path, 'after release', first.qsize(), second.qsize(), flush=True)
 				directory.save('one.txt', 'three')
+				print('WATCH TRACE', path, 'after write', first.qsize(), second.qsize(), flush=True)
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
-				assert first.empty()
+				print('WATCH TRACE', path, 'before empty assertion', first.qsize(), flush=True)
+				assert first.empty(), first.get_nowait()
 			finally:
 				cls._release(left)
 				cls._release(right)
