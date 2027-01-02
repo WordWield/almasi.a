@@ -12,6 +12,8 @@
 import asyncio
 import os
 import re
+import ssl
+import subprocess
 
 from contextlib import suppress
 
@@ -51,8 +53,9 @@ class Certificate(a.Singleton):
 
 				if distinct and all(os.path.isabs(path) for path in paths):
 					if not any(os.path.lexists(path) for path in paths):
+						arguments = [self._EXECUTABLE, '-cert-file', cert_path, '-key-file', key_path, '--', hostname]
 						process = await asyncio.create_subprocess_exec(
-							self._EXECUTABLE, '-cert-file', cert_path, '-key-file', key_path, '--', hostname,
+							*arguments,
 							env    = dict(os.environ, CAROOT=ca_directory),
 							stdout = asyncio.subprocess.DEVNULL,
 							stderr = asyncio.subprocess.PIPE
@@ -60,12 +63,8 @@ class Certificate(a.Singleton):
 
 						try:
 							_, stderr = await asyncio.wait_for(process.communicate(), self._TIMEOUT)
-							if process.returncode == 0:
-								for path in paths:
-									if not os.path.isfile(path):
-										raise RuntimeError('mkcert did not produce the certificate pair')
-							else:
-								raise RuntimeError(stderr.decode(errors='replace').strip())
+							subprocess.CompletedProcess(arguments, process.returncode, stderr=stderr).check_returncode()
+							ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert_path, key_path)
 						except BaseException:
 							if process.returncode is None:
 								with suppress(ProcessLookupError):
