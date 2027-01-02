@@ -7,6 +7,6 @@ Implement the owner-approved View.add(item, name) / View.remove(name) in Core on
 ## Roadmap
 
 1. Implement the approved View extension, document the contract and add native regression tests in one PR. Source and tests committed; compare against master verified: lib/view.py +76/-13 (net +63). Published as PR #117.
-2. Verify the final PR revision in native CI; record evidence and remaining limitations. Initial CI passed all 335 methods on Python 3.11 and 3.13, plus container integration. Automatic review identified a source-identity collision in the revision tuple. Owner approved the one-line fix and fresh CI before merge, without additional Codex review. Final CI pending.
+2. Verify the final PR revision in native CI; record evidence and remaining limitations. Initial CI passed all 335 methods on Python 3.11 and 3.13, plus container integration. Automatic review identified a source-identity collision in the revision tuple. Owner approved the one-line fix and fresh CI before merge, without additional Codex review. CI 53261569963 passed the fork regression but failed the pre-existing native watcher test on both Python versions at its first.empty() assertion. Correct the test's event discrimination only; production code unchanged. Final CI pending.
 
 The owner authorized the compact candidate diff and requested implementation on 2027-01-01. No App production changes are authorized. Owner subsequently authorized merge after successful final CI.
