@@ -31,7 +31,8 @@ class TestContainer(a.Tester):
 
 	_IMAGE   = 'python:3.11-slim'                                     # Existing integration image.
 	_FLAG    = 'ALMASI_TEST_DOCKER'                                   # Enable real Engine integration.
-	_COMMAND = ['python', '-u', '-c', 'import time; time.sleep(600)']  # Keep fixtures alive.
+	_COMMAND = ['sleep', '600']  # Keep fixtures alive.
+	_FIXTURE = os.path.join(os.path.dirname(__file__), 'container_fixture.py')  # Native test process.
 
 	# ======================================================================
 	# PRIVATE METHODS
@@ -87,12 +88,13 @@ class TestContainer(a.Tester):
 			name, cls._IMAGE,
 			command = cls._COMMAND,
 			labels  = {'owner': name},
-			volumes = {directory: {'bind': '/external', 'mode': 'rw'}}
+			volumes = {directory: {'bind': '/external', 'mode': 'rw'},
+				cls._FIXTURE: {'bind': '/fixture.py', 'mode': 'ro'}}
 		)
 		assert await a.Container.get(name) is None
 
 		try:
-			await container.execute(['python', '-c', 'pass'])
+			await container.execute(['true'])
 		except RuntimeError:
 			pass
 		else:
@@ -138,14 +140,14 @@ class TestContainer(a.Tester):
 			assert acquired.id == identifier
 
 			result = await found.execute(
-				['python', '-c', 'import os; print(os.getcwd(), os.environ["EXEC_PROBE"])'],
+				['python', '/fixture.py', 'environment'],
 				workdir='/external', environment={'EXEC_PROBE': 'inside'}
 			)
 			assert result.exit_code == 0
 			assert result.output == b'/external inside\n'
 
 			result = await acquired.execute(
-				['python', '-c', 'import sys; print("out"); print("err", file=sys.stderr); sys.exit(7)'],
+				['python', '/fixture.py', 'fail'],
 				demux=True
 			)
 			assert result.exit_code == 7
@@ -153,7 +155,7 @@ class TestContainer(a.Tester):
 
 			for option in ('stream', 'socket'):
 				try:
-					await container.execute(['python', '-c', 'pass'], **{option: True})
+					await container.execute(['true'], **{option: True})
 				except ValueError:
 					pass
 				else:
@@ -220,7 +222,7 @@ class TestContainer(a.Tester):
 			try:
 				assert replacement.id != identifier
 				try:
-					await container.execute(['python', '-c', 'pass'])
+					await container.execute(['true'])
 				except NotFound:
 					pass
 				else:
@@ -334,8 +336,8 @@ class TestContainer(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _verify_tail(cls, name):
-		container = a.Container(name, cls._IMAGE, command=['python', '-u', '-c',
-			'import sys, time; print("out"); print("err", file=sys.stderr); time.sleep(600)'])
+		container = a.Container(name, cls._IMAGE, command=['python', '-u', '/fixture.py', 'tail'],
+			volumes={cls._FIXTURE: {'bind': '/fixture.py', 'mode': 'ro'}})
 		try:
 			await container.create()
 			await container.start()
@@ -456,16 +458,8 @@ class TestContainer(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	async def _verify_fifo(cls, name):
-		program = '''import os, time
-from contextlib import suppress
-path = os.environ['ALMASI_READY_FIFO']
-time.sleep(0.5)
-with suppress(FileExistsError):
-	os.mkfifo(path, 0o600)
-fd = os.open(path, os.O_RDWR)
-time.sleep(600)
-'''
-		container = a.Container(name, cls._IMAGE, command=['python', '-c', program],
+		container = a.Container(name, cls._IMAGE, command=['python', '/fixture.py', 'ready'],
+			volumes={cls._FIXTURE: {'bind': '/fixture.py', 'mode': 'ro'}},
 			environment={'ALMASI_READY_FIFO': '/run/almasi-ready'}, init=True,
 			healthcheck={'test': ['CMD', 'false'], 'interval': 10**9, 'timeout': 10**9, 'retries': 1})
 		try:

@@ -37,20 +37,6 @@ class Container(a.PersistentLifecycle):
 	_ENDPOINT_CONFLICT = 'endpoint with name {name} already exists in network {network}'  # Native attach race.
 	_READY_VARIABLE = 'ALMASI_READY_FIFO'  # Opt-in native application readiness path.
 	_READY_TIMEOUT  = 180  # Bound an application startup without a live writer.
-	_READY_COMMAND  = '''import os, stat, threading
-path = os.environ['ALMASI_READY_FIFO']
-try:
-	os.mkfifo(path, 0o600)
-except FileExistsError:
-	if not stat.S_ISFIFO(os.lstat(path).st_mode):
-		raise
-def cancel():
-	os.read(0, 1)
-	os._exit(125)
-threading.Thread(target=cancel, daemon=True).start()
-os.close(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
-os._exit(0)
-'''  # Exit only when a writer exists, or cancel on stdin EOF.
 	_LOG_STREAMS       = ('stdout', 'stderr')  # Native log channels available to an observer.
 
 	__thread__        = '_thread'  # Independent execution destination.
@@ -107,9 +93,11 @@ os._exit(0)
 			else:
 				raise RuntimeError('Container does not exist or its execution changed')
 
-			if any(value.startswith(self._READY_VARIABLE + '=') for value in native.attrs['Config']['Env'] or ()):
+			environment = dict(value.split('=', 1) for value in native.attrs['Config']['Env'] or () if '=' in value)
+			readiness   = environment.get(self._READY_VARIABLE)
+			if readiness:
 				async with asyncio.timeout(self._READY_TIMEOUT):
-					await self._await_ready(client)
+					await self._await_ready(client, native, readiness)
 				state = self._get_state(client)
 
 			if state is None:
@@ -143,10 +131,14 @@ os._exit(0)
 
 	# Await the cancellable native FIFO reader on a local Engine connection.
 	# ----------------------------------------------------------------------
-	async def _await_ready(self, client):
-		identifier = client.api.exec_create(
-			self._id, ['python', '-c', self._READY_COMMAND], stdin=True, stdout=True, stderr=True
-		)['Id']
+	async def _await_ready(self, client, native, path):
+		if native.exec_run(['mkfifo', '-m', '600', '--', path]).exit_code != 0:
+			if native.exec_run(['test', '-p', path]).exit_code != 0:
+				raise RuntimeError('Invalid container readiness FIFO')
+
+		identifier = client.api.exec_create(self._id, [
+			'timeout', str(self._READY_TIMEOUT), 'dd', f'if={path}', 'iflag=nofollow', 'count=0', 'status=none'
+		], stdout=True, stderr=True)['Id']
 		with (
 			closing(client.api.exec_start(identifier, socket=True)) as raw,
 			socket.socket(fileno=os.dup(raw.fileno())) as channel
