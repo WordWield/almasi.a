@@ -527,7 +527,7 @@ class TestView(a.Tester):
 	# ----------------------------------------------------------------------
 	@classmethod
 	def test_watchfiles(cls):
-		with tempfile.TemporaryDirectory() as root:
+		with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as other_root:
 			directory = a.Directory(a, root, 'test.live_view')
 			directory.save('settings.json', 1)
 			events = Queue()
@@ -555,6 +555,29 @@ class TestView(a.Tester):
 				{'nested.entry': 3}, {'settings': a.DataManager.REMOVED}
 			)
 			assert dict(view) == {'nested.entry': 3}
+
+			other = a.Directory(a, other_root, 'test.live_library')
+			other.save('entry.json', 4)
+			view.add(other, 'library').get_result(timeout=5)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3, 'library.entry': 4}, {'library.entry': a.DataManager.ADDED}
+			)
+
+			sleep(0.5)
+			other.save('entry.json', 5)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3, 'library.entry': 5}, {'library.entry': a.DataManager.CHANGED}
+			)
+
+			view.remove('library').get_result(timeout=5)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 3}, {'library.entry': a.DataManager.REMOVED}
+			)
+			other.save('entry.json', 6)
+			nested.save('entry.json', 7)
+			assert events.get(timeout=5) == (
+				{'nested.entry': 7}, {'nested.entry': a.DataManager.CHANGED}
+			)
 
 			del view
 			gc.collect()
