@@ -132,7 +132,7 @@ Resource, Stream or observation thread.
 - Both operations submit the same update on the existing DataManager Thread.
   Await the returned Future, or use get_result() outside an event loop, before
   relying on the resulting mapping. On completion the catalog is updated
-  and the change callback has run; native watcher startup and retirement
+  and any applicable change callback has run; native watcher startup and retirement
   remain asynchronous. Failed source discovery preserves the prior source
   mapping. Existing per-value load failures retain the last valid value.
   Resource callback or consumer callback failures are not transactional.
