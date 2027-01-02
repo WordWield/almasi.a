@@ -35,7 +35,7 @@ class Container(a.PersistentLifecycle):
 	_ENDPOINT_CONFLICT = 'endpoint with name {name} already exists in network {network}'  # Native attach race.
 	_READY_VARIABLE = 'ALMASI_READY_FIFO'  # Opt-in native application readiness path.
 	_READY_TIMEOUT  = 180  # Bound an application startup without a live writer.
-	_READY_COMMAND  = '''import os, stat, sys, threading
+	_READY_COMMAND  = '''import os, stat, threading
 path = os.environ['ALMASI_READY_FIFO']
 try:
 	os.mkfifo(path, 0o600)
@@ -43,7 +43,7 @@ except FileExistsError:
 	if not stat.S_ISFIFO(os.lstat(path).st_mode):
 		raise
 def cancel():
-	sys.stdin.buffer.read()
+	os.read(0, 1)
 	os._exit(125)
 threading.Thread(target=cancel, daemon=True).start()
 os.close(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
