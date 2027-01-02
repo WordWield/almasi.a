@@ -42,15 +42,11 @@ try:
 except FileExistsError:
 	if not stat.S_ISFIFO(os.lstat(path).st_mode):
 		raise
-def wait():
-	try:
-		os.close(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
-	except BaseException:
-		os._exit(1)
-	os._exit(0)
-threading.Thread(target=wait, daemon=True).start()
-sys.stdin.buffer.read()
-os._exit(125)
+def cancel():
+	sys.stdin.buffer.read()
+	os._exit(125)
+threading.Thread(target=cancel, daemon=True).start()
+os.close(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
 '''  # Exit only when a writer exists, or cancel on stdin EOF.
 	_LOG_STREAMS       = ('stdout', 'stderr')  # Native log channels available to an observer.
 
@@ -101,7 +97,6 @@ os._exit(125)
 					native.reload()
 
 				state = native.attrs['State']
-				variables = dict(value.split('=', 1) for value in native.attrs['Config']['Env'] or ())
 				if state['Running']:
 					self._generation = state['StartedAt']
 				else:
@@ -109,19 +104,18 @@ os._exit(125)
 			else:
 				raise RuntimeError('Container does not exist or its execution changed')
 
-			if variables.get(self._READY_VARIABLE):
+			if any(value.startswith(self._READY_VARIABLE + '=') for value in native.attrs['Config']['Env'] or ()):
 				async with asyncio.timeout(self._READY_TIMEOUT):
 					await self._await_ready(client)
-				state = self._get_state()
+				state = self._get_state(client)
 			elif state.get('Health', {}).get('Status') == 'starting':
 				async with self._observe(client.events(decode=True, filters={
 					'container': self._id, 'event': ['health_status', 'die', 'destroy']
 				})) as read:
-					state = self._get_state()
-					while state is not None and state.get('Health', {}).get('Status') == 'starting':
-						if await read() is None:
-							raise RuntimeError('Docker readiness observation ended')
-						state = self._get_state()
+					state = self._get_state(client)
+					while (state is not None and state.get('Health', {}).get('Status') == 'starting'
+							and await read() is not None):
+						state = self._get_state(client)
 
 			if state is None or state.get('Health', {}).get('Status', 'healthy') != 'healthy':
 				raise RuntimeError('Container changed or failed before readiness')
@@ -133,7 +127,7 @@ os._exit(125)
 			async with self._observe(client.events(decode=True, filters={
 				'container': self._id, 'event': ['die', 'destroy']
 			})) as read:
-				while self._get_state() is not None:
+				while self._get_state(client) is not None:
 					if await read() is None:
 						raise RuntimeError('Docker lifetime observation ended')
 
@@ -158,18 +152,20 @@ os._exit(125)
 		identifier = client.api.exec_create(
 			self._id, ['python', '-c', self._READY_COMMAND], stdin=True, stdout=True, stderr=True
 		)['Id']
-		with closing(client.api.exec_start(identifier, socket=True)) as raw:
-			with socket.socket(fileno=os.dup(raw.fileno())) as channel:
-				channel.setblocking(False)
-				try:
-					while await asyncio.get_running_loop().sock_recv(channel, 65536):
-						await asyncio.sleep(0)
-				finally:
-					with suppress(OSError):
-						channel.shutdown(socket.SHUT_RDWR)
-			state = client.api.exec_inspect(identifier)
-			if state['Running'] or state['ExitCode'] != 0:
-				raise RuntimeError('Container readiness reader failed')
+		with (
+			closing(client.api.exec_start(identifier, socket=True)) as raw,
+			socket.socket(fileno=os.dup(raw.fileno())) as channel
+		):
+			channel.setblocking(False)
+			try:
+				if await asyncio.get_running_loop().sock_recv(channel, 1):
+					raise RuntimeError('Container readiness reader failed')
+			finally:
+				with suppress(OSError):
+					channel.shutdown(socket.SHUT_RDWR)
+		state = client.api.exec_inspect(identifier)
+		if state['Running'] or state['ExitCode'] != 0:
+			raise RuntimeError('Container readiness reader failed')
 
 	# Share cancellation and worker retirement across native stream observations.
 	# ----------------------------------------------------------------------
@@ -240,13 +236,10 @@ os._exit(125)
 
 	# Observe only the originally acquired native execution.
 	# ----------------------------------------------------------------------
-	def _get_state(self):
-		with closing(docker.from_env()) as client:
-			native = self._get_native(client.containers, self._id)
-			state  = native.attrs['State'] if native is not None else None
-			result = state if state is not None and state['Running'] and state['StartedAt'] == self._generation else None
-
-		return result
+	def _get_state(self, client):
+		native = self._get_native(client.containers, self._id)
+		state  = native.attrs['State'] if native is not None else None
+		return state if state is not None and state['Running'] and state['StartedAt'] == self._generation else None
 
 	# Release execution or existence by immutable native identity.
 	# ----------------------------------------------------------------------
