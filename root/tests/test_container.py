@@ -11,6 +11,7 @@
 
 import asyncio
 import os
+import socket
 import tempfile
 import time
 from contextlib    import aclosing, closing
@@ -21,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import docker as docker_sdk
 from docker.errors import APIError, NotFound
+from requests.exceptions import Timeout as RequestTimeout
 
 from almasi import a
 
@@ -510,8 +512,11 @@ time.sleep(600)
 		worker.start()
 		try:
 			client = Mock()
-			client.events.return_value = (event for event in ({'Action': 'create'},))
-			with patch.object(docker_sdk, 'from_env', return_value=client):
+			client.api.timeout = 60
+			with (
+				patch.object(docker_sdk, 'from_env', return_value=client),
+				patch.object(a.Container, '_open_events', return_value=(event for event in ({'Action': 'create'},)))
+			):
 				with patch.object(a.Container, '_find', side_effect=[None, None, found]) as find:
 					assert worker.run(a.Container.get, identifier, labels=labels, timeout=2).get_result() is found
 					assert find.call_count == 3
@@ -535,6 +540,22 @@ time.sleep(600)
 				assert not client.images.mock_calls
 			else:
 				assert False, 'A missing image must not trigger implicit acquisition'
+
+	# Verify a stalled subscription is bounded without imposing an idle stream timeout.
+	# ----------------------------------------------------------------------
+	@classmethod
+	def test_event_subscription(cls):
+		with socket.create_server(('127.0.0.1', 0)) as listener:
+			with closing(docker_sdk.DockerClient(
+				base_url=f'tcp://127.0.0.1:{listener.getsockname()[1]}', version='1.44'
+			)) as client:
+				started = time.monotonic()
+				try:
+					a.Container._open_events(client, {'event': ['die']}, 0.1)
+				except RequestTimeout:
+					assert time.monotonic() - started < 2
+				else:
+					assert False, 'Stalled Engine subscription did not time out'
 
 	# Run the native lifecycle only in the explicitly enabled Docker environment.
 	# ----------------------------------------------------------------------

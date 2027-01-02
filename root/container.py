@@ -10,6 +10,7 @@
 # ==============================================================================
 
 import asyncio
+import json
 import os
 import re
 import socket
@@ -20,6 +21,7 @@ from functools       import partial
 from http            import HTTPStatus
 
 import docker
+from requests.exceptions      import Timeout as RequestTimeout
 from docker.errors            import APIError, NotFound
 from docker.models.containers import ExecResult
 
@@ -117,9 +119,9 @@ os._exit(0)
 	# ----------------------------------------------------------------------
 	async def __serve__(self):
 		with closing(docker.from_env()) as client:
-			async with self._observe(client.events(decode=True, filters={
-				'container': self._id, 'event': ['die', 'destroy']
-			})) as read:
+			async with self._observe(self._open_events, client, {
+				'container': [self._id], 'event': ['die', 'destroy']
+			}, client.api.timeout) as read:
 				while self._get_state(client) is not None:
 					if await read() is None:
 						raise RuntimeError('Docker lifetime observation ended')
@@ -160,18 +162,44 @@ os._exit(0)
 		if state['Running'] or state['ExitCode'] != 0:
 			raise RuntimeError('Container readiness reader failed')
 
-	# Share cancellation and worker retirement across native stream observations.
+	# Bound Engine subscription establishment but allow indefinitely idle event streams.
+	# ----------------------------------------------------------------------
+	@staticmethod
+	def _open_events(client, filters, timeout):
+		api = client.api
+		response = api.get(f'{api.base_url}/events', params={'filters': json.dumps(filters)},
+			stream=True, timeout=timeout)
+		try:
+			response.raise_for_status()
+			response.raw.connection.sock.settimeout(None)
+			result = docker.types.CancellableStream(response.iter_lines(chunk_size=1), response)
+		except BaseException:
+			response.close()
+			raise
+
+		return result
+
+	# Share acquisition, cancellation and worker retirement across native streams.
 	# ----------------------------------------------------------------------
 	@staticmethod
 	@asynccontextmanager
-	async def _observe(stream):
+	async def _observe(operation, *args, **kwargs):
 		worker_thread = a.Thread(daemon=True)
 		worker_thread.start()
+		stream_future = worker_thread.run(operation, *args, **kwargs)
+		stream = None
 		try:
-			with closing(stream):
-				yield partial(worker_thread.run, next, stream, None)
+			stream = await stream_future
+			yield partial(worker_thread.run, next, stream, None)
 		finally:
-			await worker_thread.astop()
+			try:
+				if stream is None:
+					with suppress(Exception):
+						stream = await stream_future
+				if stream is not None:
+					stream.close()
+			finally:
+				await worker_thread.astop()
 
 	# Resolve a native instance only if its ownership and volume guarantees hold.
 	# ----------------------------------------------------------------------
@@ -327,14 +355,16 @@ os._exit(0)
 				result = await a.run_in_thread(cls._find, name, labels)
 				if result is None and timeout is not None:
 					with closing(await a.run_in_thread(docker.from_env)) as client:
-						events = await a.run_in_thread(client.events, decode=True,
-							filters={'container': name, 'event': 'create'})
-						async with cls._observe(events) as read:
+						remaining = max(0.001, deadline.when() - asyncio.get_running_loop().time())
+						async with cls._observe(cls._open_events, client, {
+							'container': [name], 'event': ['create']
+						}, min(remaining, client.api.timeout)) as read:
 							result = await a.run_in_thread(cls._find, name, labels)
 							while result is None and await read() is not None:
 								result = await a.run_in_thread(cls._find, name, labels)
-		except TimeoutError:
-			if not deadline.expired():
+		except (TimeoutError, RequestTimeout):
+			if not deadline.expired() and (deadline.when() is None
+					or asyncio.get_running_loop().time() < deadline.when()):
 				raise
 
 		if timeout is not None and result is not None and result.id != name:
@@ -361,14 +391,13 @@ os._exit(0)
 		if self._id is not None:
 			if selected <= set(self._LOG_STREAMS):
 				with closing(await a.run_in_thread(docker.from_env)) as client:
-					logs = await a.run_in_thread(
+					async with self._observe(
 						client.api.logs, self._id,
 						stdout = 'stdout' in selected,
 						stderr = 'stderr' in selected,
 						stream = True,
 						follow = True
-					)
-					async with self._observe(logs) as read:
+					) as read:
 						while (chunk := await read()) is not None:
 							yield chunk
 			else:
