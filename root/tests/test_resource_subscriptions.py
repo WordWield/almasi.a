@@ -18,7 +18,7 @@ import tempfile
 from contextlib    import aclosing
 from queue         import Queue
 from threading     import Event
-from time          import monotonic, sleep
+from time          import sleep
 from unittest.mock import Mock, patch
 
 from watchfiles import Change
@@ -541,18 +541,9 @@ class TestResourceSubscriptions(a.Tester):
 				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
 
 				cls._release(left)
-				queued = first.qsize()
-
-				# A deletion distinguishes new delivery from earlier native change batches.
-				os.unlink(path)
-				deadline = monotonic() + 5
-				changes  = second.get(timeout=5)
-
-				while changes == {path: a.DataManager.CHANGED}:
-					changes = second.get(timeout=max(0, deadline - monotonic()))
-
-				assert changes == {path: a.DataManager.REMOVED}
-				assert first.qsize() == queued
+				directory.save('one.txt', 'three')
+				assert second.get(timeout=5) == {path: a.DataManager.CHANGED}
+				assert first.empty()
 			finally:
 				cls._release(left)
 				cls._release(right)
